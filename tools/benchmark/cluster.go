@@ -27,12 +27,14 @@ import (
 const benchCluster = "benchmark"
 
 type clusterResult struct {
-	Payload     int      `json:"payload_bytes"`
-	Concurrency int      `json:"concurrency"`
-	Results     []result `json:"results"`
-	PeakRSSKiB  uint64   `json:"peak_aggregate_rss_kib"`
-	RSSSamples  int      `json:"rss_samples"`
-	FailoverMS  float64  `json:"sigkill_to_readiness_ms"`
+	Payload        int      `json:"payload_bytes"`
+	Concurrency    int      `json:"concurrency"`
+	Results        []result `json:"results"`
+	PeakRSSKiB     uint64   `json:"peak_aggregate_rss_kib"`
+	RSSSamples     int      `json:"rss_samples"`
+	FailoverMS     float64  `json:"sigkill_to_readiness_ms,omitempty"`
+	AppendSyncs    uint64   `json:"append_cluster_syncs,omitempty"`
+	SyncsPerAppend float64  `json:"syncs_per_successful_append,omitempty"`
 }
 
 type child struct {
@@ -99,7 +101,7 @@ func addresses() ([9]string, error) {
 	return result, nil
 }
 
-func startCluster(ctx context.Context, binary, dir string, addresses [9]string) (workers [4]*child, err error) {
+func startCluster(ctx context.Context, binary, dir string, addresses [9]string, batchSize int) (workers [4]*child, err error) {
 	defer func() {
 		if err != nil {
 			for _, worker := range workers {
@@ -127,7 +129,8 @@ func startCluster(ctx context.Context, binary, dir string, addresses [9]string) 
 		}
 		tls := demokit.TLSFiles(sub, "stream")
 		cfg := config.Config{ClusterID: benchCluster, NodeID: id, Runtime: &config.Runtime{
-			DataDir: filepath.Join(sub, "data"), PeerListen: addresses[id-1], ClientListen: addresses[id+2],
+			AppendBatchSize: &batchSize,
+			DataDir:         filepath.Join(sub, "data"), PeerListen: addresses[id-1], ClientListen: addresses[id+2],
 			OperatorListen: addresses[id+5], Peers: peers, PeerTLS: demokit.TLSFiles(sub, "peer"), ClientTLS: &tls,
 		}}
 		data, err := toml.Marshal(cfg)
@@ -246,13 +249,13 @@ func collectRSS(ctx context.Context, workers [4]*child) (chan struct{}, func() (
 	}
 }
 
-func clusterTrial(ctx context.Context, binary, dir string, size, concurrency int) (r clusterResult, err error) {
+func clusterTrial(ctx context.Context, binary, dir string, size, concurrency int, workload string, batchSize int) (r clusterResult, err error) {
 	r = clusterResult{Payload: size, Concurrency: concurrency}
 	ports, err := addresses()
 	if err != nil {
 		return r, err
 	}
-	nodes, err := startCluster(ctx, binary, dir, ports)
+	nodes, err := startCluster(ctx, binary, dir, ports, batchSize)
 	if err != nil {
 		return r, err
 	}
@@ -298,9 +301,33 @@ func clusterTrial(ctx context.Context, binary, dir string, size, concurrency int
 		}
 		return nil
 	}
-	r.Results = append(r.Results, measure("append", size, concurrency, samples, func(w, s int) error { return call(w, s, false) }))
+	var before uint64
+	if workload != "full" {
+		before, err = clusterSyncs(ctx, ports, 0)
+		if err != nil {
+			return r, err
+		}
+	}
+	appendCall := func(w, s int) error { return call(w, s, false) }
+	if workload == "burst" {
+		r.Results = append(r.Results, measureBursts(size, concurrency, samples, appendCall))
+	} else {
+		r.Results = append(r.Results, measure("append", size, concurrency, samples, appendCall))
+	}
 	if r.Results[0].ErrorCount != 0 {
 		return r, errors.New("append workload failed")
+	}
+	if workload != "full" {
+		after, err := clusterSyncs(ctx, ports, samples)
+		if err != nil {
+			return r, err
+		}
+		if after <= before {
+			return r, errors.New("cluster sync count did not increase")
+		}
+		r.AppendSyncs = after - before
+		r.SyncsPerAppend = float64(r.AppendSyncs) / float64(r.Results[0].Successes)
+		return r, nil
 	}
 	r.Results = append(r.Results, measure("duplicate-retry", size, concurrency, samples, func(w, _ int) error { return call(w, samples/concurrency, true) }))
 	r.Results = append(r.Results, measure("fetch-page-8", size, concurrency, samples, func(w, _ int) error {

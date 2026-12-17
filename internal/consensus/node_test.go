@@ -470,3 +470,30 @@ func TestRestartRefusesInvalidBootstrapAndSnapshot(t *testing.T) {
 		}
 	}
 }
+
+func TestBatchSyncFailureStopsBeforeSend(t *testing.T) {
+	c := newNetwork(t)
+	c.elect(t, 1)
+	leader := c.nodes[1]
+	var tickets []Ticket
+	for _, payload := range []string{"first", "second", "third"} {
+		ticket, err := leader.Append(payload, 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tickets = append(tickets, ticket)
+		noReceipt(t, ticket)
+	}
+	c.disks[1].Arm(faultfs.Fault{Operation: faultfs.FileSync, Prefix: "seg-"})
+	if err := leader.Drain(); !errors.Is(err, faultfs.ErrInjected) || !errors.Is(err, ErrStopped) {
+		t.Fatalf("drain failed batch: %v", err)
+	}
+	if len(c.queue) != 0 {
+		t.Fatalf("leader released %d packets before batch persistence", len(c.queue))
+	}
+	for _, ticket := range tickets {
+		if r := receipt(t, ticket); !errors.Is(r.Err, ErrUnknown) || !errors.Is(r.Err, faultfs.ErrInjected) {
+			t.Fatalf("failed batch receipt: %+v", r)
+		}
+	}
+}

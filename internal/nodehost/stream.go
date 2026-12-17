@@ -129,7 +129,7 @@ func (s *streamServer) Append(ctx context.Context, req *wire.AppendRequest) (*wi
 		return nil, err
 	}
 	started := time.Now()
-	r, err := s.host.do(ctx, true, func(n *consensus.Node, deadline uint64) (consensus.Ticket, error) {
+	r, err := s.host.do(ctx, appendRequest, func(n *consensus.Node, deadline uint64) (consensus.Ticket, error) {
 		return n.Produce(actor, req.Producer, req.Sequence, req.Payload, deadline)
 	})
 	s.host.metrics.observe("append", true, started, r, err)
@@ -151,7 +151,7 @@ func (s *streamServer) Fetch(ctx context.Context, req *wire.FetchRequest) (*wire
 		bytes = consensus.MaxFetchBytes
 	}
 	started := time.Now()
-	r, err := s.host.do(ctx, false, func(n *consensus.Node, deadline uint64) (consensus.Ticket, error) {
+	r, err := s.host.do(ctx, readRequest, func(n *consensus.Node, deadline uint64) (consensus.Ticket, error) {
 		return n.Fetch(req.Offset, int(count), int(bytes), deadline)
 	})
 	s.host.metrics.observe("fetch", false, started, r, err)
@@ -167,7 +167,7 @@ func (s *streamServer) CommitCheckpoint(ctx context.Context, req *wire.CommitChe
 		return nil, err
 	}
 	started := time.Now()
-	r, err := s.host.do(ctx, true, func(n *consensus.Node, deadline uint64) (consensus.Ticket, error) {
+	r, err := s.host.do(ctx, checkpointRequest, func(n *consensus.Node, deadline uint64) (consensus.Ticket, error) {
 		return n.CommitCheckpoint(actor, req.Group, req.Offset, deadline)
 	})
 	s.host.metrics.observe("checkpoint_commit", true, started, r, err)
@@ -183,7 +183,7 @@ func (s *streamServer) ReadCheckpoint(ctx context.Context, req *wire.ReadCheckpo
 		return nil, err
 	}
 	started := time.Now()
-	r, err := s.host.do(ctx, false, func(n *consensus.Node, deadline uint64) (consensus.Ticket, error) {
+	r, err := s.host.do(ctx, readRequest, func(n *consensus.Node, deadline uint64) (consensus.Ticket, error) {
 		return n.ReadCheckpoint(actor, req.Group, deadline)
 	})
 	s.host.metrics.observe("checkpoint_read", false, started, r, err)

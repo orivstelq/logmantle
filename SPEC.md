@@ -16,7 +16,7 @@ Version 1 uses explicit magic, byte ordering, checked length and CRC32C framing.
 
 ## Platforms and limits
 
-Development verification targets the installed Go 1.27.4 toolchain on Darwin arm64. GitHub Actions targets Linux amd64 and must pass before Linux support is claimed. Other OS and architecture combinations are unverified.
+Development verification targets the installed Go 1.27.5 toolchain on Darwin arm64. GitHub Actions targets Linux amd64 and must pass before Linux support is claimed. Other OS and architecture combinations are unverified.
 
 | Ceiling | Value | Rationale |
 | --- | --- | --- |
@@ -45,7 +45,9 @@ The manifest extent is authoritative. Reopen MUST fail for missing or short refe
 
 Each node bootstraps exactly three voters using term-one configuration entries at indexes 1 through 3. The bootstrap entries include the cluster identity. Reopen validates all entries, requires a complete committed bootstrap prefix and reconstructs the fixed voter set and the applied state. Uncommitted entries remain available for Raft reconciliation. They do not participate in replay of application state. The bounded in-memory Raft storage view derives from the authoritative disk log.
 
-The owning host serializes inputs, timer ticks and Ready handling. Each batch persists entries and HardState synchronously, publishes the memory view, queues peer messages, applies the committed prefix, resolves eligible operations and advances RawNode. An I/O failure or unexpected snapshot stops the node before further Ready processing. A host sending packets MUST preserve cluster identity and MUST NOT reenter a node during message release.
+The owning host serializes inputs, timer ticks and Ready handling. The process owner handles one append per turn by default. The optional integer `runtime.append_batch_size` sets the maximum number of consecutive appends the owner takes from the FIFO inbox before draining Ready. Explicit values MUST be between 1 and 8, inclusive. The owner samples the queue depth when it takes the first request and never waits for more work. Each request keeps its own deadline, proposal and ticket. A read or checkpoint ends the append batch. The owner drains the preceding proposals before admitting that request.
+
+Each Ready batch persists entries and HardState synchronously, publishes the memory view, queues peer messages, applies the committed prefix, resolves eligible operations and advances RawNode. An I/O failure or unexpected snapshot stops the node before further Ready processing. A host sending packets MUST preserve cluster identity and MUST NOT reenter a node during message release.
 
 An append adds one event after its protobuf command is committed and applied. Its receipt includes its one-based event offset and Raft index. Raft configuration entries and empty normal entries do not consume offsets. Event payloads are bounded at 64 KiB minus 24 bytes of framing allowance. An internal read takes an event offset and returns its value or absence. The node admits reads on the leader after a durable commit in its current term, requests quorum-confirmed ReadIndex with a term and sequence context, then waits for local application through that index. No time lease authorizes a read. Each Raft inbox packet is bounded at 256 KiB and generated appends target 128 KiB per packet.
 

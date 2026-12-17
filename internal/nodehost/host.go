@@ -60,11 +60,19 @@ func Initialize(cfg config.Config) error {
 
 type action func(*consensus.Node, uint64) (consensus.Ticket, error)
 
+type requestKind uint8
+
+const (
+	readRequest requestKind = iota
+	appendRequest
+	checkpointRequest
+)
+
 type request struct {
-	ctx      context.Context
-	run      action
-	reply    chan accepted
-	mutation bool
+	ctx   context.Context
+	run   action
+	reply chan accepted
+	kind  requestKind
 }
 
 type accepted struct {
@@ -73,16 +81,17 @@ type accepted struct {
 }
 
 type Host struct {
-	closing       chan struct{}
-	metrics       *nodeMetrics
-	log           *slog.Logger
-	streamEnabled bool
-	inbox         chan request
-	view          atomic.Pointer[consensus.Status]
-	done          chan struct{}
-	cancel        context.CancelFunc
-	failure       error
-	transport     *peer.Transport
+	appendBatchSize int
+	closing         chan struct{}
+	metrics         *nodeMetrics
+	log             *slog.Logger
+	streamEnabled   bool
+	inbox           chan request
+	view            atomic.Pointer[consensus.Status]
+	done            chan struct{}
+	cancel          context.CancelFunc
+	failure         error
+	transport       *peer.Transport
 }
 
 func Start(ctx context.Context, cfg config.Config) (*Host, error) {
@@ -131,7 +140,8 @@ func StartLogged(ctx context.Context, cfg config.Config, events *slog.Logger) (*
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	h := &Host{
-		inbox: make(chan request, limits.Operations), done: make(chan struct{}),
+		appendBatchSize: *r.AppendBatchSize,
+		inbox:           make(chan request, limits.Operations), done: make(chan struct{}),
 		cancel: cancel, transport: transport, closing: make(chan struct{}), metrics: metrics, log: events, streamEnabled: stream != nil,
 	}
 	h.publish(n)
@@ -214,37 +224,67 @@ func (h *Host) run(ctx context.Context, n *consensus.Node, interval time.Duratio
 				err = nil
 			}
 		case req := <-h.inbox:
-			if err := req.ctx.Err(); err != nil {
-				if req.mutation {
-					h.metrics.admission.WithLabelValues("rejected").Inc()
-				}
-				req.reply <- accepted{err: err}
-				continue
-			}
-			deadline, _ := req.ctx.Deadline()
-			deadlineTicks := uint64(max(time.Duration(0), deadline.Sub(start))/time.Millisecond) + 1
-			ticket, rejection := req.run(n, deadlineTicks)
-			if req.mutation {
-				outcome := "admitted"
-				if rejection != nil {
-					outcome = "rejected"
-				}
-				h.metrics.admission.WithLabelValues(outcome).Inc()
-			}
-			if rejection == nil {
-				clients[ticket.ID] = req.ctx
-			}
-			req.reply <- accepted{ticket: ticket, err: rejection}
+			err = h.admitBatch(ctx, n, req, start, clients)
 		}
 		if err != nil {
 			return err
 		}
-		if err := n.Drain(); err != nil {
+		if err := h.drain(n); err != nil {
 			return err
 		}
-		h.publish(n)
 	}
 	return nil
+}
+
+func (h *Host) drain(n *consensus.Node) error {
+	if err := n.Drain(); err != nil {
+		return err
+	}
+	h.publish(n)
+	return nil
+}
+
+// Only the owner receives from inbox. Snapshot the queued prefix before
+// admission so new arrivals cannot extend the turn or delay a lone append.
+func (h *Host) admitBatch(ctx context.Context, n *consensus.Node, req request, start time.Time, clients map[uint64]context.Context) error {
+	remaining := min(len(h.inbox), h.appendBatchSize-1)
+	h.admit(n, req, start, clients)
+	for req.kind == appendRequest && remaining > 0 && ctx.Err() == nil {
+		req = <-h.inbox
+		remaining--
+		if req.kind != appendRequest {
+			// Finish the append Ready before issuing a read barrier or
+			// checkpoint. Requeueing this request would break FIFO order.
+			if err := h.drain(n); err != nil {
+				return err
+			}
+			if ctx.Err() != nil {
+				return nil
+			}
+		}
+		h.admit(n, req, start, clients)
+	}
+	return nil
+}
+
+func (h *Host) admit(n *consensus.Node, req request, start time.Time, clients map[uint64]context.Context) {
+	a := accepted{err: req.ctx.Err()}
+	if a.err == nil {
+		deadline, _ := req.ctx.Deadline()
+		deadlineTicks := uint64(max(time.Duration(0), deadline.Sub(start))/time.Millisecond) + 1
+		a.ticket, a.err = req.run(n, deadlineTicks)
+	}
+	if req.kind != readRequest {
+		outcome := "admitted"
+		if a.err != nil {
+			outcome = "rejected"
+		}
+		h.metrics.admission.WithLabelValues(outcome).Inc()
+	}
+	if a.err == nil {
+		clients[a.ticket.ID] = req.ctx
+	}
+	req.reply <- a
 }
 
 func (h *Host) publish(n *consensus.Node) {
@@ -265,30 +305,30 @@ func (h *Host) Wait() error {
 }
 
 func (h *Host) Append(ctx context.Context, payload string) (consensus.Result, error) {
-	return h.do(ctx, true, func(n *consensus.Node, deadline uint64) (consensus.Ticket, error) {
+	return h.do(ctx, appendRequest, func(n *consensus.Node, deadline uint64) (consensus.Ticket, error) {
 		return n.Append(payload, deadline)
 	})
 }
 
 func (h *Host) Read(ctx context.Context, offset uint64) (consensus.Result, error) {
-	return h.do(ctx, false, func(n *consensus.Node, deadline uint64) (consensus.Ticket, error) {
+	return h.do(ctx, readRequest, func(n *consensus.Node, deadline uint64) (consensus.Ticket, error) {
 		return n.Read(offset, deadline)
 	})
 }
 
-func (h *Host) do(ctx context.Context, mutation bool, run action) (consensus.Result, error) {
+func (h *Host) do(ctx context.Context, kind requestKind, run action) (consensus.Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, OperationTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return consensus.Result{}, err
 	}
-	req := request{ctx: ctx, run: run, mutation: mutation, reply: make(chan accepted, 1)}
+	req := request{ctx: ctx, run: run, kind: kind, reply: make(chan accepted, 1)}
 	select {
 	case <-h.closing:
 		return consensus.Result{}, consensus.ErrStopped
 	case h.inbox <- req:
 	default:
-		if mutation {
+		if kind != readRequest {
 			h.metrics.admission.WithLabelValues("rejected").Inc()
 		}
 		return consensus.Result{}, consensus.ErrCapacity
