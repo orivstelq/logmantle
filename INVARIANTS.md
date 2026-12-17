@@ -17,7 +17,7 @@
 | INV-13 | The executable acquires exclusive directory ownership and normal startup never bootstraps missing or empty storage. | TestMissingStorageAndDirectoryOwnership and TestProcessElectionAndLockRecovery. |
 | INV-14 | Recoverable peer delivery failures cannot stop healthy consensus owners. | TestOutboundBackpressureIsRecoverable, TestNetworkReplicationLossAndRestoration and TestNetworkPartitions. |
 
-`TestAppendBatchBoundAndSnapshot` checks the owner turn limit, FIFO order and individual deadlines (INV-09). `TestNetworkQueuedAppends` checks consecutive proposals, expiration, retry offsets and read and checkpoint boundaries (INV-04, INV-08, INV-15). `TestBatchSyncFailureStopsBeforeSend` injects a leader sync failure before replication and checks that every ticket has an unknown outcome (INV-01, INV-07).
+`TestAppendBatchSize` checks the default of one, the allowed range and invalid TOML values. `TestAppendBatchBoundAndSnapshot` checks the configured owner turn limit, FIFO order and individual deadlines (INV-09). `TestNetworkQueuedAppends` checks the default and enabled drain behavior, expiration, retry offsets and read and checkpoint boundaries (INV-04, INV-08, INV-15). `TestBatchSyncFailureStopsBeforeSend` injects a leader sync failure before replication and checks that every ticket has an unknown outcome (INV-01, INV-07).
 
 The fault model excludes Byzantine consensus, malicious disk edits with recomputed checksums and undetected hardware failures. See THREAT_MODEL.md.
 

@@ -155,39 +155,57 @@ The release starts from the independently verified v0.1.0-rc.1 checkpoint at `e6
 | logmantle-v0.1.0-darwin-arm64.tar.gz | 6,436,767 | `2443bff5f8bacbf5c9c1f2be346e1f246c2364f6cef54353ffb549073b26eeaf` |
 | logmantle-v0.1.0-linux-amd64.tar.gz | 6,824,046 | `2588e426cc4b39bb9b4c635d4667ae4bb86ec10b29ffd07fff5c7e7e1def8f9a` |
 
-## Queued append benchmark
+## Opt-in append batching
 
-Each run used three native voter processes on one Apple M2 (8 CPUs, 8 GiB RAM, macOS 27.3 arm64, Go 1.27.5). Each trial started with fresh temporary directories, mutual TLS over TCP loopback and a newly elected leader. The workload sent 128 distinct 1,024-byte events with one connection per producer.
+Set `append_batch_size` under `[runtime]` to an integer from 1 through 8. Omitting it or setting it to 1 keeps one append per owner turn. Higher limits apply only to consecutive appends already queued when the owner takes its first request. The owner never waits for another append. A read or checkpoint ends the batch.
 
-* **Continuous** producers sent the next sequence as soon as the previous call returned.
-* **Burst** producers issued 16 rounds of eight concurrent calls. Each round waited for every reply before starting the next round.
+### Three-voter comparison
 
-Throughput includes the entire workload, including waits between rounds. Latency runs from client invocation to reply. Each cell is the median of three trial statistics. Each trial used nearest-rank percentiles over successful calls. Syncs per append divide the sum of the three voters' file and directory sync count deltas by successful appends. The harness sampled `logmantle_storage_sync_duration_seconds_count` outside the timed interval after each voter applied the election entry and again after all events were applied. No retries, reads or checkpoints ran in the measured phase.
+We built one node executable and one benchmark harness with Go 1.27.5 and the same read-only module graph for every trial. Both binaries and the SHA-256 checksums of `go.mod` and `go.sum` stayed unchanged throughout. Each trial ran three native voter processes on an Apple M2 (8 CPUs, 8 GiB RAM, macOS 27.3 arm64), with fresh temporary data directories, a new election and one authenticated loopback connection per producer. We set the same limit on all three voters.
 
-The baseline used `d17704f`. The control used the same owner with the dependencies from `9e8ca65`. The candidate used the source of `63fcd32`. The three repetitions rotated which binary ran first. All 3,456 appends succeeded with zero ambiguous outcomes. See the [individual trial measurements](docs/benchmarks/append-batching.csv).
+Each trial appended 128 events of 1,024 bytes. Burst producers sent 16 rounds of eight concurrent requests, waiting for all replies between rounds. Continuous producers sent the next request immediately after their own reply. Trial 2 ran size 8 first. Trials 1 and 3 ran size 1 first.
 
-| Workload | Producers | Build | Appends/s | p50 (ms) | p95 (ms) | Syncs/append |
-| --- | ---: | --- | ---: | ---: | ---: | ---: |
-| Continuous | 1 | Baseline | 20.28 | 49.12 | 56.66 | 21.00 |
-| Continuous | 1 | Control | 19.02 | 50.69 | 69.08 | 21.00 |
-| Continuous | 1 | Candidate | 19.19 | 50.93 | 61.79 | 21.00 |
-| Continuous | 8 | Baseline | 24.16 | 327.04 | 415.83 | 19.45 |
-| Continuous | 8 | Control | 23.03 | 342.90 | 452.11 | 19.45 |
-| Continuous | 8 | Candidate | 21.99 | 355.79 | 475.95 | 19.74 |
-| Burst | 8 | Baseline | 21.64 | 316.91 | 398.14 | 20.41 |
-| Burst | 8 | Control | 22.24 | 305.13 | 376.02 | 20.58 |
-| Burst | 8 | Candidate | 25.76 | 214.79 | 324.26 | 17.19 |
+Each cell shows **size 1 → size 8**. Throughput is successful appends divided by elapsed workload time. The p95 is the nearest-rank 95th percentile of successful call latencies. Syncs per append use the sum of the three voters' file and directory sync count deltas divided by successful appends. The harness sampled `logmantle_storage_sync_duration_seconds_count` outside the timed interval after election and after all voters applied the workload.
 
-To reproduce, build each revision with `go build -o <output> ./cmd/logmantle`. Use the candidate harness for all three executables.
+| Workload | Producers | Trial | Appends/s | p95 (ms) | Syncs/append |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Burst | 8 | 1 | 22.26 → 26.16 | 373.07 → 312.40 | 20.58 → 17.20 |
+| Burst | 8 | 2 | 22.13 → 26.06 | 365.47 → 317.78 | 20.72 → 17.23 |
+| Burst | 8 | 3 | 22.96 → 25.56 | 352.77 → 320.72 | 20.66 → 17.18 |
+| Continuous | 8 | 1 | 23.05 → 24.60 | 440.20 → 373.18 | 19.50 → 19.41 |
+| Continuous | 8 | 2 | 24.52 → 24.48 | 409.97 → 388.23 | 19.37 → 19.41 |
+| Continuous | 8 | 3 | 23.87 → 22.91 | 435.37 → 558.06 | 19.58 → 17.37 |
+| Continuous | 1 | 1 | 19.48 → 20.17 | 60.76 → 58.58 | 21.00 → 21.00 |
+| Continuous | 1 | 2 | 20.89 → 20.43 | 62.45 → 55.92 | 21.00 → 21.00 |
+| Continuous | 1 | 3 | 18.00 → 19.60 | 86.09 → 62.91 | 21.00 → 21.00 |
+
+All 2,304 appends succeeded with no ambiguous outcomes. With eight producers in bursts, size 8 increased median throughput by 17.1%, reduced median p95 by 13.0% and reduced median syncs per append by 16.8% relative to size 1. All three burst trials improved on all three measures.
+
+Continuous traffic showed less consistent results. With eight producers, median throughput rose 2.6% and median syncs per append fell 0.5%. Trial 3 had lower throughput and p95 rose from 435 to 558 ms. A single producer used 21 syncs per append at either limit. These short loopback trials support opting in for bursts. They do not establish a general speedup.
+
+The [trial CSV](docs/benchmarks/append-batching.csv) includes p50, total sync counts and wall times. This paired comparison supersedes the [earlier comparison across builds](https://github.com/orivstelq/logmantle/blob/f061044278d22f93db634ed5a2a7c166f945de3b/PROGRESS.md#queued-append-benchmark). Both limits used the final dependency lock (`go.sum` SHA-256 `709598ede08dbf58478a8002cb65047a47eecfe034d07ecc67a22640c88932b9`).
+
+### Reproduction
 
 ```sh
-go build -o bin/bench ./tools/benchmark
-bin/bench -binary "$executable" -workload append
-bin/bench -binary "$executable" -workload burst
+go build -mod=readonly -o bin/logmantle ./cmd/logmantle
+go build -mod=readonly -o bin/bench ./tools/benchmark
+for trial in 1 2 3; do
+  order="1 8"
+  if [ "$trial" = 2 ]; then order="8 1"; fi
+  for mode in burst append; do
+    for size in $order; do
+      bin/bench -binary bin/logmantle -workload "$mode" -append-batch-size "$size" \
+        > "bin/$mode-$size-$trial.json"
+    done
+  done
+done
 ```
 
-With eight producers sending in bursts, batching raised median throughput by 19.0% and reduced syncs per successful append by 15.8% relative to main. With eight continuously active producers, throughput fell 9.0% and p95 rose 14.5%. Compared with the dependency-only control, the candidate gained 15.8% in burst throughput and lost 4.5% in continuous throughput with eight producers. One continuous candidate trial reached a p95 of 1.94 seconds. These short loopback trials show a benefit for queued bursts and substantial variation in tail latency.
+### Verification
 
-The original security scan flagged GO-2026-7051 in x/net v0.62.0 on the CLI status path. Commit `9e8ca65` updates x/net to v0.64.0 along with the required x/sys and x/text versions. The final Darwin arm64 run of `make verify smoke fuzz coverage simulation protocol-check integration security release-audit` passed, including races, four fuzz targets, 19 simulation scenarios and a clean vulnerability scan. Statement coverage was 63.5%.
+The original security scan flagged GO-2026-7051 in x/net v0.62.0 on the CLI status path. Commit `9e8ca65` updates x/net to v0.64.0 along with the required x/sys and x/text versions. The Darwin arm64 rerun of `make verify smoke fuzz coverage simulation protocol-check integration security release-audit release-build release-verify` passed, including races, four fuzz targets, 19 simulation scenarios, a clean vulnerability scan and native archive verification. Statement coverage was 63.6%.
 
 The initial hosted Linux security check for this branch reported six standard library findings with Go 1.27.4. The module, release tool and Compose builder now pin Go 1.27.5, the same patch used for all benchmark binaries. The builder digest matches the official `golang:1.27.5-bookworm` image index for both amd64 and arm64.
+
+The first local coverage run returned an unknown checkpoint outcome in TestNetworkStreamOperations. One of five focused coverage repetitions returned an unknown outcome on the first append or retry in that same test. TestNetworkQueuedAppends passed all five repetitions. The full suite passed on rerun without changing the tests or implementation.

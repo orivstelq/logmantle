@@ -68,8 +68,6 @@ const (
 	checkpointRequest
 )
 
-const maxAppendBatch = 8
-
 type request struct {
 	ctx   context.Context
 	run   action
@@ -83,16 +81,17 @@ type accepted struct {
 }
 
 type Host struct {
-	closing       chan struct{}
-	metrics       *nodeMetrics
-	log           *slog.Logger
-	streamEnabled bool
-	inbox         chan request
-	view          atomic.Pointer[consensus.Status]
-	done          chan struct{}
-	cancel        context.CancelFunc
-	failure       error
-	transport     *peer.Transport
+	appendBatchSize int
+	closing         chan struct{}
+	metrics         *nodeMetrics
+	log             *slog.Logger
+	streamEnabled   bool
+	inbox           chan request
+	view            atomic.Pointer[consensus.Status]
+	done            chan struct{}
+	cancel          context.CancelFunc
+	failure         error
+	transport       *peer.Transport
 }
 
 func Start(ctx context.Context, cfg config.Config) (*Host, error) {
@@ -141,7 +140,8 @@ func StartLogged(ctx context.Context, cfg config.Config, events *slog.Logger) (*
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	h := &Host{
-		inbox: make(chan request, limits.Operations), done: make(chan struct{}),
+		appendBatchSize: *r.AppendBatchSize,
+		inbox:           make(chan request, limits.Operations), done: make(chan struct{}),
 		cancel: cancel, transport: transport, closing: make(chan struct{}), metrics: metrics, log: events, streamEnabled: stream != nil,
 	}
 	h.publish(n)
@@ -247,7 +247,7 @@ func (h *Host) drain(n *consensus.Node) error {
 // Only the owner receives from inbox. Snapshot the queued prefix before
 // admission so new arrivals cannot extend the turn or delay a lone append.
 func (h *Host) admitBatch(ctx context.Context, n *consensus.Node, req request, start time.Time, clients map[uint64]context.Context) error {
-	remaining := min(len(h.inbox), maxAppendBatch-1)
+	remaining := min(len(h.inbox), h.appendBatchSize-1)
 	h.admit(n, req, start, clients)
 	for req.kind == appendRequest && remaining > 0 && ctx.Err() == nil {
 		req = <-h.inbox

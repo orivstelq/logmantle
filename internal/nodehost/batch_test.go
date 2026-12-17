@@ -11,8 +11,11 @@ import (
 )
 
 func TestAppendBatchBoundAndSnapshot(t *testing.T) {
-	for _, queued := range []int{0, 2, maxAppendBatch + 1} {
-		h := &Host{metrics: newMetrics(), inbox: make(chan request, maxAppendBatch+2)}
+	for _, tc := range []struct{ limit, queued int }{
+		{1, 3}, {3, 6}, {8, 0}, {8, 2}, {8, 9},
+	} {
+		queued := tc.queued
+		h := &Host{appendBatchSize: tc.limit, metrics: newMetrics(), inbox: make(chan request, queued+1)}
 		start := time.Now()
 		clients := make(map[uint64]context.Context)
 		next := 0
@@ -38,7 +41,7 @@ func TestAppendBatchBoundAndSnapshot(t *testing.T) {
 		if err := h.admitBatch(t.Context(), nil, makeRequest(0), start, clients); err != nil {
 			t.Fatal(err)
 		}
-		want := min(maxAppendBatch, queued+1)
+		want := min(tc.limit, queued+1)
 		if next != want || len(clients) != want || len(h.inbox) != queued+2-want {
 			t.Fatalf("queued %d: ran %d, tracking %d, remaining %d", queued, next, len(clients), len(h.inbox))
 		}
@@ -46,9 +49,15 @@ func TestAppendBatchBoundAndSnapshot(t *testing.T) {
 }
 
 func TestNetworkQueuedAppends(t *testing.T) {
+	t.Run("omitted", func(t *testing.T) { testQueuedAppends(t, nil) })
+	t.Run("enabled", func(t *testing.T) { testQueuedAppends(t, new(8)) })
+}
+
+func testQueuedAppends(t *testing.T, size *int) {
 	cfgs, _ := testkit.Configs(t, "queued-appends")
 	var nodes []*Host
 	for _, cfg := range cfgs[1:] {
+		cfg.Runtime.AppendBatchSize = size
 		if err := Initialize(cfg); err != nil {
 			t.Fatal(err)
 		}
@@ -78,14 +87,20 @@ func TestNetworkQueuedAppends(t *testing.T) {
 	defer cancel()
 	expired, stop := context.WithDeadline(ctx, time.Now().Add(-time.Second))
 	defer stop()
-	var first uint64
+	var first, proposed uint64
 	produce := func(seq uint64) action {
 		return func(n *consensus.Node, deadline uint64) (consensus.Ticket, error) {
 			if first == 0 {
 				first = n.Status().Last
-			} else if n.Status().Last != first {
-				t.Error("drained between adjacent appends")
 			}
+			wantLast := first
+			if size == nil {
+				wantLast += proposed
+			}
+			if got := n.Status().Last; got != wantLast {
+				t.Errorf("before proposal %d, durable index %d, want %d", proposed+1, got, wantLast)
+			}
+			proposed++
 			return n.Produce("actor", "writer", seq, []byte("payload"), deadline)
 		}
 	}

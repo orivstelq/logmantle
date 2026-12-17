@@ -7,8 +7,12 @@ import (
 	"time"
 )
 
+const MaxAppendBatchSize = 8
+
 // Runtime configures the process without changing its persisted identity.
 type Runtime struct {
+	// A pointer distinguishes omission from an explicit zero.
+	AppendBatchSize   *int      `toml:"append_batch_size,omitempty"`
 	OperatorListen    string    `toml:"operator_listen"`
 	ClientListen      string    `toml:"client_listen"`
 	ClientTLS         *TLSFiles `toml:"client_tls"`
@@ -53,6 +57,12 @@ func (c Config) Node() (Runtime, error) {
 		return Runtime{}, errors.New("node commands require [runtime] configuration")
 	}
 	r := *c.Runtime
+	if r.AppendBatchSize == nil {
+		r.AppendBatchSize = new(1)
+	}
+	if *r.AppendBatchSize < 1 || *r.AppendBatchSize > MaxAppendBatchSize {
+		return Runtime{}, fmt.Errorf("runtime.append_batch_size must be between 1 and %d", MaxAppendBatchSize)
+	}
 	r.Peers = append([]Peer(nil), r.Peers...)
 	if r.OperatorListen == "" {
 		r.OperatorListen = fmt.Sprintf("127.0.0.1:%d", 7900+c.NodeID)

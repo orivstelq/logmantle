@@ -10,6 +10,7 @@ The input is strict TOML, limited to 16 KiB. Unknown keys are rejected. The iden
 | `runtime.peer_listen` | Literal IP:port for inbound peer traffic |
 | `runtime.peers` | Exactly three distinct voter IDs and literal dial addresses |
 | `runtime.peer_tls` | Required `ca`, `cert`, `key` file paths |
+| `runtime.append_batch_size` | Default 1, integer from 1 to 8 |
 | `runtime.tick_ms` | Default 100, range 20 to 1,000 |
 | `runtime.peer_timeout_ms` | Default 500, range 50 to 3,000 |
 | `runtime.peer_queue` | Default 16, range 1 to 64 packets |
@@ -19,6 +20,8 @@ The input is strict TOML, limited to 16 KiB. Unknown keys are rejected. The iden
 | `runtime.client_connections` | Default 8 when enabled, range 1 to 16 |
 | `runtime.operator_listen` | Loopback IP:port, default 127.0.0.1:7900 plus the voter ID |
 
+To opt in for burst traffic, add `append_batch_size = 8` under `[runtime]` on each voter. The owner takes at most that many consecutive appends already in the queue. It never waits for a batch to fill. Reads and checkpoint writes end a batch. Each append keeps its own deadline and result. Set the value to 1 or omit it to drain after each append. The setting takes effect at startup and does not change stored data.
+
 The peer and client authorities must use separate keys. TLS key files must be private regular files. The certificate namespace uses the lowercase hex SHA-256 of the cluster identifier split into two 32-character DNS labels followed by `.logmantle.invalid`.
 
 | Certificate | Sole DNS SAN | Extended key usage |
@@ -27,4 +30,4 @@ The peer and client authorities must use separate keys. TLS key files must be pr
 | Stream server N | `node-N.stream.<namespace>` | Server authentication |
 | Stream principal P | `client-P.stream.<namespace>` | Client authentication |
 
-The principal consists of 1 to 48 lowercase letters, digits or hyphens and cannot end in a hyphen. [Runnable three-voter settings](../examples) illustrate all fields. The [specification](../SPEC.md) defines fixed storage and protocol limits.
+The principal consists of 1 to 48 lowercase letters, digits or hyphens and cannot end in a hyphen. [Runnable three-voter settings](../examples) show the default setup. The [specification](../SPEC.md) defines fixed storage and protocol limits.

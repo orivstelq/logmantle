@@ -49,3 +49,53 @@ func TestDecodeReadError(t *testing.T) {
 type errorReader struct{}
 
 func (errorReader) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
+
+func TestAppendBatchSize(t *testing.T) {
+	const base = `cluster_id = "batch"
+node_id = 1
+[runtime]
+data_dir = "data"
+peer_listen = "127.0.0.1:7801"
+peer_tls = {ca="ca", cert="cert", key="key"}
+peers = [
+  {id=1, address="127.0.0.1:7801"},
+  {id=2, address="127.0.0.1:7802"},
+  {id=3, address="127.0.0.1:7803"},
+]
+`
+	for _, tc := range []struct {
+		name, value string
+		want        int
+	}{
+		{"omitted", "", 1},
+		{"disabled", "1", 1},
+		{"intermediate", "4", 4},
+		{"maximum", "8", 8},
+		{"zero", "0", 0},
+		{"negative", "-1", 0},
+		{"above maximum", "9", 0},
+		{"fraction", "1.5", 0},
+		{"string", "'8'", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := base
+			if tc.value != "" {
+				input += "append_batch_size = " + tc.value + "\n"
+			}
+			cfg, err := Decode(strings.NewReader(input))
+			if tc.want == 0 {
+				if err == nil {
+					t.Fatalf("accepted append_batch_size = %s", tc.value)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := cfg.Node()
+			if err != nil || r.AppendBatchSize == nil || *r.AppendBatchSize != tc.want {
+				t.Fatalf("Node() = %+v, %v, want batch size %d", r, err, tc.want)
+			}
+		})
+	}
+}
