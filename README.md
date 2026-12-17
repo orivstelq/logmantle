@@ -8,7 +8,7 @@ Append binary events with a producer identity and sequence, fetch committed page
 
 ## Requirements
 
-Use Go 1.27.4 for source and release builds. An ordinary source build at the v0.1.0 tag reports v0.1.0, matching the archives and Compose image. Native verification covers Darwin arm64 and Linux amd64. The Compose demonstration requires a local Linux Docker engine and Docker Compose. The hosted Compose verification covers Linux amd64.
+Use Go 1.27.5 for source and release builds. An ordinary source build at the v0.1.0 tag reports v0.1.0, matching the archives and Compose image. Native verification covers Darwin arm64 and Linux amd64. The Compose demonstration requires a local Linux Docker engine and Docker Compose. The hosted Compose verification covers Linux amd64.
 
 ## Quick start
 

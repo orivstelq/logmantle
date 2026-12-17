@@ -16,7 +16,7 @@ Version 1 uses explicit magic, byte ordering, checked length and CRC32C framing.
 
 ## Platforms and limits
 
-Development verification targets the installed Go 1.27.4 toolchain on Darwin arm64. GitHub Actions targets Linux amd64 and must pass before Linux support is claimed. Other OS and architecture combinations are unverified.
+Development verification targets the installed Go 1.27.5 toolchain on Darwin arm64. GitHub Actions targets Linux amd64 and must pass before Linux support is claimed. Other OS and architecture combinations are unverified.
 
 | Ceiling | Value | Rationale |
 | --- | --- | --- |
