@@ -154,3 +154,38 @@ The release starts from the independently verified v0.1.0-rc.1 checkpoint at `e6
 | --- | ---: | --- |
 | logmantle-v0.1.0-darwin-arm64.tar.gz | 6,436,767 | `2443bff5f8bacbf5c9c1f2be346e1f246c2364f6cef54353ffb549073b26eeaf` |
 | logmantle-v0.1.0-linux-amd64.tar.gz | 6,824,046 | `2588e426cc4b39bb9b4c635d4667ae4bb86ec10b29ffd07fff5c7e7e1def8f9a` |
+
+## Queued append benchmark
+
+Each run used three native voter processes on one Apple M2 (8 CPUs, 8 GiB RAM, macOS 27.3 arm64, Go 1.27.5). Each trial started with fresh temporary directories, mutual TLS over TCP loopback and a newly elected leader. The workload sent 128 distinct 1,024-byte events with one connection per producer.
+
+* **Continuous** producers sent the next sequence as soon as the previous call returned.
+* **Burst** producers issued 16 rounds of eight concurrent calls. Each round waited for every reply before starting the next round.
+
+Throughput includes the entire workload, including waits between rounds. Latency runs from client invocation to reply. Each cell is the median of three trial statistics. Each trial used nearest-rank percentiles over successful calls. Syncs per append divide the sum of the three voters' file and directory sync count deltas by successful appends. The harness sampled `logmantle_storage_sync_duration_seconds_count` outside the timed interval after each voter applied the election entry and again after all events were applied. No retries, reads or checkpoints ran in the measured phase.
+
+The baseline used `d17704f`. The control used the same owner with the dependencies from `9e8ca65`. The candidate used the source of `63fcd32`. The three repetitions rotated which binary ran first. All 3,456 appends succeeded with zero ambiguous outcomes. See the [individual trial measurements](docs/benchmarks/append-batching.csv).
+
+| Workload | Producers | Build | Appends/s | p50 (ms) | p95 (ms) | Syncs/append |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| Continuous | 1 | Baseline | 20.28 | 49.12 | 56.66 | 21.00 |
+| Continuous | 1 | Control | 19.02 | 50.69 | 69.08 | 21.00 |
+| Continuous | 1 | Candidate | 19.19 | 50.93 | 61.79 | 21.00 |
+| Continuous | 8 | Baseline | 24.16 | 327.04 | 415.83 | 19.45 |
+| Continuous | 8 | Control | 23.03 | 342.90 | 452.11 | 19.45 |
+| Continuous | 8 | Candidate | 21.99 | 355.79 | 475.95 | 19.74 |
+| Burst | 8 | Baseline | 21.64 | 316.91 | 398.14 | 20.41 |
+| Burst | 8 | Control | 22.24 | 305.13 | 376.02 | 20.58 |
+| Burst | 8 | Candidate | 25.76 | 214.79 | 324.26 | 17.19 |
+
+To reproduce, build each revision with `go build -o <output> ./cmd/logmantle`. Use the candidate harness for all three executables.
+
+```sh
+go build -o bin/bench ./tools/benchmark
+bin/bench -binary "$executable" -workload append
+bin/bench -binary "$executable" -workload burst
+```
+
+With eight producers sending in bursts, batching raised median throughput by 19.0% and reduced syncs per successful append by 15.8% relative to main. With eight continuously active producers, throughput fell 9.0% and p95 rose 14.5%. Compared with the dependency-only control, the candidate gained 15.8% in burst throughput and lost 4.5% in continuous throughput with eight producers. One continuous candidate trial reached a p95 of 1.94 seconds. These short loopback trials show a benefit for queued bursts and substantial variation in tail latency.
+
+The original security scan flagged GO-2026-7051 in x/net v0.62.0 on the CLI status path. Commit `9e8ca65` updates x/net to v0.64.0 along with the required x/sys and x/text versions. The final Darwin arm64 run of `make verify smoke fuzz coverage simulation protocol-check integration security release-audit` passed, including races, four fuzz targets, 19 simulation scenarios and a clean vulnerability scan. Statement coverage was 63.5%.
