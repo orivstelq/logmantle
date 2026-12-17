@@ -54,32 +54,62 @@ type measurement struct {
 	ambiguous int
 }
 
+func (s *measurement) record(d time.Duration, err error) {
+	if err == nil {
+		s.samples = append(s.samples, d)
+		return
+	}
+	s.errors = append(s.errors, err.Error())
+	if strings.Contains(err.Error(), "unknown_mutation") {
+		s.ambiguous++
+	}
+}
+
 func measure(name string, payload, workers, ops int, call func(worker, seq int) error) result {
 	start := time.Now()
 	stats := make([]measurement, workers)
 	var group sync.WaitGroup
 	for worker := range workers {
 		group.Go(func() {
-			s := &stats[worker]
 			for seq := 1; seq <= ops/workers; seq++ {
 				called := time.Now()
 				err := call(worker, seq)
-				d := time.Since(called)
+				stats[worker].record(time.Since(called), err)
 				if err != nil {
-					s.errors = append(s.errors, err.Error())
-					if strings.Contains(err.Error(), "unknown_mutation") {
-						s.ambiguous++
-					}
 					// Do not advance a producer sequence after any failed
 					// operation. The caller can audit the unattempted work.
 					break
 				}
-				s.samples = append(s.samples, d)
 			}
 		})
 	}
 	group.Wait()
 	return summarize(name, payload, workers, time.Since(start), stats)
+}
+
+// Start one request per producer and wait for the entire round before
+// issuing the next burst. Round waits count toward throughput only.
+func measureBursts(payload, workers, ops int, call func(worker, seq int) error) result {
+	start := time.Now()
+	stats := make([]measurement, workers)
+rounds:
+	for seq := 1; seq <= ops/workers; seq++ {
+		var group sync.WaitGroup
+		for worker := range workers {
+			group.Go(func() {
+				called := time.Now()
+				err := call(worker, seq)
+				stats[worker].record(time.Since(called), err)
+			})
+		}
+		group.Wait()
+		for _, stat := range stats {
+			if len(stat.errors) > 0 {
+				break rounds
+			}
+		}
+	}
+	return summarize("append-burst", payload, workers, time.Since(start), stats)
 }
 
 func summarize(name string, payload, workers int, elapsed time.Duration, stats []measurement) result {
@@ -189,7 +219,20 @@ func systemText(binary string, args ...string) string {
 func main() {
 	binary := flag.String("binary", "bin/logmantle", "native Logmantle executable to benchmark")
 	storageName := flag.String("storage", "native temporary directory", "verified storage environment description")
+	workload := flag.String("workload", "full", "full suite, append (1 and 8 producers), or burst (8 producers in rounds)")
 	flag.Parse()
+	var sizes, concurrencies []int
+	switch *workload {
+	case "full":
+		sizes, concurrencies = []int{128, 1024, 16384}, []int{1, 4}
+	case "append":
+		sizes, concurrencies = []int{1024}, []int{1, 8}
+	case "burst":
+		sizes, concurrencies = []int{1024}, []int{8}
+	default:
+		fmt.Fprintln(os.Stderr, "workload must be full, append or burst")
+		os.Exit(2)
+	}
 	path, err := filepath.Abs(*binary)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -212,19 +255,21 @@ func main() {
 		r.OSVersion = systemText("sw_vers", "-productVersion")
 		r.RAMBytes, _ = strconv.ParseUint(systemText("sysctl", "-n", "hw.memsize"), 10, 64)
 	}
-	for _, size := range []int{128, 1024, 16384} {
-		rs, e := storageTrial(filepath.Join(root, "storage-"+strconv.Itoa(size)), size)
-		r.Results = append(r.Results, rs...)
-		if e != nil {
-			r.Failures = append(r.Failures, e.Error())
+	for _, size := range sizes {
+		if *workload == "full" {
+			rs, e := storageTrial(filepath.Join(root, "storage-"+strconv.Itoa(size)), size)
+			r.Results = append(r.Results, rs...)
+			if e != nil {
+				r.Failures = append(r.Failures, e.Error())
+			}
 		}
-		for _, workers := range []int{1, 4} {
+		for _, workers := range concurrencies {
 			dir, err := os.MkdirTemp(root, "cluster-")
 			if err != nil {
 				r.Failures = append(r.Failures, err.Error())
 				continue
 			}
-			trial, e := clusterTrial(ctx, path, dir, size, workers)
+			trial, e := clusterTrial(ctx, path, dir, size, workers, *workload)
 			r.Cluster = append(r.Cluster, trial)
 			if e != nil {
 				r.Failures = append(r.Failures, fmt.Sprintf("%d bytes, concurrency %d: %v", size, workers, e))

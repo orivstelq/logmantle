@@ -27,12 +27,14 @@ import (
 const benchCluster = "benchmark"
 
 type clusterResult struct {
-	Payload     int      `json:"payload_bytes"`
-	Concurrency int      `json:"concurrency"`
-	Results     []result `json:"results"`
-	PeakRSSKiB  uint64   `json:"peak_aggregate_rss_kib"`
-	RSSSamples  int      `json:"rss_samples"`
-	FailoverMS  float64  `json:"sigkill_to_readiness_ms"`
+	Payload        int      `json:"payload_bytes"`
+	Concurrency    int      `json:"concurrency"`
+	Results        []result `json:"results"`
+	PeakRSSKiB     uint64   `json:"peak_aggregate_rss_kib"`
+	RSSSamples     int      `json:"rss_samples"`
+	FailoverMS     float64  `json:"sigkill_to_readiness_ms,omitempty"`
+	AppendSyncs    uint64   `json:"append_cluster_syncs,omitempty"`
+	SyncsPerAppend float64  `json:"syncs_per_successful_append,omitempty"`
 }
 
 type child struct {
@@ -246,7 +248,7 @@ func collectRSS(ctx context.Context, workers [4]*child) (chan struct{}, func() (
 	}
 }
 
-func clusterTrial(ctx context.Context, binary, dir string, size, concurrency int) (r clusterResult, err error) {
+func clusterTrial(ctx context.Context, binary, dir string, size, concurrency int, workload string) (r clusterResult, err error) {
 	r = clusterResult{Payload: size, Concurrency: concurrency}
 	ports, err := addresses()
 	if err != nil {
@@ -298,9 +300,33 @@ func clusterTrial(ctx context.Context, binary, dir string, size, concurrency int
 		}
 		return nil
 	}
-	r.Results = append(r.Results, measure("append", size, concurrency, samples, func(w, s int) error { return call(w, s, false) }))
+	var before uint64
+	if workload != "full" {
+		before, err = clusterSyncs(ctx, ports, 0)
+		if err != nil {
+			return r, err
+		}
+	}
+	appendCall := func(w, s int) error { return call(w, s, false) }
+	if workload == "burst" {
+		r.Results = append(r.Results, measureBursts(size, concurrency, samples, appendCall))
+	} else {
+		r.Results = append(r.Results, measure("append", size, concurrency, samples, appendCall))
+	}
 	if r.Results[0].ErrorCount != 0 {
 		return r, errors.New("append workload failed")
+	}
+	if workload != "full" {
+		after, err := clusterSyncs(ctx, ports, samples)
+		if err != nil {
+			return r, err
+		}
+		if after <= before {
+			return r, errors.New("cluster sync count did not increase")
+		}
+		r.AppendSyncs = after - before
+		r.SyncsPerAppend = float64(r.AppendSyncs) / float64(r.Results[0].Successes)
+		return r, nil
 	}
 	r.Results = append(r.Results, measure("duplicate-retry", size, concurrency, samples, func(w, _ int) error { return call(w, samples/concurrency, true) }))
 	r.Results = append(r.Results, measure("fetch-page-8", size, concurrency, samples, func(w, _ int) error {
