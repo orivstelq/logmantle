@@ -20,6 +20,14 @@ import (
 
 func TestNetworkStreamOperations(t *testing.T) {
 	cfgs, author, other := testkit.StreamConfigs(t, "stream-test")
+	// Use the production heartbeat and RPC budgets. Coverage and cold
+	// TLS setup can stall a 30 ms test clock during synchronous writes.
+	for _, cfg := range cfgs[1:] {
+		cfg.Runtime.TickMS, cfg.Runtime.PeerTimeoutMS = 0, 0
+		if err := Initialize(cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var nodes [4]*Host
 	var clients [4]*streamclient.Client
 	start := func(id uint64) {
@@ -37,9 +45,6 @@ func TestNetworkStreamOperations(t *testing.T) {
 		})
 	}
 	for id := uint64(1); id <= 3; id++ {
-		if err := Initialize(cfgs[id]); err != nil {
-			t.Fatal(err)
-		}
 		start(id)
 		c, err := streamclient.Dial(cfgs[id].Runtime.ClientListen, "stream-test", id, author)
 		if err != nil {
@@ -54,7 +59,23 @@ func TestNetworkStreamOperations(t *testing.T) {
 			for id := uint64(1); id <= 3; id++ {
 				if nodes[id] != nil {
 					s := nodes[id].Status()
-					if s.IsLeader && s.Commit > after {
+					if s.IsLeader && s.Applied > after {
+						// A cached leader flag can outlive quorum. Require a
+						// live current-term barrier and converged participants.
+						for _, peer := range nodes[1:] {
+							if peer == nil {
+								continue
+							}
+							p := peer.Status()
+							if p.Term != s.Term || p.Leader != id || p.Applied < s.Commit {
+								return false
+							}
+						}
+						ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+						defer cancel()
+						if _, err := clients[id].Fetch(ctx, &wire.FetchRequest{Offset: 1}); err != nil || nodes[id].Status().Term != s.Term {
+							return false
+						}
 						leader = id
 						return true
 					}

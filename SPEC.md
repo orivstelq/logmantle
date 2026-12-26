@@ -102,3 +102,17 @@ An offline migration MUST obtain ownership of all three voter directories simult
 Restore MUST require a separately trusted digest, a different valid cluster ID and an absent destination under a trusted parent. Regenerate the three bootstrap contexts, retain subsequent commands, reset the vote, reconstruct and read back all three durable voter stores, then sync and exclusively publish the complete group. Installation is offline only. Fresh credentials and routing isolation are operator responsibilities.
 
 The public Go client connects to one named voter, verifies stream TLS identity and requires deadlines. It MUST distinguish ambiguous mutations from known rejections. A leader hint can be stale. No client method advances a producer sequence or retries an ambiguous mutation on behalf of the caller. See docs/GO-CLIENT.md.
+
+## Candidate storage policy
+
+The version 1 segment limit remains a hard maximum. With the
+default maximum, seal the first 32 segments after reaching
+8 KiB and subsequent segments after reaching 80 KiB. A frame
+can cross the soft target. Even with no bytes charged against
+the first 32 segments the remaining 32 MiB takes at most 410
+more segments for a fresh append-only history. Existing files
+need no migration. The file, directory, manifest publication
+and cleanup barriers remain unchanged. Never append into an
+existing published file. Complete frames beyond its published
+extent still mean corruption. No online snapshots, truncation
+or expiration are supported.

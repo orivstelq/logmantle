@@ -74,6 +74,9 @@ func (s *simulation) settle() {
 			s.fail("INV-09", "scheduler or message queue exceeded bounds")
 		}
 		s.observe()
+		s.result.Frames = append(s.result.Frames, Frame{
+			Through: uint64(len(s.result.Trace)), Groups: [3]uint8(s.groups[1:]), Nodes: s.result.Nodes,
+		})
 	}
 }
 

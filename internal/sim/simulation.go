@@ -63,16 +63,27 @@ type NodeState struct {
 	Leader        uint64 `json:"leader,omitempty"`
 }
 
+// Frame holds a checked observation after one scheduled transition.
+// Through is the inclusive trace sequence, never a Raft index.
+type Frame struct {
+	Through uint64       `json:"through"`
+	Groups  [3]uint8     `json:"groups"`
+	Nodes   [3]NodeState `json:"nodes"`
+}
+
 type Report struct {
-	Scenario string       `json:"scenario"`
-	Seed     uint64       `json:"seed"`
-	MaxSteps int          `json:"max_steps"`
-	Steps    int          `json:"steps"`
-	Checker  string       `json:"checker"`
-	History  []Operation  `json:"history"`
-	Trace    []Trace      `json:"trace"`
-	Nodes    [3]NodeState `json:"nodes"`
-	Failure  *Failure     `json:"failure,omitempty"`
+	Version    int          `json:"version"`
+	Invariants string       `json:"invariants"`
+	Frames     []Frame      `json:"frames"`
+	Scenario   string       `json:"scenario"`
+	Seed       uint64       `json:"seed"`
+	MaxSteps   int          `json:"max_steps"`
+	Steps      int          `json:"steps"`
+	Checker    string       `json:"checker"`
+	History    []Operation  `json:"history"`
+	Trace      []Trace      `json:"trace"`
+	Nodes      [3]NodeState `json:"nodes"`
+	Failure    *Failure     `json:"failure,omitempty"`
 }
 
 func (r Report) Reproduce() string {
@@ -122,7 +133,7 @@ func Run(options Options) (Report, error) {
 		return Report{}, fmt.Errorf("max-steps must be between 1 and %d", MaxSteps)
 	}
 	s := &simulation{
-		result: Report{Scenario: options.Scenario, Seed: options.Seed, MaxSteps: options.MaxSteps, Checker: "not-run",
+		result: Report{Version: 1, Scenario: options.Scenario, Seed: options.Seed, MaxSteps: options.MaxSteps, Checker: "not-run",
 			History: []Operation{}, Trace: []Trace{}},
 		random: rand.New(rand.NewPCG(options.Seed, options.Seed^0x9e3779b97f4a7c15)),
 	}
@@ -141,6 +152,13 @@ func Run(options Options) (Report, error) {
 			s.fail("INV-11", "Porcupine rejected the operation history")
 		case "inconclusive":
 			s.fail("INV-11", "Porcupine was inconclusive within its execution bounds")
+		}
+	}
+	s.result.Invariants = "passed"
+	if s.result.Failure != nil {
+		s.result.Invariants = "failed"
+		if s.result.Checker == "inconclusive" {
+			s.result.Invariants = "inconclusive"
 		}
 	}
 	return s.result, nil

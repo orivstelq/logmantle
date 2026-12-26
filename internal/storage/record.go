@@ -30,7 +30,13 @@ func validType(t raftpb.EntryType) bool {
 }
 
 func encodeRecord(e raftpb.Entry) []byte {
-	record := make([]byte, recordHeader+len(e.Data))
+	return appendRecord(nil, e)
+}
+
+func appendRecord(dst []byte, e raftpb.Entry) []byte {
+	start := len(dst)
+	dst = append(dst, make([]byte, recordHeader+len(e.Data))...)
+	record := dst[start:]
 	copy(record, recordMagic)
 	order.PutUint16(record[6:], uint16(e.Type))
 	order.PutUint32(record[8:], uint32(len(e.Data)))
@@ -38,7 +44,7 @@ func encodeRecord(e raftpb.Entry) []byte {
 	order.PutUint64(record[24:], e.Term)
 	copy(record[recordHeader:], e.Data)
 	order.PutUint32(record[12:], recordChecksum(record))
-	return record
+	return dst
 }
 
 func recordChecksum(record []byte) uint32 {

@@ -25,8 +25,8 @@ func mustRun(t *testing.T, options Options) Report {
 }
 
 func TestRegressionScenarios(t *testing.T) {
-	if len(Names()) != 19 {
-		t.Fatalf("got %d scenarios, want 19", len(Names()))
+	if len(Names()) != 22 {
+		t.Fatalf("got %d scenarios, want 22", len(Names()))
 	}
 	for _, name := range Names() {
 		for _, seed := range regressionSeeds {
@@ -89,5 +89,22 @@ func TestBoundedFailureReport(t *testing.T) {
 		if _, err := Run(bad); err == nil {
 			t.Fatalf("accepted invalid options %+v", bad)
 		}
+	}
+}
+
+func TestFrameEvidence(t *testing.T) {
+	r := mustRun(t, Options{Scenario: "lost-reply", Seed: 42, MaxSteps: DefaultSteps})
+	if r.Version != 1 || r.Invariants != "passed" || len(r.Frames) != r.Steps || r.Frames[r.Steps-1].Nodes != r.Nodes {
+		t.Fatal("missing recorded observations")
+	}
+	var last uint64
+	for _, f := range r.Frames {
+		if f.Through <= last || f.Through > uint64(len(r.Trace)) {
+			t.Fatal("frame not aligned to trace")
+		}
+		last = f.Through
+	}
+	if len(r.History) != 2 || r.History[0].Outcome != unknown || !r.History[1].Result.Duplicate || r.Nodes[0].Events != 1 {
+		t.Fatal("lost response evidence incomplete")
 	}
 }

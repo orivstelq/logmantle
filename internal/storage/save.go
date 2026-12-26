@@ -153,6 +153,21 @@ func (s *Store) validateState(entries []raftpb.Entry, hard raftpb.HardState, las
 	return nil
 }
 
+// Seal short initial segments to avoid recopying the whole prefix on
+// small logs. The remaining 32 MiB needs at most 410 more segments at
+// 80 KiB. The threshold is checked BEFORE the next append, so a large
+// record never wastes the remainder of a small target. Keep explicit
+// custom segment limits and the on-disk version 1 ceiling unchanged.
+func (s *Store) rotate(count, used, frame int) bool {
+	if used+frame > s.m.segmentBytes {
+		return true
+	}
+	if s.m.segmentBytes != limits.SegmentBytes {
+		return false
+	}
+	return used >= 80<<10 || count <= 32 && used >= 8<<10
+}
+
 func (s *Store) plan(entries []raftpb.Entry, generation uint64) (int, int, []segmentWrite, []location, error) {
 	prefix := int(entries[0].Index - 1)
 	keep := len(s.m.segments)
@@ -163,7 +178,7 @@ func (s *Store) plan(entries []raftpb.Entry, generation uint64) (int, int, []seg
 		carry = loc.offset
 	} else if keep != 0 {
 		old := s.m.segments[keep-1]
-		if old.size+recordHeader+len(entries[0].Data) <= s.m.segmentBytes {
+		if !s.rotate(keep, old.size, recordHeader+len(entries[0].Data)) {
 			keep--
 			carry = old.size
 		}
@@ -179,7 +194,7 @@ func (s *Store) plan(entries []raftpb.Entry, generation uint64) (int, int, []seg
 	}
 	for _, e := range entries {
 		frameSize := recordHeader + len(e.Data)
-		if size == 0 || size+frameSize > s.m.segmentBytes {
+		if size == 0 || s.rotate(segments, size, frameSize) {
 			segments++
 			size = 0
 		}
@@ -211,12 +226,12 @@ func (s *Store) plan(entries []raftpb.Entry, generation uint64) (int, int, []seg
 	}
 	for _, e := range entries {
 		frameSize := recordHeader + len(e.Data)
-		if len(writes) == 0 || len(writes[len(writes)-1].data)+frameSize > s.m.segmentBytes {
+		if len(writes) == 0 || s.rotate(keep+len(writes), len(writes[len(writes)-1].data), frameSize) {
 			writes = append(writes, segmentWrite{ref: segment{first: e.Index, generation: generation}})
 		}
 		w := &writes[len(writes)-1]
 		refs = append(refs, location{segment: keep + len(writes) - 1, offset: len(w.data), size: frameSize, term: e.Term})
-		w.data = append(w.data, encodeRecord(e)...)
+		w.data = appendRecord(w.data, e)
 		w.ref.last, w.ref.size = e.Index, len(w.data)
 	}
 	return keep, prefix, writes, refs, nil

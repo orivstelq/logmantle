@@ -66,3 +66,15 @@ A timeout after possible mutation admission leaves an ambiguous result. Determin
 | Restore exposes only a complete group and preserves receipt, checkpoint and event semantics across identities. | TestInterruptedInstall fails the second voter in the production restore path. TestConcurrentRestorePublishesOnce races two complete installations. TestMigrateAndElect elects, reads, retries and appends using the restored group. |
 | Integrity and semantic validity are separate checks. | TestImageRejectMalformedFrames, FuzzDecodeImage and TestRejectInvalidCommittedCommandWithValidChecksums exercise structural damage, wrong lengths and correctly checksummed invalid commands. |
 | No application-level resend follows a lost acknowledgement. | TestThreeVoterClientRecovery drops a committed response, exercises failover, and checks the original offset after an explicit identical retry. |
+
+## Candidate evidence
+
+TestEarlyRotationCrash checks INV-01, INV-05 and INV-06 at
+segment creation, synchronization and manifest publication.
+TestFrameEvidence binds simulator steps to the actual trace.
+The capacity and manifest-interruption scenarios exercise
+INV-17 and INV-01 with the real store. The lost-reply history
+requires a duplicate receipt and one event after restart.
+TestNetworkStreamOperations now waits for a current-term read
+barrier and applied participant convergence before exercising
+mutations. A fresh read cannot prevent subsequent quorum loss.
