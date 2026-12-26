@@ -8,7 +8,7 @@ Initialize each new voter once with `logmantle node init --file node.toml`. Star
 
 ## Inspect and operate
 
-Use `logmantle node status --file node.toml` to inspect lifecycle state, term, known leader, durable commit, applied index, event high-water mark and capacity. A follower can be healthy while refusing leader operations. Readiness performs a bounded quorum read. Use `/metrics` on the loopback operator endpoint for operation latency and admission, peer queue and delivery, storage synchronization and capacity metrics.
+Use `logmantle node status --file node.toml` to inspect lifecycle state, term, known leader, durable commit, applied index, event high-water mark and capacity. On the leader, Followers gives each follower ID, acknowledged match index and lag in Raft entries relative to the durable last index. The Prometheus gauge logmantle_raft_replication_lag_entries uses a fixed voter label. These counts include bookkeeping and uncommitted entries. A follower can be healthy while refusing leader operations. Readiness performs a bounded quorum read. Use `/metrics` on the loopback operator endpoint for operation latency and admission, peer queue and delivery, storage synchronization and capacity metrics.
 
 Pass `--target`, `--cluster`, `--node`, `--ca`, `--cert` and `--key` to the client. Use the reported voter hint after a not-leader response. Use the original principal, producer, sequence and payload when retrying a mutation whose result is uncertain. A transport timeout may follow durable commitment. Checkpoints store acknowledged consumer progress in the log.
 
@@ -20,8 +20,50 @@ The [Compose guide](COMPOSE.md) covers the disposable demonstration. Keep demons
 
 ## Verify release artifacts
 
-Use the release tag for the source checkout. The source build, archives and Compose image at v0.1.0 report the same version. Verify each downloaded archive against its SHA-256 sidecar before extracting it. Run the version, configuration validation and healthy simulation checks in the archive's usage guide.
+Use the release tag for the source checkout. Match the archive to its source revision and inspect the reported version. Verify each downloaded archive against its SHA-256 sidecar before extracting it. Run the version, configuration validation and healthy simulation checks in the archive's usage guide.
 
-The [verification workflow](../.github/workflows/verify.yml) runs native Linux tests, the Compose demonstration and the Linux amd64 archive verification. From the same source revision, run `make release-audit release-build release-verify TARGET=darwin/arm64` on native Darwin arm64. Set `TARGET=linux/amd64` on native Linux amd64. Set `DIST` to a separate directory when rebuilding an archive for byte comparison.
+The [verification workflow](../.github/workflows/verify.yml) runs native Linux amd64 and macOS arm64 verification, browser checks and the Linux Compose demonstration. From the same source revision, run `make release-audit release-build release-verify TARGET=darwin/arm64` on native Darwin arm64. Set `TARGET=linux/amd64` on native Linux amd64. Set `DIST` to a separate directory when rebuilding an archive for byte comparison.
 
-See the [release notes](RELEASE-NOTES.md) for the experimental scope and supported archive targets.
+See the [release notes](RELEASE-NOTES.md) for the supported scope and supported archive targets.
+
+For controlled migration, read [offline backup and restore](RECOVERY.md). The [release notes](RELEASE-NOTES.md) include the rolling restart order.
+
+## Local console
+
+Run the console on the host with the three operator listeners.
+All three config files must describe the same cluster, in voter
+ID order. Supply a separate stream client identity. The CLI
+reads the configured addresses. It does not use the voter keys
+to inspect events. Use explicit, dialable stream addresses.
+
+```sh
+logmantle console node1.toml node2.toml node3.toml \
+  --ca client/stream-ca.pem --cert client/stream.pem \
+  --key client/stream-key.pem
+```
+
+Open the printed HTML file and follow the link. The launcher
+is private. Reopen it after a page refresh. Ctrl+C stops the
+console without stopping operational voters.
+
+Cluster polls each local endpoint separately every five seconds.
+Status indicates reachability. Ready requires the leader's
+fresh quorum check and space for a maximum mutation. A leader
+may step down between probes. A failed observation immediately
+invalidates readiness. Samples older than ten seconds are stale.
+Match and lag reflect one leader's knowledge of replication.
+They cannot establish follower application or a global snapshot.
+
+Stream uses authenticated Fetch. The next page starts at the
+server's next offset. Base64 and hex preserve arbitrary bytes.
+Consumers reads one named group in the client principal's
+namespace. Its lag uses [bracketed reads](GO-CLIENT.md).
+Failures shows only [recorded transitions](SIMULATION.md).
+
+Plan to stop writing before any admission ceiling. Include
+retries, rejected commands and checkpoints when sizing. Stop
+producers, reconcile unknown outcomes and make a verified
+offline backup while the group can still elect a leader.
+There is no supported in-place way to free log capacity.
+An I/O error stops a voter. Preserve its disk and investigate
+the cause before restart. Never delete segments to make room.

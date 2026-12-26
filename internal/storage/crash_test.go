@@ -151,3 +151,47 @@ func TestTailTruncationFailure(t *testing.T) {
 		})
 	}
 }
+
+// A soft rotation must leave the sealed segment in the old generation,
+// including when the new manifest is visible but not yet durable.
+func TestEarlyRotationCrash(t *testing.T) {
+	for _, tc := range []struct {
+		op     faultfs.Operation
+		prefix string
+		skip   int
+	}{
+		{faultfs.Create, "seg-", 0}, {faultfs.Write, "seg-", 0}, {faultfs.FileSync, "seg-", 0},
+		{faultfs.DirectorySync, "node", 0}, {faultfs.FileSync, "manifest.tmp", 0},
+		{faultfs.Rename, "manifest.tmp", 0}, {faultfs.DirectorySync, "node", 1},
+	} {
+		disk := faultfs.New()
+		opts := storage.Options{FS: disk, Identity: config.Config{ClusterID: "rotate", NodeID: 1}}
+		s, err := storage.Open("/node", opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		save := func(index uint64) error {
+			return s.Save([]raftpb.Entry{{Term: 1, Index: index, Data: make([]byte, 8192)}}, raftpb.HardState{Term: 1, Commit: index})
+		}
+		if err := save(1); err != nil {
+			t.Fatal(err)
+		}
+		disk.Arm(faultfs.Fault{Operation: tc.op, Prefix: tc.prefix, Skip: tc.skip})
+		if err := save(2); !errors.Is(err, faultfs.ErrInjected) {
+			t.Fatalf("%v: %v", tc, err)
+		}
+		disk.PowerLoss()
+		s, err = storage.OpenExisting("/node", opts)
+		if err != nil || s.HardState().Commit != 1 {
+			t.Fatalf("old manifest: %v", err)
+		}
+		if err := save(2); err != nil {
+			t.Fatal(err)
+		}
+		disk.PowerLoss()
+		s, err = storage.OpenExisting("/node", opts)
+		if err != nil || s.Usage().Segments != 2 || s.HardState().Commit != 2 {
+			t.Fatalf("published rotation: %v", err)
+		}
+	}
+}

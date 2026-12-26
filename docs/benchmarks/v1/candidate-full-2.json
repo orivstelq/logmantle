@@ -1,0 +1,653 @@
+{
+  "append_batch_size": 1,
+  "utc_date": "2026-12-26",
+  "os": "darwin",
+  "architecture": "arm64",
+  "os_version": "27.3",
+  "hardware": "Apple M2",
+  "cpus": 8,
+  "ram_bytes": 8589934592,
+  "go": "go1.27.5",
+  "storage_environment": "native temporary directory",
+  "execution_mode": "native separate processes, TCP loopback",
+  "results": [
+    {
+      "operation": "storage-append-sync",
+      "payload_bytes": 128,
+      "concurrency": 1,
+      "attempts": 128,
+      "successes": 128,
+      "error_count": 0,
+      "ambiguous_count": 0,
+      "seconds": 1.440392667,
+      "successful_ops_per_second": 88.86465679292436,
+      "latency_ms": {
+        "median": 11.982416,
+        "p95": 12.416917,
+        "p99": 13.992834
+      },
+      "bytes_written": 512128,
+      "write_amplification": 31.2578125
+    },
+    {
+      "operation": "storage-reopen",
+      "payload_bytes": 128,
+      "concurrency": 1,
+      "attempts": 32,
+      "successes": 32,
+      "error_count": 0,
+      "ambiguous_count": 0,
+      "seconds": 0.003637792,
+      "successful_ops_per_second": 8796.54471723507,
+      "latency_ms": {
+        "median": 0.1035,
+        "p95": 0.212,
+        "p99": 0.236834
+      }
+    },
+    {
+      "operation": "storage-append-sync",
+      "payload_bytes": 1024,
+      "concurrency": 1,
+      "attempts": 128,
+      "successes": 128,
+      "error_count": 0,
+      "ambiguous_count": 0,
+      "seconds": 1.258583875,
+      "successful_ops_per_second": 101.70160490892988,
+      "latency_ms": {
+        "median": 10.043667,
+        "p95": 12.006959,
+        "p99": 12.611792
+      },
+      "bytes_written": 658944,
+      "write_amplification": 5.02734375
+    },
+    {
+      "operation": "storage-reopen",
+      "payload_bytes": 1024,
+      "concurrency": 1,
+      "attempts": 32,
+      "successes": 32,
+      "error_count": 0,
+      "ambiguous_count": 0,
+      "seconds": 0.011001958,
+      "successful_ops_per_second": 2908.573183064324,
+      "latency_ms": {
+        "median": 0.326542,
+        "p95": 0.431541,
+        "p99": 0.505333
+      }
+    },
+    {
+      "operation": "storage-append-sync",
+      "payload_bytes": 16384,
+      "concurrency": 1,
+      "attempts": 128,
+      "successes": 128,
+      "error_count": 0,
+      "ambiguous_count": 0,
+      "seconds": 1.152018458,
+      "successful_ops_per_second": 111.10933085414159,
+      "latency_ms": {
+        "median": 9.002708,
+        "p95": 11.91,
+        "p99": 12.462459
+      },
+      "bytes_written": 5382400,
+      "write_amplification": 2.5665283203125
+    },
+    {
+      "operation": "storage-reopen",
+      "payload_bytes": 16384,
+      "concurrency": 1,
+      "attempts": 32,
+      "successes": 32,
+      "error_count": 0,
+      "ambiguous_count": 0,
+      "seconds": 0.04929875,
+      "successful_ops_per_second": 649.1036790993686,
+      "latency_ms": {
+        "median": 1.504208,
+        "p95": 1.81225,
+        "p99": 2.017541
+      }
+    }
+  ],
+  "cluster_trials": [
+    {
+      "payload_bytes": 128,
+      "concurrency": 1,
+      "results": [
+        {
+          "operation": "append",
+          "payload_bytes": 128,
+          "concurrency": 1,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 5.90572925,
+          "successful_ops_per_second": 21.67386864204789,
+          "latency_ms": {
+            "median": 46.079208,
+            "p95": 51.99675,
+            "p99": 55.16375
+          }
+        },
+        {
+          "operation": "duplicate-retry",
+          "payload_bytes": 128,
+          "concurrency": 1,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 6.010823292,
+          "successful_ops_per_second": 21.294919810795196,
+          "latency_ms": {
+            "median": 46.092333,
+            "p95": 53.073083,
+            "p99": 59.67575
+          }
+        },
+        {
+          "operation": "fetch-page-8",
+          "payload_bytes": 128,
+          "concurrency": 1,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 0.037973125,
+          "successful_ops_per_second": 3370.8050101222902,
+          "latency_ms": {
+            "median": 0.218292,
+            "p95": 0.357875,
+            "p99": 0.618166
+          }
+        },
+        {
+          "operation": "checkpoint-commit",
+          "payload_bytes": 128,
+          "concurrency": 1,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 5.9200135,
+          "successful_ops_per_second": 21.62157231567124,
+          "latency_ms": {
+            "median": 46.0965,
+            "p95": 52.125417,
+            "p99": 53.991292
+          }
+        },
+        {
+          "operation": "checkpoint-read",
+          "payload_bytes": 128,
+          "concurrency": 1,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 0.040415875,
+          "successful_ops_per_second": 3167.072344716031,
+          "latency_ms": {
+            "median": 0.231583,
+            "p95": 0.413875,
+            "p99": 0.997667
+          }
+        }
+      ],
+      "peak_aggregate_rss_kib": 75472,
+      "rss_samples": 181,
+      "sigkill_to_readiness_ms": 1626.380584
+    },
+    {
+      "payload_bytes": 128,
+      "concurrency": 4,
+      "results": [
+        {
+          "operation": "append",
+          "payload_bytes": 128,
+          "concurrency": 4,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 5.295313334,
+          "successful_ops_per_second": 24.172318411856985,
+          "latency_ms": {
+            "median": 167.662,
+            "p95": 199.666166,
+            "p99": 217.914583
+          }
+        },
+        {
+          "operation": "duplicate-retry",
+          "payload_bytes": 128,
+          "concurrency": 4,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 5.31040225,
+          "successful_ops_per_second": 24.103635463773013,
+          "latency_ms": {
+            "median": 164.63775,
+            "p95": 198.566375,
+            "p99": 212.275291
+          }
+        },
+        {
+          "operation": "fetch-page-8",
+          "payload_bytes": 128,
+          "concurrency": 4,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 0.028542541,
+          "successful_ops_per_second": 4484.5341555259565,
+          "latency_ms": {
+            "median": 0.542208,
+            "p95": 1.118875,
+            "p99": 10.236208
+          }
+        },
+        {
+          "operation": "checkpoint-commit",
+          "payload_bytes": 128,
+          "concurrency": 4,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 5.299160084,
+          "successful_ops_per_second": 24.154771316774582,
+          "latency_ms": {
+            "median": 166.577292,
+            "p95": 190.432417,
+            "p99": 234.303208
+          }
+        },
+        {
+          "operation": "checkpoint-read",
+          "payload_bytes": 128,
+          "concurrency": 4,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 0.045409375,
+          "successful_ops_per_second": 2818.801183676278,
+          "latency_ms": {
+            "median": 0.53975,
+            "p95": 0.982292,
+            "p99": 27.84875
+          }
+        }
+      ],
+      "peak_aggregate_rss_kib": 78464,
+      "rss_samples": 161,
+      "sigkill_to_readiness_ms": 1251.48325
+    },
+    {
+      "payload_bytes": 1024,
+      "concurrency": 1,
+      "results": [
+        {
+          "operation": "append",
+          "payload_bytes": 1024,
+          "concurrency": 1,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 5.796325583,
+          "successful_ops_per_second": 22.082955515026665,
+          "latency_ms": {
+            "median": 45.257625,
+            "p95": 51.122208,
+            "p99": 53.075084
+          }
+        },
+        {
+          "operation": "duplicate-retry",
+          "payload_bytes": 1024,
+          "concurrency": 1,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 5.838048541,
+          "successful_ops_per_second": 21.925134589250067,
+          "latency_ms": {
+            "median": 46.076917,
+            "p95": 52.954208,
+            "p99": 55.113125
+          }
+        },
+        {
+          "operation": "fetch-page-8",
+          "payload_bytes": 1024,
+          "concurrency": 1,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 0.05420625,
+          "successful_ops_per_second": 2361.351320189093,
+          "latency_ms": {
+            "median": 0.328375,
+            "p95": 0.588959,
+            "p99": 0.884708
+          }
+        },
+        {
+          "operation": "checkpoint-commit",
+          "payload_bytes": 1024,
+          "concurrency": 1,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 7.176829375,
+          "successful_ops_per_second": 17.835173906443888,
+          "latency_ms": {
+            "median": 53.594417,
+            "p95": 76.8215,
+            "p99": 128.493792
+          }
+        },
+        {
+          "operation": "checkpoint-read",
+          "payload_bytes": 1024,
+          "concurrency": 1,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 0.039123375,
+          "successful_ops_per_second": 3271.701380568522,
+          "latency_ms": {
+            "median": 0.236,
+            "p95": 0.348167,
+            "p99": 0.726083
+          }
+        }
+      ],
+      "peak_aggregate_rss_kib": 75984,
+      "rss_samples": 191,
+      "sigkill_to_readiness_ms": 1101.837791
+    },
+    {
+      "payload_bytes": 1024,
+      "concurrency": 4,
+      "results": [
+        {
+          "operation": "append",
+          "payload_bytes": 1024,
+          "concurrency": 4,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 5.801067875,
+          "successful_ops_per_second": 22.064903007189862,
+          "latency_ms": {
+            "median": 178.807209,
+            "p95": 211.12375,
+            "p99": 227.968708
+          }
+        },
+        {
+          "operation": "duplicate-retry",
+          "payload_bytes": 1024,
+          "concurrency": 4,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 5.557607042,
+          "successful_ops_per_second": 23.03149521595845,
+          "latency_ms": {
+            "median": 173.36425,
+            "p95": 201.063417,
+            "p99": 232.17475
+          }
+        },
+        {
+          "operation": "fetch-page-8",
+          "payload_bytes": 1024,
+          "concurrency": 4,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 0.044367333,
+          "successful_ops_per_second": 2885.0055061907824,
+          "latency_ms": {
+            "median": 0.538333,
+            "p95": 1.246083,
+            "p99": 26.735208
+          }
+        },
+        {
+          "operation": "checkpoint-commit",
+          "payload_bytes": 1024,
+          "concurrency": 4,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 5.319134042,
+          "successful_ops_per_second": 24.064067381891334,
+          "latency_ms": {
+            "median": 163.29775,
+            "p95": 199.605209,
+            "p99": 234.201709
+          }
+        },
+        {
+          "operation": "checkpoint-read",
+          "payload_bytes": 1024,
+          "concurrency": 4,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 0.041733375,
+          "successful_ops_per_second": 3067.089589567103,
+          "latency_ms": {
+            "median": 0.731208,
+            "p95": 1.66875,
+            "p99": 16.87975
+          }
+        }
+      ],
+      "peak_aggregate_rss_kib": 76384,
+      "rss_samples": 169,
+      "sigkill_to_readiness_ms": 1076.554958
+    },
+    {
+      "payload_bytes": 16384,
+      "concurrency": 1,
+      "results": [
+        {
+          "operation": "append",
+          "payload_bytes": 16384,
+          "concurrency": 1,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 6.365938125,
+          "successful_ops_per_second": 20.107012900003642,
+          "latency_ms": {
+            "median": 48.962708,
+            "p95": 70.377666,
+            "p99": 75.284334
+          }
+        },
+        {
+          "operation": "duplicate-retry",
+          "payload_bytes": 16384,
+          "concurrency": 1,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 6.252084625,
+          "successful_ops_per_second": 20.473171378418442,
+          "latency_ms": {
+            "median": 48.990375,
+            "p95": 59.041583,
+            "p99": 63.01175
+          }
+        },
+        {
+          "operation": "fetch-page-8",
+          "payload_bytes": 16384,
+          "concurrency": 1,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 0.074237542,
+          "successful_ops_per_second": 1724.1950171248934,
+          "latency_ms": {
+            "median": 0.49275,
+            "p95": 1.043791,
+            "p99": 1.659625
+          }
+        },
+        {
+          "operation": "checkpoint-commit",
+          "payload_bytes": 16384,
+          "concurrency": 1,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 6.244603459,
+          "successful_ops_per_second": 20.497698667402283,
+          "latency_ms": {
+            "median": 48.047333,
+            "p95": 55.874834,
+            "p99": 73.550875
+          }
+        },
+        {
+          "operation": "checkpoint-read",
+          "payload_bytes": 16384,
+          "concurrency": 1,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 0.037669791,
+          "successful_ops_per_second": 3397.9482392137506,
+          "latency_ms": {
+            "median": 0.239875,
+            "p95": 0.345709,
+            "p99": 0.521958
+          }
+        }
+      ],
+      "peak_aggregate_rss_kib": 136928,
+      "rss_samples": 191,
+      "sigkill_to_readiness_ms": 1101.503375
+    },
+    {
+      "payload_bytes": 16384,
+      "concurrency": 4,
+      "results": [
+        {
+          "operation": "append",
+          "payload_bytes": 16384,
+          "concurrency": 4,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 5.502952625,
+          "successful_ops_per_second": 23.26024022421963,
+          "latency_ms": {
+            "median": 173.65925,
+            "p95": 204.006292,
+            "p99": 209.195167
+          }
+        },
+        {
+          "operation": "duplicate-retry",
+          "payload_bytes": 16384,
+          "concurrency": 4,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 5.555717209,
+          "successful_ops_per_second": 23.039329610341944,
+          "latency_ms": {
+            "median": 167.036541,
+            "p95": 221.996958,
+            "p99": 262.694667
+          }
+        },
+        {
+          "operation": "fetch-page-8",
+          "payload_bytes": 16384,
+          "concurrency": 4,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 0.074309875,
+          "successful_ops_per_second": 1722.516691085808,
+          "latency_ms": {
+            "median": 0.923708,
+            "p95": 2.846666,
+            "p99": 41.278208
+          }
+        },
+        {
+          "operation": "checkpoint-commit",
+          "payload_bytes": 16384,
+          "concurrency": 4,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 6.271541542,
+          "successful_ops_per_second": 20.409655129092982,
+          "latency_ms": {
+            "median": 182.488334,
+            "p95": 293.824333,
+            "p99": 345.361708
+          }
+        },
+        {
+          "operation": "checkpoint-read",
+          "payload_bytes": 16384,
+          "concurrency": 4,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 0.088679208,
+          "successful_ops_per_second": 1443.404862163406,
+          "latency_ms": {
+            "median": 1.06275,
+            "p95": 4.946542,
+            "p99": 33.027333
+          }
+        }
+      ],
+      "peak_aggregate_rss_kib": 133920,
+      "rss_samples": 176,
+      "sigkill_to_readiness_ms": 1205.836042
+    }
+  ]
+}

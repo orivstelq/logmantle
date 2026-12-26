@@ -1,0 +1,68 @@
+{
+  "append_batch_size": 8,
+  "utc_date": "2026-12-26",
+  "os": "darwin",
+  "architecture": "arm64",
+  "os_version": "27.3",
+  "hardware": "Apple M2",
+  "cpus": 8,
+  "ram_bytes": 8589934592,
+  "go": "go1.27.5",
+  "storage_environment": "native temporary directory",
+  "execution_mode": "native separate processes, TCP loopback",
+  "results": null,
+  "cluster_trials": [
+    {
+      "payload_bytes": 1024,
+      "concurrency": 1,
+      "results": [
+        {
+          "operation": "append",
+          "payload_bytes": 1024,
+          "concurrency": 1,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 5.858022,
+          "successful_ops_per_second": 21.850378848013886,
+          "latency_ms": {
+            "median": 45.706292,
+            "p95": 53.913584,
+            "p99": 58.859083
+          }
+        }
+      ],
+      "peak_aggregate_rss_kib": 84064,
+      "rss_samples": 60,
+      "append_cluster_syncs": 2643,
+      "syncs_per_successful_append": 20.6484375
+    },
+    {
+      "payload_bytes": 1024,
+      "concurrency": 8,
+      "results": [
+        {
+          "operation": "append",
+          "payload_bytes": 1024,
+          "concurrency": 8,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 4.714921041,
+          "successful_ops_per_second": 27.14785653607725,
+          "latency_ms": {
+            "median": 317.235667,
+            "p95": 348.509083,
+            "p99": 375.300125
+          }
+        }
+      ],
+      "peak_aggregate_rss_kib": 84640,
+      "rss_samples": 50,
+      "append_cluster_syncs": 2373,
+      "syncs_per_successful_append": 18.5390625
+    }
+  ]
+}

@@ -1,14 +1,14 @@
-# Logmantle v0.1.0 specification
+# Logmantle v1.0.0 specification
 
-Logmantle targets a static three-node Raft group for one event partition. The v0.1.0 source, archive and image builds report v0.1.0 at the release revision. Cluster identifiers contain 1 to 64 lowercase ASCII letters, digits or hyphens. Each node has a stable ID in the set {1, 2, 3}. A storage directory belongs to exactly one node and cluster.
+Logmantle targets a static three-node Raft group for one event partition. The v1.0.0 source, archive and image builds report v1.0.0 at the release revision. Cluster identifiers contain 1 to 64 lowercase ASCII letters, digits or hyphens. Each node has a stable ID in the set {1, 2, 3}. A storage directory belongs to exactly one node and cluster.
 
 M0 provides the Cobra CLI, strict TOML validation, platform and resource baselines, and package ownership. The storage package owns durability, the consensus package owns RawNode and application state, and the simulator owns node scheduling and deterministic faults. The host drives time with discrete ticks. An outbound Raft message is released through the host's delivery interface only after the persistence prerequisites are met.
 
-## Planned behavior
+## Behavior
 
 The segmented Raft log is authoritative. Raft entry types, terms, indexes and protobuf payloads survive restart. Failed storage operations stop the affected node. A successful append follows quorum durability, commit and ordered application. User event offsets start at one and are independent of Raft entry indexes. Linearizable reads require ReadIndex and application through the resulting barrier.
 
-The public API includes bounded producer deduplication and replicated consumer checkpoints. Peer transport uses gRPC with mutual TLS. The executable exposes Prometheus metrics. The Docker Compose demonstration exercises the existing runtime on one machine. Snapshots, compaction, retention, dynamic membership, multiple partitions, Kafka compatibility, exactly-once claims, distributed transactions, automatic corruption repair, Kubernetes, hosted infrastructure and dashboards are outside v0.1.0 scope.
+The public API includes bounded producer deduplication and replicated consumer checkpoints. Peer transport uses gRPC with mutual TLS. The executable exposes Prometheus metrics. The Docker Compose demonstration exercises the existing runtime on one machine. Snapshots, compaction, retention, dynamic membership, multiple partitions, Kafka compatibility, exactly-once claims, distributed transactions, automatic corruption repair, Kubernetes, and hosted engine infrastructure are outside v1.0.0 scope.
 
 ## Storage format policy
 
@@ -94,3 +94,25 @@ SIGINT and SIGTERM stop the owner. Admission closes, outstanding operations rece
 ## Compose demonstration
 
 The Compose project uses three static-IP voters on a dedicated bridge, with one independent data volume and one read-only runtime credential volume per voter. Applications use the published loopback stream ports. Operator listeners remain inside the container loopback boundary. Runtime containers run as UID and GID 10001 with capabilities dropped. The one-off volume provisioning step is separate from Logmantle initialization and normal startup. See docs/COMPOSE.md for commands and certificate lifetime.
+
+## Offline migration and public client
+
+An offline migration MUST obtain ownership of all three voter directories simultaneously. It MUST require distinct fixed voter IDs, the same source cluster, no incomplete or uncommitted tail, and identical committed entries. An LMS1 image stores the canonical committed prefix including configuration, term, index and original command bytes. Verify MUST check the envelope, count, record framing, checksum, contiguous indexes, term ordering and supported command schema before reporting event high-water. A valid backup is a point in time. Events accepted after backup are outside that point.
+
+Restore MUST require a separately trusted digest, a different valid cluster ID and an absent destination under a trusted parent. Regenerate the three bootstrap contexts, retain subsequent commands, reset the vote, reconstruct and read back all three durable voter stores, then sync and exclusively publish the complete group. Installation is offline only. Fresh credentials and routing isolation are operator responsibilities.
+
+The public Go client connects to one named voter, verifies stream TLS identity and requires deadlines. It MUST distinguish ambiguous mutations from known rejections. A leader hint can be stale. No client method advances a producer sequence or retries an ambiguous mutation on behalf of the caller. See docs/GO-CLIENT.md.
+
+## Segment sealing policy
+
+The version 1 segment limit remains a hard maximum. With the
+default maximum, seal the first 32 segments after reaching
+8 KiB and subsequent segments after reaching 80 KiB. A frame
+can cross the soft target. Even with no bytes charged against
+the first 32 segments the remaining 32 MiB takes at most 410
+more segments for a fresh append-only history. Existing files
+need no migration. The file, directory, manifest publication
+and cleanup barriers remain unchanged. Never append into an
+existing published file. Complete frames beyond its published
+extent still mean corruption. No online snapshots, truncation
+or expiration are supported.

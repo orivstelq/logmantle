@@ -3,6 +3,7 @@ package nodehost
 import (
 	"bytes"
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -20,6 +21,14 @@ import (
 
 func TestNetworkStreamOperations(t *testing.T) {
 	cfgs, author, other := testkit.StreamConfigs(t, "stream-test")
+	// Use the production heartbeat and RPC budgets. Coverage and cold
+	// TLS setup can stall a 30 ms test clock during synchronous writes.
+	for _, cfg := range cfgs[1:] {
+		cfg.Runtime.TickMS, cfg.Runtime.PeerTimeoutMS = 0, 0
+		if err := Initialize(cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var nodes [4]*Host
 	var clients [4]*streamclient.Client
 	start := func(id uint64) {
@@ -37,9 +46,6 @@ func TestNetworkStreamOperations(t *testing.T) {
 		})
 	}
 	for id := uint64(1); id <= 3; id++ {
-		if err := Initialize(cfgs[id]); err != nil {
-			t.Fatal(err)
-		}
 		start(id)
 		c, err := streamclient.Dial(cfgs[id].Runtime.ClientListen, "stream-test", id, author)
 		if err != nil {
@@ -54,7 +60,23 @@ func TestNetworkStreamOperations(t *testing.T) {
 			for id := uint64(1); id <= 3; id++ {
 				if nodes[id] != nil {
 					s := nodes[id].Status()
-					if s.IsLeader && s.Commit > after {
+					if s.IsLeader && s.Applied > after {
+						// A cached leader flag can outlive quorum. Require a
+						// live current-term barrier and converged participants.
+						for _, peer := range nodes[1:] {
+							if peer == nil {
+								continue
+							}
+							p := peer.Status()
+							if p.Term != s.Term || p.Leader != id || p.Applied < s.Commit {
+								return false
+							}
+						}
+						ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+						defer cancel()
+						if _, err := clients[id].Fetch(ctx, &wire.FetchRequest{Offset: 1}); err != nil || nodes[id].Status().Term != s.Term {
+							return false
+						}
 						leader = id
 						return true
 					}
@@ -251,5 +273,58 @@ func TestNetworkClientTrustIsolation(t *testing.T) {
 	_, err = c.Append(ctx, &wire.AppendRequest{Producer: "p", Sequence: 1, Payload: make([]byte, consensus.MaxStreamPayload+1)})
 	if status.Code(err) != codes.InvalidArgument {
 		t.Fatalf("oversize stream payload: %v", err)
+	}
+}
+
+// Even an immediately preceding successful barrier cannot promise that a
+// subsequent mutation will finish. Cut all links after proposal admission
+// and before the owner can send that Ready to either follower.
+func TestNetworkQuorumChangeAfterAdmission(t *testing.T) {
+	cfgs, _ := testkit.Configs(t, "admission-loss")
+	partition := testkit.Partition(t, cfgs)
+	var hosts [3]*Host
+	for i := range hosts {
+		cfg := cfgs[i+1]
+		if err := Initialize(cfg); err != nil {
+			t.Fatal(err)
+		}
+		h, err := Start(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hosts[i] = h
+		t.Cleanup(func() {
+			h.Stop()
+			if err := h.Wait(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	var leader *Host
+	wait(t, func() bool {
+		for _, h := range hosts {
+			if s := h.Status(); s.IsLeader && s.Applied > 3 {
+				if _, err := h.Read(t.Context(), 1); err == nil {
+					leader = h
+					return true
+				}
+			}
+		}
+		return false
+	})
+	_, err := leader.do(t.Context(), appendRequest, func(n *consensus.Node, deadline uint64) (consensus.Ticket, error) {
+		ticket, err := n.Produce("owner", "p", 1, []byte("isolated"), deadline)
+		if err == nil {
+			partition([4]uint8{0, 1, 2, 3})
+		}
+		return ticket, err
+	})
+	if !errors.Is(err, consensus.ErrUnknown) || !errors.Is(err, consensus.ErrNotLeader) {
+		t.Fatalf("lost leadership after admission: %v", err)
+	}
+	for _, h := range hosts {
+		if h.Status().Events != 0 {
+			t.Fatal("isolated proposal became visible")
+		}
 	}
 }

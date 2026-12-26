@@ -1,16 +1,27 @@
-# Logmantle v0.1.0
+# Logmantle v1.0.0
 
-Logmantle v0.1.0 is the initial experimental engineering release. It runs one event partition on a static three-voter Raft group. Separate mutual TLS trust roots protect the peer and stream gRPC services.
+This revision adds offline backup and restore for a fixed three-voter group. It includes a public Go client, leader-side follower progress and a fix for elections that commit a long previous-term suffix. The segmented storage and authenticated stream protocols remain compatible with v0.1.0.
 
-- Append acknowledgements follow quorum durability, commitment and application. Fetch and checkpoint reads use a quorum-confirmed ReadIndex and wait for application through its index.
-- Producers can retry the latest successful sequence with its original payload. Replicated checkpoints track consumer progress. Authentication scopes producer and checkpoint identities to a principal. Authenticated clients share access to the single stream.
-- The executable provides explicit voter initialization, storage inspection, loopback status and Prometheus metrics, and deterministic fault simulation. The Compose demonstration exercises authenticated replication, leader failover and quorum restoration.
-- The persistent format retains the original canonical append records and versioned stream mutations. Restart existing voters with their original directories and identities.
+Before upgrading, check that certificate and CA files contain only PEM certificates and that the private key file contains one unencrypted key. The runtime rejects special files, symbolic links as final credential or log path components, and ambiguous data directory paths. PEM chains are bounded at 16 certificates. Resolve configuration errors before rolling another voter.
 
-## Limits
+For rolling restart, stop one follower, replace the binary, restart with its original ID, disk and credentials, and check that the leader's match index catches up. Repeat with the other follower. Restart the leader last and wait for election and quorum readiness. Preserve read and write deadlines during leadership changes, and resolve unknown append results using the original request. To revert the binary before using new client tooling, restart one voter at a time with v0.1.0 under the same storage assumptions. Never restore a backup over a live or existing voter.
 
-Each voter is limited to 32 MiB of live log storage, 32,768 Raft entries and 512 segments. Log framing, retries, rejected commands, checkpoints and Raft bookkeeping consume capacity. There is no retention, compaction, snapshotting or dynamic membership. The service stops or rejects new mutations when it cannot safely proceed. A lost mutation response can leave its outcome unknown. [Full limits and supported operations](https://github.com/orivstelq/logmantle/blob/v0.1.0/README.md)
+See [recovery](RECOVERY.md), [Go client integration](GO-CLIENT.md) and [operations](OPERATIONS.md) for worked procedures. Online compaction, dynamic membership and single-survivor recovery remain unsupported. Release status and available binaries are recorded on the project's release page.
 
-## Downloads
+Use `./logmantle demo --discard` for a disposable cluster, or
+`./logmantle demo --once --discard` for a terminal check. Open
+the generated private launcher on the same machine. To inspect
+the sample retry without a cluster, run
+`./logmantle sim --scenario lost-reply --seed 42`.
 
-Native verification covers Darwin arm64 and Linux amd64. Each archive contains the v0.1.0 executable, an identity-only TOML configuration, usage instructions and the Apache-2.0 license. Verify the matching SHA-256 sidecar before extraction. Source and Compose builds at the release tag also report v0.1.0. [Operator guide](https://github.com/orivstelq/logmantle/blob/v0.1.0/docs/OPERATIONS.md) · [Compose demonstration](https://github.com/orivstelq/logmantle/blob/v0.1.0/docs/COMPOSE.md)
+Segment rotation starts earlier without changing format 1.
+The 32 MiB ceiling includes commands that do not add events.
+The system rejects further mutations at its reserve. Offline
+migration preserves log consumption. Plan a bounded workload.
+
+Operator requests now require the configured numeric address
+in the Host header. Use a direct loopback connection. Older
+voters omit the cluster response header, so their rows remain
+unavailable in the console during an upgrade. Remove the
+optional append_batch_size setting before reverting to v0.1.0.
+The four stream RPCs and mutation encodings are unchanged.

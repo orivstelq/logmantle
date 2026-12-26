@@ -70,7 +70,18 @@ func (s *operatorServer) start(h *Host) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(h.Status())
 	})
-	s.server.Handler = mux
+	// Only the configured loopback authority may make these observations.
+	host := s.listener.Addr().String()
+	s.server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != host || (r.Header.Get("Origin") != "" && r.Header.Get("Origin") != "http://"+host) {
+			http.Error(w, "invalid local authority", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Logmantle-Cluster", h.cluster)
+		mux.ServeHTTP(w, r)
+	})
 	s.done = make(chan struct{})
 	go func() {
 		defer close(s.done)

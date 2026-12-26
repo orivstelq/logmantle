@@ -79,3 +79,28 @@ func TestStreamHistoryRejectsImpossibleResults(t *testing.T) {
 		t.Fatal("ambiguous append with a later exact retry was rejected")
 	}
 }
+
+func TestPrincipalIsolationAndUncertainCheckpoint(t *testing.T) {
+	appendOne := Operation{Kind: "produce", Actor: "alpha", Producer: "p", Sequence: 1, Payload: "x", Outcome: success, Invoked: 1, Returned: 2, Result: &Receipt{Offset: 1, Found: true, Payload: "x"}}
+	cp := Operation{Kind: "checkpoint", Actor: "alpha", Group: "g", Offset: 1, Outcome: unknown, Invoked: 3, Returned: 4}
+	read := Operation{Kind: "read-checkpoint", Actor: "alpha", Group: "g", Outcome: success, Invoked: 5, Returned: 6, Result: &Receipt{Offset: 1}}
+	if checkHistory([]Operation{appendOne, cp, read}) != "ok" {
+		t.Fatal("possible checkpoint was rejected")
+	}
+	other := read
+	other.Actor = "beta"
+	if checkHistory([]Operation{appendOne, cp, other}) != "illegal" {
+		t.Fatal("cross-principal checkpoint was accepted")
+	}
+	later := read
+	later.Invoked, later.Returned, later.Result = 7, 8, &Receipt{}
+	if checkHistory([]Operation{appendOne, cp, read, later}) != "illegal" {
+		t.Fatal("regression after observed checkpoint was accepted")
+	}
+	second := appendOne
+	second.Actor, second.Invoked, second.Returned = "beta", 3, 4
+	second.Result = &Receipt{Offset: 1, Found: true, Payload: "x", Duplicate: true}
+	if checkHistory([]Operation{appendOne, second}) != "illegal" {
+		t.Fatal("cross-principal duplicate was accepted")
+	}
+}

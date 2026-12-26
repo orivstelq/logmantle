@@ -1,5 +1,9 @@
 name: verify
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches-ignore: [gh-pages]
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -24,8 +28,15 @@ jobs:
       - run: docker version && docker compose version
       - run: make demo-verify DEMO_STATE=.logmantle-demo-ci
   release-archive:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            target: linux-amd64
+          - runner: macos-latest
+            target: darwin-arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v5
         with:
@@ -33,10 +44,35 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+      - run: test "$(go env GOOS)-$(go env GOARCH)" = "${{ matrix.target }}"
+      - if: runner.os == 'macOS'
+        run: make verify integration
       - run: make release-audit release-build release-verify
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: logmantle-v0.1.0-linux-amd64
-          path: dist/logmantle-v0.1.0-linux-amd64.tar.gz*
+          name: logmantle-v1.0.0-${{ matrix.target }}
+          path: dist/logmantle-v1.0.0-${{ matrix.target }}.tar.gz*
           if-no-files-found: error
           retention-days: 14
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go build -o bin/live ./cmd/logmantle
+      - run: npm install --prefix bin/browser --no-fund --ignore-scripts playwright@1.66.1 axe-core@4.14.1
+      - name: Test local console and isolated public site
+        run: |
+          export NODE_PATH="$PWD/bin/browser/node_modules"
+          export CHROMIUM="$(command -v google-chrome)"
+          node scripts/browser.cjs
+          mkdir -p bin/public
+          sh scripts/site.sh bin/public/logmantle
+          python3 -m http.server 19741 --bind 127.0.0.1 --directory bin/public &
+          web=$!
+          trap 'kill "$web"' EXIT
+          curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:19741/logmantle/ >/dev/null
+          LOGMANTLE_SITE=http://127.0.0.1:19741/logmantle/ node scripts/browser.cjs

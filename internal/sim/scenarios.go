@@ -18,6 +18,9 @@ var scenarios = []struct {
 	run  func(*simulation)
 }{
 	{"healthy", healthy},
+	{"manifest-interruption", manifestInterruption},
+	{"capacity", capacity},
+	{"lost-reply", lostReply},
 	{"leader-before-quorum", leaderBeforeQuorum},
 	{"leader-after-quorum", leaderAfterQuorum},
 	{"leader-before-response", leaderBeforeResponse},

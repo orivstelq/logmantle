@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Logmantle · Cluster</title>
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header>
+      <nav aria-label="Console">
+        <strong>Logmantle</strong> <button aria-current="page">Cluster</button
+        ><button>Stream</button><button>Consumers</button
+        ><button>Failures</button>
+      </nav>
+    </header>
+    <main id="main" tabindex="-1">
+      <p id="notice" role="status">Opening console…</p>
+      <section id="cluster" aria-label="Cluster">
+        <div class="bar">
+          <h1 id="name">Voters</h1>
+          <span id="summary"></span
+          ><button id="refresh" class="end">Refresh</button>
+        </div>
+        <p class="muted">Independent observations · Polling every 5 seconds</p>
+        <div
+          class="scroll"
+          role="region"
+          aria-label="Voter status"
+          tabindex="0"
+        >
+          <table>
+            <thead>
+              <tr>
+                <th>Voter</th>
+                <th>Role</th>
+                <th>Term</th>
+                <th>Reachable</th>
+                <th>Ready</th>
+                <th>Commit</th>
+                <th>Applied</th>
+                <th>Log / 32 MiB</th>
+                <th>Seen UTC</th>
+              </tr>
+            </thead>
+            <tbody id="nodes"></tbody>
+          </table>
+        </div>
+        <div id="progress"></div>
+      </section>
+      <section id="stream" aria-label="Committed records" hidden>
+        <form class="bar" id="page">
+          <label
+            >From offset
+            <input
+              id="offset"
+              required
+              type="number"
+              min="1"
+              max="32769"
+              value="1" /></label
+          ><button class="primary">Go</button
+          ><span id="water" class="end"></span
+          ><button type="button" id="back">Back</button
+          ><button type="button" id="next">Next</button>
+        </form>
+        <div id="records"></div>
+        <div id="inspector"></div>
+      </section>
+      <section id="consumers" aria-label="Consumer progress" hidden>
+        <form class="bar" id="query">
+          <label
+            >Consumer group
+            <input
+              id="group"
+              autocomplete="off"
+              maxlength="64"
+              pattern="[a-z0-9\-]+"
+              required /></label
+          ><button class="primary">Read</button>
+        </form>
+        <div id="result"></div>
+      </section>
+      <section id="failures" aria-label="Recorded failures" hidden></section>
+    </main>
+  </body>
+</html>

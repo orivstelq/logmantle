@@ -81,6 +81,7 @@ type accepted struct {
 }
 
 type Host struct {
+	cluster         string
 	appendBatchSize int
 	closing         chan struct{}
 	metrics         *nodeMetrics
@@ -139,7 +140,7 @@ func StartLogged(ctx context.Context, cfg config.Config, events *slog.Logger) (*
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	h := &Host{
+	h := &Host{cluster: cfg.ClusterID,
 		appendBatchSize: *r.AppendBatchSize,
 		inbox:           make(chan request, limits.Operations), done: make(chan struct{}),
 		cancel: cancel, transport: transport, closing: make(chan struct{}), metrics: metrics, log: events, streamEnabled: stream != nil,
