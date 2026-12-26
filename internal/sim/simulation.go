@@ -71,19 +71,29 @@ type Frame struct {
 	Nodes   [3]NodeState `json:"nodes"`
 }
 
+// CommittedEvent records the first durable commit observation for an
+// offset. It is independent of client success, including lost replies.
+type CommittedEvent struct {
+	Step    int    `json:"step"`
+	Offset  uint64 `json:"offset"`
+	Index   uint64 `json:"raft_index"`
+	Payload []byte `json:"payload"`
+}
+
 type Report struct {
-	Version    int          `json:"version"`
-	Invariants string       `json:"invariants"`
-	Frames     []Frame      `json:"frames"`
-	Scenario   string       `json:"scenario"`
-	Seed       uint64       `json:"seed"`
-	MaxSteps   int          `json:"max_steps"`
-	Steps      int          `json:"steps"`
-	Checker    string       `json:"checker"`
-	History    []Operation  `json:"history"`
-	Trace      []Trace      `json:"trace"`
-	Nodes      [3]NodeState `json:"nodes"`
-	Failure    *Failure     `json:"failure,omitempty"`
+	Events     []CommittedEvent `json:"committed_events,omitempty"`
+	Version    int              `json:"version"`
+	Invariants string           `json:"invariants"`
+	Frames     []Frame          `json:"frames"`
+	Scenario   string           `json:"scenario"`
+	Seed       uint64           `json:"seed"`
+	MaxSteps   int              `json:"max_steps"`
+	Steps      int              `json:"steps"`
+	Checker    string           `json:"checker"`
+	History    []Operation      `json:"history"`
+	Trace      []Trace          `json:"trace"`
+	Nodes      [3]NodeState     `json:"nodes"`
+	Failure    *Failure         `json:"failure,omitempty"`
 }
 
 func (r Report) Reproduce() string {

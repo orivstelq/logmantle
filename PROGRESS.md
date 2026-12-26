@@ -209,6 +209,54 @@ The original security scan flagged GO-2026-7051 in x/net v0.62.0 on the CLI stat
 The initial hosted Linux security check for this branch reported six standard library findings with Go 1.27.4. The module, release tool and Compose builder now pin Go 1.27.5, the same patch used for all benchmark binaries. The builder digest matches the official `golang:1.27.5-bookworm` image index for both amd64 and arm64.
 
 The first local coverage run returned an unknown checkpoint outcome in TestNetworkStreamOperations. One of five focused coverage repetitions returned an unknown outcome on the first append or retry in that same test. TestNetworkQueuedAppends passed all five repetitions. The full suite passed on rerun without changing the tests or implementation.
+
 ## Offline recovery candidate
 
 The new recovery suite elects a restored group and verifies a binary payload, a consumer checkpoint, the original duplicate receipt and a subsequent append. It checks corruption, rechecksummed invalid commands, concurrent publication, a partial second voter, and refusal to overwrite. The consensus regression reconstructs a legal multi-term suffix of 130 large events and tests ordered application after election. Files, PEM input and operator response validation have targeted regressions. The public Go client and runnable consumer have real three-voter mTLS tests. See INVARIANTS.md for entry points. The Go runtime pin is 1.27.5, with x/net v0.64.0 for GO-2026-7051 and GO-2026-7052. Candidate verification is separate from published v0.1.0 evidence.
+
+## v1.0.0 verification
+
+The release worktree starts at 01606c3. Uncached baseline tests
+passed. The Darwin v0.1.0 archive SHA-256 matched the original
+release. See [measurements](docs/MEASUREMENTS.md) for the new
+paired trials, regressions and raw data. The recovery branch
+was integrated without overwriting either existing checkout.
+
+The intermittent stream test selected a leader from an atomic
+status observation while initializing and starting voters in
+sequence. The 30 ms heartbeat and 150 ms transport budget were
+test settings. Selection did not synchronize a current-term
+barrier or participant convergence. The original failing run
+did not log the underlying cause. In 24 instrumented baseline
+coverage runs it did not recur spontaneously. Cutting links at
+that selection point reproduced unknown_mutation with leadership
+lost, last 5, commit and applied 4, no visible event. A regression
+now cuts quorum after proposal admission and asserts the unknown
+result, leadership loss and absence of a visible write. It
+passed three race runs. The normal stream fixture initializes
+all stores before starting, uses production timer defaults and
+waits for converged voters plus an authenticated Fetch barrier.
+Ten coverage repetitions passed without retrying mutations.
+
+On Darwin arm64 with Go 1.27.5 the v1.0.0 build passed
+`make verify smoke fuzz coverage simulation protocol-check integration security release-audit release-build release-verify`.
+Coverage was 66.0%. The five five-second fuzz targets covered
+image, record, append, mutation and peer decoding. All 22
+scenarios passed with seed 42. Regression coverage runs four
+seeds per scenario, 64 generated cases and exact replay pairs.
+The segment-reserve campaign uses small version 1 files. The
+32,768-entry limit is independently exercised by consensus
+tests. The race detector, subprocess interruption and restart,
+mTLS rejection, partitions, historical fixture and publication
+faults passed. Govulncheck reported no vulnerabilities.
+
+The Darwin archive executed version, config, simulation and
+native demo checks in a fresh extraction. The local Linux build
+passed archive and architecture verification only. Hosted
+native execution, Compose and browser checks are separate gates.
+See the [release pull request](https://github.com/orivstelq/logmantle/pull/2)
+and the verification workflow on the release commit for final
+status. The approved design and captures are in DESIGN.md and
+docs/screenshots. Automated Chromium and axe checks cover the
+three scenarios and console at desktop and narrow widths.
+They do not replace a manual assistive-technology review.

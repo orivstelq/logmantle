@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	version    = "v1.0.0-rc.1"
+	version    = "v1.0.0"
 	toolchain  = "go1.27.5"
 	maxArchive = 40 << 20
 	maxBinary  = 32 << 20

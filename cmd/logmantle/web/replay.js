@@ -264,6 +264,18 @@ function render(panel, r) {
           .join("\n"),
       ),
     );
+    const committed = (r.committed_events || []).filter((e) => e.step <= i + 1);
+    if (committed.length) {
+      const details = element("details");
+      details.append(
+        element("summary", "Committed events (" + committed.length + ")"),
+        table(
+          ["Offset", "Raft index", "Base64"],
+          committed.map((e) => [e.offset, e.raft_index, e.payload]),
+        ),
+      );
+      evidence.append(details);
+    }
     const chosen = markers.findLast(([j]) => j <= i);
     for (const pair of markers) {
       const b = pair[1],

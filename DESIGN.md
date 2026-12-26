@@ -1,6 +1,6 @@
 # Logmantle interface · revision 1
 
-Proposed for owner approval. This document covers the local
+Approved by the owner. This document covers the local
 read-only console, public overview and recorded demo.
 
 ## Visual rules

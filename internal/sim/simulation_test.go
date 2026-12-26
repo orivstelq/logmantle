@@ -104,6 +104,9 @@ func TestFrameEvidence(t *testing.T) {
 		}
 		last = f.Through
 	}
+	if len(r.Events) != 1 || r.Events[0].Offset != 1 || r.Events[0].Index >= r.History[1].Result.Index || string(r.Events[0].Payload) != "reading-01" {
+		t.Fatal("retry changed the committed projection")
+	}
 	if len(r.History) != 2 || r.History[0].Outcome != unknown || !r.History[1].Result.Duplicate || r.Nodes[0].Events != 1 {
 		t.Fatal("lost response evidence incomplete")
 	}

@@ -1,14 +1,14 @@
-# Logmantle v0.1.0 specification
+# Logmantle v1.0.0 specification
 
-Logmantle targets a static three-node Raft group for one event partition. The v0.1.0 source, archive and image builds report v0.1.0 at the release revision. Cluster identifiers contain 1 to 64 lowercase ASCII letters, digits or hyphens. Each node has a stable ID in the set {1, 2, 3}. A storage directory belongs to exactly one node and cluster.
+Logmantle targets a static three-node Raft group for one event partition. The v1.0.0 source, archive and image builds report v1.0.0 at the release revision. Cluster identifiers contain 1 to 64 lowercase ASCII letters, digits or hyphens. Each node has a stable ID in the set {1, 2, 3}. A storage directory belongs to exactly one node and cluster.
 
 M0 provides the Cobra CLI, strict TOML validation, platform and resource baselines, and package ownership. The storage package owns durability, the consensus package owns RawNode and application state, and the simulator owns node scheduling and deterministic faults. The host drives time with discrete ticks. An outbound Raft message is released through the host's delivery interface only after the persistence prerequisites are met.
 
-## Planned behavior
+## Behavior
 
 The segmented Raft log is authoritative. Raft entry types, terms, indexes and protobuf payloads survive restart. Failed storage operations stop the affected node. A successful append follows quorum durability, commit and ordered application. User event offsets start at one and are independent of Raft entry indexes. Linearizable reads require ReadIndex and application through the resulting barrier.
 
-The public API includes bounded producer deduplication and replicated consumer checkpoints. Peer transport uses gRPC with mutual TLS. The executable exposes Prometheus metrics. The Docker Compose demonstration exercises the existing runtime on one machine. Snapshots, compaction, retention, dynamic membership, multiple partitions, Kafka compatibility, exactly-once claims, distributed transactions, automatic corruption repair, Kubernetes, hosted infrastructure and dashboards are outside v0.1.0 scope.
+The public API includes bounded producer deduplication and replicated consumer checkpoints. Peer transport uses gRPC with mutual TLS. The executable exposes Prometheus metrics. The Docker Compose demonstration exercises the existing runtime on one machine. Snapshots, compaction, retention, dynamic membership, multiple partitions, Kafka compatibility, exactly-once claims, distributed transactions, automatic corruption repair, Kubernetes, and hosted engine infrastructure are outside v1.0.0 scope.
 
 ## Storage format policy
 
@@ -103,7 +103,7 @@ Restore MUST require a separately trusted digest, a different valid cluster ID a
 
 The public Go client connects to one named voter, verifies stream TLS identity and requires deadlines. It MUST distinguish ambiguous mutations from known rejections. A leader hint can be stale. No client method advances a producer sequence or retries an ambiguous mutation on behalf of the caller. See docs/GO-CLIENT.md.
 
-## Candidate storage policy
+## Segment sealing policy
 
 The version 1 segment limit remains a hard maximum. With the
 default maximum, seal the first 32 segments after reaching

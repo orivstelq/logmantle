@@ -1,37 +1,63 @@
 # Logmantle
 
-Logmantle is an experimental Go engine for one replicated event partition. Three fixed Raft voters synchronously publish a segmented log and apply committed commands in order. Separate authenticated gRPC services carry peer traffic and client operations.
+Logmantle stores one ordered event stream on three fixed Raft
+voters. Append binary events, fetch committed pages and record
+how far a consumer has processed. The log is bounded at 32 MiB
+per voter. There is no automatic retention or compaction.
 
-## Supported operations
+[Replay a recorded failure](https://orivstelq.github.io/logmantle/demo/) ·
+[Download v1.0.0](https://github.com/orivstelq/logmantle/releases/tag/v1.0.0) ·
+[Release notes](docs/RELEASE-NOTES.md)
 
-Append binary events with a producer identity and sequence, fetch committed pages by offset, and commit or read consumer checkpoints. The executable also initializes voters, runs nodes, inspects stopped storage, backs up all three stopped voters, restores verified backups under a fresh identity and runs deterministic fault scenarios.
+## Run a local cluster
 
-## Requirements
-
-Use Go 1.27.5 for this source revision. Native release targets are Darwin arm64 and Linux amd64. The Compose demonstration requires a local Linux Docker engine and Docker Compose. The Compose verification workflow targets Linux amd64.
-
-## Quick start
-
-Download the archive and SHA-256 sidecar for your platform, verify them with `shasum -a 256 -c <archive>.sha256`, and extract the archive. Run `./logmantle version` and `./logmantle config validate --file logmantle.toml` from the extracted directory. [Published v0.1.0 downloads](https://github.com/orivstelq/logmantle/releases/tag/v0.1.0)
-
-For the v1.0.0-rc.1 candidate, build and try the simulator from source, run these commands.
-
-```sh
-make smoke
-bin/logmantle sim --scenario healthy --seed 42
-```
-
-The identity-only TOML example validates without network resources. A running node needs explicitly initialized storage, a runtime configuration and TLS material. See the [configuration reference](docs/CONFIGURATION.md) and [operator guide](docs/OPERATIONS.md).
-
-## Three-node demonstration
+On macOS arm64 or Linux amd64, download the matching archive
+and its SHA-256 sidecar into an empty directory. Verify before
+extracting. Linux users can substitute `sha256sum -c` for
+`shasum -a 256 -c`.
 
 ```sh
-make demo-verify DEMO_STATE=.logmantle-demo-verification
+shasum -a 256 -c logmantle-*.sha256 &&
+tar -xzf logmantle-*.tar.gz &&
+./logmantle-*/logmantle demo --discard
 ```
 
-Use a fresh private state directory. The [Compose guide](docs/COMPOSE.md) covers initialization, leader discovery, persistent restart and scoped reset. The verifier uses authenticated requests and exercises failover, quorum loss, restoration and recovery.
+From a clean source checkout with Go 1.27.5 and Git, use
+the following commands. Docker is optional.
 
-The [offline migration guide](docs/RECOVERY.md) covers backups, installing all three new voters, failure handling, validation and cutover. Use the [Go client](docs/GO-CLIENT.md) to integrate append, fetch and checkpoints into an application.
+```sh
+git clone --branch v1.0.0 https://github.com/orivstelq/logmantle
+cd logmantle
+go build -o bin/logmantle ./cmd/logmantle
+bin/logmantle demo --discard
+```
+
+The foreground process creates private credentials and three
+new voter directories, discovers a ready leader, writes three
+events and records checkpoint 2. Open the private HTML file
+printed in your terminal and follow its link. Inspect offset 2
+as hex. Read group `reader` to see one remaining event.
+
+Press Ctrl+C to stop all voters. With `--discard`, only this
+invocation's temporary state is removed. Start the command
+again for a fresh demo. For a terminal-only check run
+`logmantle demo --once --discard`.
+
+![Three local voters and leader-reported follower progress](docs/screenshots/cluster.png)
+
+## Operate your own group
+
+Start with the [configuration reference](docs/CONFIGURATION.md)
+and [operator guide](docs/OPERATIONS.md). Separate peer and
+client authorities are required. Keep the demo keys isolated.
+For a container example see [Compose](docs/COMPOSE.md).
+
+Use the [Go client](docs/GO-CLIENT.md) for deadline-bound
+leader discovery and stream operations. See [offline recovery](docs/RECOVERY.md)
+for backup, verification and restoration to a new group.
+Replay a lost response with
+`logmantle sim --scenario lost-reply --seed 42`.
+The [simulation guide](docs/SIMULATION.md) explains the trace.
 
 ## Client command examples
 
@@ -59,7 +85,7 @@ make verify smoke FUZZ_TIME=30s fuzz coverage simulation protocol-check integrat
 make release-audit release-build release-verify
 ```
 
-Release archives use pinned Go, trimmed paths and normalized archive metadata. The benchmark results measure the release candidate. [Candidate benchmarks](docs/BENCHMARKS.md) · [Verification evidence](PROGRESS.md) · [Release notes](docs/RELEASE-NOTES.md)
+Release archives use pinned Go, trimmed paths and normalized archive metadata. [Loopback measurements](docs/MEASUREMENTS.md) · [Verification evidence](PROGRESS.md) · [Release notes](docs/RELEASE-NOTES.md)
 
 ## Limitations
 
@@ -67,7 +93,7 @@ Per-node storage is limited to 32 MiB live, 32,768 Raft entries, 512 segments an
 
 The public event payload ceiling is 65,280 bytes. A fetch page can contain at most 128 records and 256 KiB of encoded protobuf. Producer and checkpoint tables each hold at most 1,024 identities without eviction. The owner tracks at most 128 operations. Peer connections are bounded at 16, stream connections at 16 and operator HTTP connections at eight per node.
 
-Copy-on-write appends can rewrite up to one active segment. Suffix replacement can temporarily require up to another 32 MiB. The release excludes dynamic membership, multiple partitions, retention, compaction, online snapshots, automatic corruption repair, Kafka compatibility, distributed transactions, exactly-once delivery, Byzantine fault tolerance, Kubernetes, hosted infrastructure and web dashboards.
+Copy-on-write appends can rewrite up to one active segment. Suffix replacement can temporarily require up to another 32 MiB. The release excludes dynamic membership, multiple partitions, retention, compaction, online snapshots, automatic corruption repair, Kafka compatibility, distributed transactions, exactly-once delivery, Byzantine fault tolerance, Kubernetes and hosted engine infrastructure.
 
 ## License
 

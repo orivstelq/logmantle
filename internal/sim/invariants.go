@@ -24,6 +24,7 @@ func sameEntry(a, b raftpb.Entry) bool {
 }
 
 func (s *simulation) observe() {
+	previous := len(s.committed)
 	var disks [4]durableState
 	for id := uint64(1); id <= 3; id++ {
 		status := s.lastStatus[id]
@@ -53,6 +54,24 @@ func (s *simulation) observe() {
 		}
 	}
 	if s.result.Failure == nil {
+		if len(s.committed) > previous {
+			events, err := consensus.ProjectEvents(s.committed)
+			if err != nil || len(events) < len(s.result.Events) {
+				s.fail("INV-04", "invalid committed projection: %v", err)
+				return
+			}
+			for i, e := range events {
+				if i < len(s.result.Events) {
+					prior := s.result.Events[i]
+					if e.Index != prior.Index || string(prior.Payload) != e.Payload {
+						s.fail("INV-04", "offset %d changed after commit", i+1)
+						return
+					}
+					continue
+				}
+				s.result.Events = append(s.result.Events, CommittedEvent{s.result.Steps, uint64(i + 1), e.Index, []byte(e.Payload)})
+			}
+		}
 		s.poll(disks)
 	}
 }

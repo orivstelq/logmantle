@@ -19,3 +19,30 @@ The development Compose environment uses distinct seven-day peer and stream auth
 Offline images expose all event and client state to the holder. The expected digest must come from a trusted record of the backup receipt. The image format has no filenames or decompression. Decoding is bounded by the same log and payload ceilings as storage. A verified image can be stale. Authenticity and freshness cannot be inferred from an embedded checksum. The parent directories and their namespace must remain under operator control throughout backup and restore. Do not restore under another live cluster's identity, reuse its certificates, or run two groups with overlapping writers.
 
 Storage opens reject final symlinks and avoid blocking on pipes. Directory locks and file opens must select the same directory. TLS parsing rejects mixed credential files. The loopback status CLI validates the configured voter and basic log bounds before rendering typed JSON. Loopback remains unauthenticated, so status alone cannot prove cluster identity or correctness.
+
+## Browser and demo boundaries
+
+The separate console listens on a random IPv4 loopback port.
+Its owner-only launcher transfers a 256-bit random capability
+in a fragment. The page removes the fragment and keeps the
+value in memory. Each API POST needs that bearer token and the
+exact local Origin and Host. The handler rejects query strings
+and unknown paths, accepts at most 64 body bytes, bounds open
+connections and concurrent work and disables response caching
+and framing. No cookies, uploads, remote target parameters,
+mutation routes, fault controls or shell commands are exposed.
+Static resources are explicitly enumerated. The public site
+bundles only static recordings and display code.
+
+Treat the file and browser profile as privileged. A local
+process holding the launcher, malicious extension or compromised
+host can read the whole stream and this principal's groups.
+The console cannot authenticate the loopback status service.
+Cluster and voter checks catch mismatches, not a malicious
+local process. Stream reads still use mutually authenticated
+gRPC. The operator listener checks Host and Origin separately
+and never returns payloads. The demo creates new, private
+temporary directories and independent peer and client roots.
+Only --discard removes that invocation's state. A crash can
+leave a launcher or credentials on disk. The capability expires
+when the process exits. Inspect leftovers before removal.

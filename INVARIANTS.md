@@ -78,3 +78,12 @@ requires a duplicate receipt and one event after restart.
 TestNetworkStreamOperations now waits for a current-term read
 barrier and applied participant convergence before exercising
 mutations. A fresh read cannot prevent subsequent quorum loss.
+
+TestNetworkQuorumChangeAfterAdmission checks INV-07 after an
+actual barrier, before the proposal can replicate. It requires
+an unknown outcome on leadership loss. TestPrincipalIsolationAndUncertainCheckpoint
+rejects regression after an observed ambiguous checkpoint and
+cross-principal receipts. TestBundledRecordings replays all
+three published traces using the native checker. TestConsoleBoundary
+rejects foreign authorities and origins, unauthenticated data
+requests, invalid groups, oversized inputs and mutation paths.

@@ -14,7 +14,7 @@ import (
 )
 
 // Source builds use this release version by default.
-var version = "v1.0.0-rc.1"
+var version = "v1.0.0"
 
 func command() *cobra.Command {
 	root := &cobra.Command{Use: "logmantle", Short: "Logmantle streaming engine", SilenceUsage: true, SilenceErrors: true}

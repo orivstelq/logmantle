@@ -3,7 +3,7 @@ const { chromium } = require("playwright"),
   assert = require("node:assert/strict"),
   { spawn } = require("node:child_process"),
   { pathToFileURL } = require("node:url");
-const path = require("node:path");
+
 async function check(page, label) {
   const issues = await page.evaluate(async () =>
     (
@@ -53,6 +53,11 @@ async function replay(page) {
     await page.getByText("Previous", { exact: true }).click();
     await slider.press("End");
     assert.equal(await slider.inputValue(), await slider.getAttribute("max"));
+    await page.locator("summary").click();
+    assert.equal(
+      await page.locator("details tbody tr").count(),
+      name === "healthy" ? 2 : 1,
+    );
     await check(page, name);
   }
 }

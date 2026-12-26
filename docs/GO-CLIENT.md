@@ -130,3 +130,39 @@ To run the example's integration checks without Docker or persistent
 credentials, use `go test -race ./client ./examples/go-client`. The fixtures
 run three fixed voters with separate peer and stream authorities, real
 loopback TLS connections, and disposable local storage.
+
+## Discover a leader
+
+Use the stream addresses in voter ID order. The example
+accepts either the original single target or all three voters.
+Substitute the addresses and certificates of your own group.
+
+```sh
+printf 'first event' | go run ./examples/go-client \
+  -cluster orders \
+  -voters 127.0.0.1:7851,127.0.0.1:7852,127.0.0.1:7853 \
+  -ca client/stream-ca.pem -cert client/stream.pem \
+  -key client/stream-key.pem -producer import -sequence 1
+```
+
+`client.Discover(ctx, cfg, addresses)` returns a connection
+and voter ID after an authenticated checkpoint read. Each
+probe has at most 750 ms. The caller must supply an overall
+deadline and close the returned connection. Discovery makes
+no mutation. A new election can invalidate the result.
+
+Use `errors.As` with `*client.Error`. Retry a read after a
+transient failure with a fresh deadline. On `NotLeader`,
+rediscover with the same credentials. On `ResourceExhausted`,
+check the queue and capacity before retrying with backoff.
+Invalid input, sequence conflicts and checkpoint regressions
+require correction. An `UnknownMutation` needs reconciliation
+with the same producer, sequence and bytes or the same group
+and checkpoint. Serialize calls per producer.
+
+`Client.Progress` reads a checkpoint, fetches one bounded page
+starting at the next offset, then reads the checkpoint again.
+It returns data only when both checkpoints agree. Because a
+checkpoint is monotone, its value at the middle read is known.
+Lag counts events after the last processed offset. A group
+without recorded progress reads as zero.

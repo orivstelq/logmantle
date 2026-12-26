@@ -412,3 +412,9 @@ button[aria-pressed="true"] {
   color: var(--accent);
   font-weight: 600;
 }
+summary {
+  cursor: pointer;
+  color: var(--accent);
+  padding: 8px 0;
+  text-decoration: underline;
+}
