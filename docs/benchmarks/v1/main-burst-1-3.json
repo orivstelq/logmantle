@@ -1,0 +1,42 @@
+{
+  "append_batch_size": 1,
+  "utc_date": "2026-12-26",
+  "os": "darwin",
+  "architecture": "arm64",
+  "os_version": "27.3",
+  "hardware": "Apple M2",
+  "cpus": 8,
+  "ram_bytes": 8589934592,
+  "go": "go1.27.5",
+  "storage_environment": "native temporary directory",
+  "execution_mode": "native separate processes, TCP loopback",
+  "results": null,
+  "cluster_trials": [
+    {
+      "payload_bytes": 1024,
+      "concurrency": 8,
+      "results": [
+        {
+          "operation": "append-burst",
+          "payload_bytes": 1024,
+          "concurrency": 8,
+          "attempts": 128,
+          "successes": 128,
+          "error_count": 0,
+          "ambiguous_count": 0,
+          "seconds": 5.812764542,
+          "successful_ops_per_second": 22.02050316594434,
+          "latency_ms": {
+            "median": 298.481791,
+            "p95": 472.307333,
+            "p99": 508.50675
+          }
+        }
+      ],
+      "peak_aggregate_rss_kib": 76464,
+      "rss_samples": 60,
+      "append_cluster_syncs": 2632,
+      "syncs_per_successful_append": 20.5625
+    }
+  ]
+}
