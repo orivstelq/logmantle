@@ -37,6 +37,16 @@ async function replay(page) {
     await select.selectOption(name);
     const b = page.getByRole("button", { name: event }).last();
     await b.click();
+    const elections = await page
+      .locator(".timeline tbody tr")
+      .evaluateAll((rows) =>
+        rows
+          .map((row) => [row.cells[2].innerText, row.cells[3].innerText])
+          .filter(([, label]) => label.includes("elected")),
+      );
+    assert(elections.length > 0);
+    for (const [id, label] of elections)
+      assert.equal(label, "Voter " + id + " elected");
     if (name === "lost-reply") {
       await page
         .locator("dd")

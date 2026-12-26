@@ -260,3 +260,14 @@ status. The approved design and captures are in DESIGN.md and
 docs/screenshots. Automated Chromium and axe checks cover the
 three scenarios and console at desktop and narrow widths.
 They do not replace a manual assistive-technology review.
+
+### Hosted candidate corrections
+
+The macOS test job passed native verification but its first
+offline notice scan failed. A cold macOS cache lacked the
+Linux-only procfs module. The release audit now downloads the
+pinned module set and verifies it before the unchanged offline
+two-platform inventory. The standard macOS runner must report
+darwin/arm64. The browser suite also asserts that election rows
+identify the new leader. The deciding vote sender stays in the
+underlying packet trace.

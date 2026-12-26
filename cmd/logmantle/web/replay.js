@@ -130,7 +130,10 @@ function render(panel, r) {
         "campaign",
       ].includes(event.kind) ||
       i === r.frames.length - 1;
-    return { frame, event, trace, op, title, important, i };
+    // A delivered vote is attributed to its sender in the wire trace.
+    // The election row describes the new leader, not that sender.
+    const voter = leader?.id ?? event.node;
+    return { frame, event, trace, op, title, important, i, voter };
   });
   const bar = element("div"),
     slider = element("input"),
@@ -158,7 +161,7 @@ function render(panel, r) {
         const b = element("button", s.title);
         b.onclick = () => seek(s.i);
         markers.push([s.i, b]);
-        return [s.i + 1, s.event.time, s.event.node || "All", b];
+        return [s.i + 1, s.event.time, s.voter || "All", b];
       }),
   );
   events.classList.add("timeline");
@@ -182,7 +185,7 @@ function render(panel, r) {
   );
   let cursor = 0;
   function seek(i) {
-    const { frame, event, trace, op, title } = steps[i];
+    const { frame, event, trace, op, title, voter } = steps[i];
     cursor = i;
     slider.value = i + 1;
     prev.disabled = i === 0;
@@ -223,7 +226,7 @@ function render(panel, r) {
     const dl = element("dl");
     const row = (k, v) => dl.append(element("dt", k), element("dd", v));
     row("Logical time", event.time);
-    if (event.node) row("Voter", event.node);
+    if (voter) row("Voter", voter);
     if (op) {
       row("Request", op.id);
       if (op.producer) {

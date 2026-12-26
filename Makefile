@@ -79,5 +79,8 @@ release-verify:
 	go run ./tools/release -out "$(DIST)" -target "$(TARGET)" verify
 
 release-audit:
+	# The offline inventory checks both architectures, including Linux-only procfs.
+	go mod download
+	go mod verify
 	python3 scripts/third-party-notices.py --check
 	python3 scripts/audit-history.py
