@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Logmantle · Replicated event logs</title>
+    <meta
+      name="description"
+      content="A bounded Go event log with three Raft voters. Inspect recorded elections, a network partition and a safe producer retry."
+    />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <a href="#overview" class="skip">Skip to content</a>
+    <header>
+      <nav aria-label="Site">
+        <strong>Logmantle</strong><a aria-current="page" href="./">Overview</a
+        ><a href="demo/">Demo</a
+        ><a href="https://github.com/orivstelq/logmantle#readme"
+          >Documentation</a
+        ><a href="https://github.com/orivstelq/logmantle">GitHub</a>
+      </nav>
+    </header>
+    <main id="overview" class="home" tabindex="-1">
+      <h1>Replicated event logs.</h1>
+      <p>
+        A Go event-log engine with Raft replication, synchronous storage and
+        deterministic failure testing.
+      </p>
+      <div class="actions">
+        <a class="action primary" href="demo/">Try demo</a
+        ><a class="action" href="#install">Install</a>
+      </div>
+      <figure>
+        <img
+          src="cluster.png"
+          width="1140"
+          height="510"
+          alt="Local console showing three voters, a quorum-ready leader and two followers at the same applied index."
+        />
+        <figcaption class="muted">
+          Local console after three sample events and a checkpoint.
+        </figcaption>
+      </figure>
+      <section id="install">
+        <h2>Install v1.0.0</h2>
+        <p>
+          Download the archive and its SHA-256 file into an empty directory.
+        </p>
+        <ul>
+          <li>
+            <a
+              href="https://github.com/orivstelq/logmantle/releases/download/v1.0.0/logmantle-v1.0.0-darwin-arm64.tar.gz"
+              >macOS arm64</a
+            >
+            ·
+            <a
+              href="https://github.com/orivstelq/logmantle/releases/download/v1.0.0/logmantle-v1.0.0-darwin-arm64.tar.gz.sha256"
+              >macOS checksum</a
+            >
+          </li>
+          <li>
+            <a
+              href="https://github.com/orivstelq/logmantle/releases/download/v1.0.0/logmantle-v1.0.0-linux-amd64.tar.gz"
+              >Linux amd64</a
+            >
+            ·
+            <a
+              href="https://github.com/orivstelq/logmantle/releases/download/v1.0.0/logmantle-v1.0.0-linux-amd64.tar.gz.sha256"
+              >Linux checksum</a
+            >
+          </li>
+        </ul>
+        <pre><code>shasum -a 256 -c logmantle-*.sha256 &amp;&amp;
+tar -xzf logmantle-*.tar.gz &amp;&amp;
+./logmantle-*/logmantle demo --discard</code></pre>
+        <p>
+          On Linux you can use <code>sha256sum -c</code> instead. Open the
+          private link file printed by the command. Press Ctrl+C to stop all
+          three voters and discard this demo.
+        </p>
+        <h2>Scope</h2>
+        <p>
+          One partition, three fixed voters and up to 32 MiB of live log per
+          voter. There is no automatic retention or compaction. The browser demo
+          replays recordings and never connects to your cluster.
+        </p>
+        <p>
+          <a
+            href="https://github.com/orivstelq/logmantle/blob/main/docs/OPERATIONS.md"
+            >Operate a cluster</a
+          >
+          ·
+          <a
+            href="https://github.com/orivstelq/logmantle/blob/main/docs/GO-CLIENT.md"
+            >Use the Go client</a
+          >
+          ·
+          <a
+            href="https://github.com/orivstelq/logmantle/blob/main/INVARIANTS.md"
+            >Check the guarantees</a
+          >
+        </p>
+      </section>
+    </main>
+  </body>
+</html>
