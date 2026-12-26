@@ -1,5 +1,9 @@
 name: verify
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -24,8 +28,15 @@ jobs:
       - run: docker version && docker compose version
       - run: make demo-verify DEMO_STATE=.logmantle-demo-ci
   release-archive:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            target: linux-amd64
+          - runner: macos-15
+            target: darwin-arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v5
         with:
@@ -33,10 +44,13 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+      - run: test "$(go env GOOS)-$(go env GOARCH)" = "${{ matrix.target }}"
+      - if: runner.os == 'macOS'
+        run: make verify integration
       - run: make release-audit release-build release-verify
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: logmantle-v1.0.0-rc.1-linux-amd64
-          path: dist/logmantle-v1.0.0-rc.1-linux-amd64.tar.gz*
+          name: logmantle-v1.0.0-rc.1-${{ matrix.target }}
+          path: dist/logmantle-v1.0.0-rc.1-${{ matrix.target }}.tar.gz*
           if-no-files-found: error
           retention-days: 14

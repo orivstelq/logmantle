@@ -62,6 +62,7 @@ func TestConsumerRecoversAfterOutputFailure(t *testing.T) {
 	if err := run(args, bytes.NewReader(payload), stoppedSink{}); !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatalf("failed sink: %v", err)
 	}
+	args = append([]string{"-voters", cfg[1].Runtime.ClientListen + "," + cfg[2].Runtime.ClientListen + "," + cfg[3].Runtime.ClientListen}, append(args[:2:2], args[6:]...)...)
 	var output bytes.Buffer
 	if err := run(args, bytes.NewReader(payload), &output); err != nil {
 		t.Fatal(err)

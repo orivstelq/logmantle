@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/orivstelq/logmantle/client"
@@ -30,6 +31,7 @@ func run(args []string, input io.Reader, output io.Writer) error {
 	flags.StringVar(&cfg.CAFile, "ca", "", "stream CA file")
 	flags.StringVar(&cfg.CertFile, "cert", "", "stream client certificate file")
 	flags.StringVar(&cfg.KeyFile, "key", "", "stream client key file")
+	voters := flags.String("voters", "", "three stream IP:ports, comma separated in voter ID order")
 	producer := flags.String("producer", "file-import", "persistent producer ID")
 	sequence := flags.Uint64("sequence", 0, "producer sequence, starting at one")
 	group := flags.String("group", "sha256-audit", "consumer checkpoint group")
@@ -46,13 +48,22 @@ func run(args []string, input io.Reader, output io.Writer) error {
 	if len(payload) > client.MaxPayloadBytes {
 		return fmt.Errorf("input exceeds %d bytes", client.MaxPayloadBytes)
 	}
-	stream, err := client.New(cfg)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var stream *client.Client
+	if *voters != "" {
+		addresses := strings.Split(*voters, ",")
+		if len(addresses) != 3 || cfg.Address != "" || cfg.VoterID != 0 {
+			return fmt.Errorf("use -voters with three endpoints or specify -target and -node")
+		}
+		stream, _, err = client.Discover(ctx, cfg, [3]string(addresses))
+	} else {
+		stream, err = client.New(cfg)
+	}
 	if err != nil {
 		return err
 	}
 	defer stream.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 	receipt, err := stream.Append(ctx, *producer, *sequence, payload)
 	if err != nil {
 		return fmt.Errorf("append producer %q sequence %d: %w", *producer, *sequence, err)

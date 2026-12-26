@@ -1,6 +1,8 @@
 **
 !go.mod
 !go.sum
+!client/
+!client/**
 !cmd/
 !cmd/**
 !internal/

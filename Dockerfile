@@ -3,6 +3,7 @@ WORKDIR /src
 ENV GOTOOLCHAIN=local CGO_ENABLED=0
 COPY go.mod go.sum ./
 RUN go mod download && go mod verify
+COPY client ./client
 COPY cmd ./cmd
 COPY internal ./internal
 ARG VERSION=v1.0.0-rc.1

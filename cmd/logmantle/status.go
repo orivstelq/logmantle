@@ -48,27 +48,9 @@ func nodeStatusCommand(path *string) *cobra.Command {
 			if len(data) > limit {
 				return errors.New("operator status response exceeds size limit")
 			}
-			// A different process can own this unauthenticated loopback port.
-			// Never copy its response bytes or diagnostics to the terminal.
-			// Decode the array as a slice first. JSON silently discards
-			// excess elements when unmarshalling into a fixed Go array.
-			var responseStatus struct {
-				consensus.Status
-				Followers []consensus.FollowerProgress
-			}
-			if err := json.Unmarshal(data, &responseStatus); err != nil {
-				return errors.New("invalid operator status for the configured voter")
-			}
-			status := responseStatus.Status
-			if status.ID != cfg.NodeID ||
-				status.Term == 0 || status.Leader > 3 || status.IsLeader && status.Leader != status.ID ||
-				status.Applied < 3 || status.Applied > status.Commit || status.Commit > status.Last ||
-				status.Last > limits.Entries || status.Events > status.Applied-3 ||
-				status.Pending < 0 || status.Pending > limits.Operations ||
-				status.StorageBytes < 1 || status.StorageBytes > limits.StorageBytes ||
-				status.StorageSegments < 1 || status.StorageSegments > limits.Segments ||
-				status.Stopped && status.IsLeader || !setFollowerProgress(&status, responseStatus.Followers) {
-				return errors.New("invalid operator status for the configured voter")
+			status, err := decodeStatus(data, cfg.NodeID)
+			if err != nil {
+				return err
 			}
 			return json.NewEncoder(cmd.OutOrStdout()).Encode(status)
 		},
@@ -102,4 +84,30 @@ func setFollowerProgress(status *consensus.Status, followers []consensus.Followe
 	}
 	status.Followers = pair
 	return true
+}
+
+func decodeStatus(data []byte, id uint64) (consensus.Status, error) {
+	// A different process can own this unauthenticated loopback port.
+	// Never copy its response bytes or diagnostics to the terminal.
+	// Decode the array as a slice first. JSON silently discards
+	// excess elements when unmarshalling into a fixed Go array.
+	var responseStatus struct {
+		consensus.Status
+		Followers []consensus.FollowerProgress
+	}
+	if err := json.Unmarshal(data, &responseStatus); err != nil {
+		return consensus.Status{}, errors.New("invalid operator status for the configured voter")
+	}
+	status := responseStatus.Status
+	if status.ID != id ||
+		status.Term == 0 || status.Leader > 3 || status.IsLeader && status.Leader != status.ID ||
+		status.Applied < 3 || status.Applied > status.Commit || status.Commit > status.Last ||
+		status.Last > limits.Entries || status.Events > status.Applied-3 ||
+		status.Pending < 0 || status.Pending > limits.Operations ||
+		status.StorageBytes < 1 || status.StorageBytes > limits.StorageBytes ||
+		status.StorageSegments < 1 || status.StorageSegments > limits.Segments ||
+		status.Stopped && status.IsLeader || !setFollowerProgress(&status, responseStatus.Followers) {
+		return consensus.Status{}, errors.New("invalid operator status for the configured voter")
+	}
+	return status, nil
 }

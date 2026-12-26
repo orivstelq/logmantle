@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"debug/buildinfo"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -50,6 +51,7 @@ type archiveMember struct {
 
 var members = []archiveMember{
 	{"logmantle", "", 0755}, // The executable source comes from the pinned build.
+	{"sbom.cdx.json", "@binary", 0644},
 	{"LICENSE", "LICENSE", 0644},
 	{"THIRD_PARTY_NOTICES.txt", "THIRD_PARTY_NOTICES.txt", 0644},
 	{"CONFIGURATION.md", "docs/CONFIGURATION.md", 0644},
@@ -59,6 +61,27 @@ var members = []archiveMember{
 	{"RECOVERY.md", "docs/RECOVERY.md", 0644},
 	{"USAGE.md", "docs/RELEASE-USAGE.md", 0644},
 	{"logmantle.toml", "logmantle.toml", 0644},
+}
+
+// Generate and verify the inventory against the actual linked modules.
+func memberContent(source, binary string) ([]byte, error) {
+	if source != "@binary" {
+		return limitedFile(source, maxBinary)
+	}
+	info, err := buildinfo.ReadFile(binary)
+	if err != nil {
+		return nil, err
+	}
+	components := []map[string]string{{"type": "library", "name": "Go standard library", "version": info.GoVersion}}
+	for _, dep := range info.Deps {
+		if dep.Replace != nil || dep.Version == "" {
+			return nil, errors.New("unversioned or replaced dependency in release")
+		}
+		components = append(components, map[string]string{"type": "library", "name": dep.Path, "version": dep.Version})
+	}
+	return json.MarshalIndent(map[string]any{"bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1,
+		"metadata":   map[string]any{"component": map[string]string{"type": "application", "name": "logmantle", "version": version}},
+		"components": components}, "", "  ")
 }
 
 func limitedFile(path string, limit int64) ([]byte, error) {
@@ -134,7 +157,7 @@ func archive(output io.Writer, t target, binary string) (err error) {
 		if source == "" {
 			source = binary
 		}
-		data, err := limitedFile(source, maxBinary)
+		data, err := memberContent(source, binary)
 		if err != nil {
 			return err
 		}
@@ -179,6 +202,7 @@ func verify(ctx context.Context, path string, t target) error {
 			{[]string{"version"}, "logmantle " + version + "\n"},
 			{[]string{"config", "validate", "--file", filepath.Join(dir, "logmantle.toml")}, "configuration valid\n"},
 			{[]string{"sim", "--scenario", "healthy", "--seed", "42"}, ""},
+			{[]string{"demo", "--once", "--discard"}, ""},
 		} {
 			stepCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			output, err := exec.CommandContext(stepCtx, binary, step.args...).CombinedOutput()
@@ -219,7 +243,7 @@ func extract(data []byte, dir string, t target, expected []archiveMember) error 
 				return err
 			}
 		} else {
-			want, err := limitedFile(member.source, maxBinary)
+			want, err := memberContent(member.source, filepath.Join(dir, "logmantle"))
 			if err != nil {
 				return err
 			}
