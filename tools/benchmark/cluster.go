@@ -147,6 +147,9 @@ func launchWithSlots(ctx context.Context, binary, dir string, addresses [9]strin
 			DataDir: filepath.Join(sub, "data"), PeerListen: addresses[id-1], ClientListen: addresses[id+2],
 			OperatorListen: addresses[id+5], Peers: peers, PeerTLS: demokit.TLSFiles(sub, "peer"), ClientTLS: &tls,
 		}}
+		if omitBatch {
+			cfg.Runtime.AppendBatchSize = nil
+		}
 		if *inlineMode || *packedTrial {
 			cfg.Runtime.PackedSnapshots = packedTrial
 		}

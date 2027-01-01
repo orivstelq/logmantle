@@ -395,6 +395,7 @@ func (h *Host) publish(n *consensus.Node) {
 	v.Diagnostics.ExpiredOverrunNS = h.pacing.expiredOverrunNS
 	v.Diagnostics.LagWaits, v.Diagnostics.LagExpirations = h.pacing.starts, h.pacing.expired
 	v.Diagnostics.TickMS, v.Diagnostics.TickDelayNS = h.tickMS, h.tickDelayNS
+	v.Diagnostics.AppendLimit = h.appendBatchSize
 	h.lastTurn.Store(time.Now().UnixNano())
 	if prev := h.view.Load(); prev != nil {
 		v.PeakPending = max(prev.PeakPending, uint64(v.Pending))

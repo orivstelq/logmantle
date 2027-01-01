@@ -230,6 +230,12 @@ func main() {
 		os.Exit(2)
 	}
 	if *trialMode != "" {
+		omitBatch = true
+		flag.Visit(func(f *flag.Flag) {
+			if f.Name == "append-batch-size" {
+				omitBatch = false
+			}
+		})
 		t, err := qualification(*binary, *batchSize)
 		if e := json.NewEncoder(os.Stdout).Encode(t); e != nil {
 			fmt.Fprintln(os.Stderr, e)

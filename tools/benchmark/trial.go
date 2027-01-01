@@ -26,6 +26,11 @@ import (
 )
 
 var (
+	omitBatch bool
+
+	cyclePair = flag.Bool("paired-6", false, "Independent 16 KiB trial with 1,024 warm and 512 measured calls")
+	longLoad  = flag.Bool("scheduled-minute", false, "One minute of scheduled 400/s traffic")
+
 	inlineMode = flag.Bool("inline-snapshots", false, "Explicit legacy inline storage control")
 	supplement = flag.Bool("supplement-512", false, "Unscored 512-call 16 KiB capacity comparison")
 
@@ -70,6 +75,8 @@ type trialResult struct {
 
 	ProbeCode       uint32
 	ProbeDetailHash [32]byte
+
+	CyclePair, LongLoad, DefaultBatch bool
 
 	Supplement bool
 	SlotMisses []missedSlot
@@ -511,6 +518,13 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 	if *controlBytes && (*trialMode != "large" && *trialMode != "window" || *extendedTrial) {
 		return t, errors.New("payload control requires the large or original window workload")
 	}
+	t.CyclePair, t.LongLoad, t.DefaultBatch = *cyclePair, *longLoad, omitBatch
+	if t.CyclePair && (*trialMode != "paired" || *trialSize != 16384 || *supplement) {
+		return t, errors.New("paired-6 requires an independent 16 KiB comparison")
+	}
+	if t.LongLoad && (*trialMode != "scheduled" || *trialPhase != 400 || *trialWorkers != 16 || *trialSize != 1024) {
+		return t, errors.New("scheduled-minute requires 400/s, 16 workers and 1 KiB")
+	}
 	t.Supplement = *supplement
 	if t.Supplement && (*trialMode != "paired" || *trialSize != 16384) {
 		return t, errors.New("supplement requires 16 KiB paired mode")
@@ -552,6 +566,11 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 			return t, errors.New("arrival rate required")
 		}
 		duration = 10 * time.Second
+		if t.LongLoad {
+			duration = time.Minute
+			threshold = 1024
+			policy = &wire.RetentionRequest{MaxEvents: 4096, MaxBytes: 8 << 20}
+		}
 	case "steady-kill", "turnover-kill", "rotation":
 		cap = 128
 		if t.Mode != "steady-kill" {
@@ -681,7 +700,10 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 	}
 	t.Startup.Stage = "warmup"
 	start := time.Now()
-	for t.Warm < 8 || (t.Mode != "short" && t.Mode != "large" && t.Mode != "rotation" && time.Since(start) < 2*time.Second) {
+	for t.Warm < 8 || t.CyclePair || (t.Mode != "short" && t.Mode != "large" && t.Mode != "rotation" && time.Since(start) < 2*time.Second) {
+		if t.CyclePair && t.Warm == 1024 {
+			break
+		}
 		if t.Mode == "paired" && pairBudget(t.Size, t.Warm) == 0 {
 			t.CapacityLimited = true
 			return t, errors.New("warmup exhausted common payload budget")
@@ -716,6 +738,14 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 	if len(t.Before.Errors) > 0 {
 		return t, errors.New("missing warmup status")
 	}
+	if t.DefaultBatch {
+		t.Batch = t.Before.Status[0].Diagnostics.AppendLimit
+		for _, v := range t.Before.Status {
+			if t.Batch < 1 || v.Diagnostics.AppendLimit != t.Batch {
+				return t, errors.New("missing or inconsistent append limit")
+			}
+		}
+	}
 	// Record the observed format even on a failed foreground append.
 	t.PackedSnapshots = t.Before.Status[0].Diagnostics.Packed
 	// The Cycle 4 status schema has no packed bit. For both packed
@@ -731,7 +761,7 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 	// A capacity stop never qualifies as a 30 second or 2048 call cell.
 	if t.Mode == "paired" && t.Size >= 16384 {
 		cap = pairBudget(t.Size, t.Warm)
-		if t.Supplement {
+		if t.Supplement || t.CyclePair {
 			cap = min(cap, 512)
 		}
 		if cap < 1 {
@@ -759,7 +789,7 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 	g.run(&t, cap, duration)
 	// The final request may complete after the clock boundary. If the
 	// last reservation exhausted the budget, draining adds no capacity.
-	t.CapacityLimited = t.Mode == "paired" && exhausted(cap, t.Attempts, t.Supplement)
+	t.CapacityLimited = t.Mode == "paired" && exhausted(cap, t.Attempts, t.Supplement || t.CyclePair)
 	close(stop)
 	<-done
 	t.Foreground = g.observe(0)

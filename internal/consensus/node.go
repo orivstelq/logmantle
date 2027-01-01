@@ -69,6 +69,7 @@ type FollowerProgress struct {
 // participates in elections, application decisions or durable recovery.
 type Diagnostics struct {
 	Packed, Extended bool
+	AppendLimit      int
 
 	ExpiredFrom, ExpiredAt, ExpiredOverrunNS uint64
 
