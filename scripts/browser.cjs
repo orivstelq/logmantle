@@ -93,6 +93,7 @@ async function main() {
         assert((await page.request.get(url)).ok(),"missing local site asset");
       }
       assert.equal((await page.request.get(site+"lab.js")).status(),404);
+      await page.getByRole("heading", {name:"Storage under sustained load"}).waitFor();
       await check(page, "overview");
       await page.getByText("Try demo").click();
       assert.equal(page.url(), site + "demo/");
@@ -200,6 +201,8 @@ async function labReview(page){
     return item;
   }
   await page.locator("#lab table").waitFor();
+  await page.getByRole("heading",{name:"Snapshot readers"}).waitFor();
+  await page.getByRole("heading",{name:"Peer admission"}).waitFor();
   const rows=await page.locator("#nodes tr").allTextContents();
   const follower=rows.findIndex(x=>x.includes("Follower"))+1;
   assert(follower>0);

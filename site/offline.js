@@ -1,6 +1,6 @@
 // Only cache the fixed public demo assets within this deployment.
 const base = self.registration.scope;
-const cacheName = "logmantle-replay-3-" + base;
+const cacheName = "logmantle-replay-4-" + base;
 const files = ["./", "style.css", "replay.js", "cluster.png", "demo/", "demo/demo.js",
   ...["healthy","leader-before-quorum","lost-reply","snapshot-catchup","compaction-under-load"].map(id=>"demo/"+id+".json")
 ].map(file=>new URL(file,base).href);

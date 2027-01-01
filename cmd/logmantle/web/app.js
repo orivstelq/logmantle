@@ -41,7 +41,7 @@ function draw() {
     const row = cache[i],
       s = row?.Status,
       age = now - Date.parse(row?.Time),
-      fresh = s && age < 10000 && (s.Diagnostics?.TurnAgeMS ?? 0)<3000 && !row.failed;
+      fresh = s && age >= 0 && age < 10000 && (s.Diagnostics?.TurnAgeMS ?? 0)<3000 && !row.failed;
     const when = s ? row.Time.slice(11, 19) : "–",
       tr = element("tr");
     const role = s?.IsLeader ? "Leader" : s?.Leader ? "Follower" : "Electing";
@@ -295,6 +295,20 @@ function drawLifecycle(active) {
     return [s.ID,fmt(s.StorageBytes),fmt(s.SnapshotBytes??(s.SnapshotIndex?null:0)),fmt(d?.SuffixReusedBytes),fmt(d?.SuffixRewrittenBytes),fmt(d?.Installs),fmt(d?.ManagedBytes),fmt(d?.HeapInUse),fmt(d?.StackBytes)];
   })),
   element("p","Reuse and rewrite totals count WAL suffix bytes since startup. Rewrites already count toward WAL writes. Go memory includes overlapping classes and differs from process RSS."),
+  element("h2","Snapshot readers"),
+  table(["Voter","Parts","Open readers","Pinned B","Retired B","Cache B","Staged B","Unlinked allocation B"],active.map(s=>{
+    const d=s.Diagnostics;
+    return [s.ID,fmt(d?.Parts),fmt(d?.Readers),fmt(d?.PinnedBytes),fmt(d?.RetiredBytes),
+      fmt(d?.CacheBytes),fmt(d?.StagingBytes),d?.UnmeasuredUnlinks?"Incomplete":fmt(d?.UnlinkedAllocatedBytes)];
+  })),
+  element("p","Pinned bytes count each file once. Retired bytes are the subset waiting for the last reader. Unlinked allocation measures files before removal. Device reuse can differ."),
+  element("h2","Peer admission"),
+  table(["Voter","Tick ms","Max tick delay ms","≤1 ms","1 to 5 ms","5 to 10 ms","10 to 25 ms",">25 ms"],active.map(s=>{
+    const d=s.Diagnostics;
+    return [s.ID,fmt(d?.TickMS),d?.TickDelayNS==null?"Unavailable":(d.TickDelayNS/1e6).toFixed(2),
+      ...(d?.PeerRTT?.map(fmt)??Array(5).fill("Unavailable"))];
+  })),
+  element("p","Round trips end at peer admission. Acknowledgment of a durable write requires quorum progress. Counts restart with the voter."),
   element("h2","Sync calls by duration"),
   table(["Voter","≤1 ms","1 to 5 ms","5 to 10 ms","10 to 25 ms",">25 ms","Waiting","Pending","Requests / group"],active.map(s=>{
     const d=s.Diagnostics;
