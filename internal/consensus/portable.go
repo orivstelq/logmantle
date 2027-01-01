@@ -164,6 +164,22 @@ func OfflineExtended(disk *storage.Store, cluster string, entries []raftpb.Entry
 	return ImageInfo{cluster, index, term, s.high(), s.first()}, err
 }
 
+// UpgradeSource accepts a bounded legacy image from the offline reader.
+// Retention, receipts and checkpoints stay unchanged.
+func UpgradeSource(data []byte, target string) (storage.ImageSource, error) {
+	im, err := decodeState(data)
+	if err != nil {
+		return nil, err
+	}
+	if !config.ValidClusterID(target) || im.cluster == target {
+		return nil, errors.New("restore requires a new cluster ID")
+	}
+	im.state.extended = true
+	return func(_ storage.RangeReader, emit func(uint64, []byte) error) error {
+		return im.state.emitImage(target, im.index, im.term, nil, emit)
+	}, nil
+}
+
 func ExtendedSource(file io.ReaderAt, size int, target string) (ImageInfo, [32]byte, storage.ImageSource, error) {
 	s, err := parseStage(file, size)
 	if err != nil {

@@ -41,7 +41,7 @@ func recoveryCommands(store *cobra.Command) {
 		}
 		return json.NewEncoder(cmd.OutOrStdout()).Encode(r)
 	}
-	var cluster, digest string
+	var cluster, digest, format string
 	var dry bool
 	migrate := &cobra.Command{Use: "migrate <v1-image> [new-directory]", Short: "Inspect or import a stopped v1 backup into a fresh v2 group", Args: cobra.RangeArgs(1, 2), RunE: run(func(a []string) (recovery.Report, error) {
 		r, err := recovery.Verify(a[0])
@@ -63,7 +63,10 @@ func recoveryCommands(store *cobra.Command) {
 	migrate.Flags().StringVar(&cluster, "cluster", "", "new fenced cluster ID")
 	migrate.Flags().StringVar(&digest, "sha256", "", "trusted source digest")
 	store.AddCommand(online, migrate)
-	restore := &cobra.Command{Use: "restore <image> <new-directory>", Short: "Install a pinned backup as three new offline voters", Args: cobra.ExactArgs(2), RunE: run(func(a []string) (recovery.Report, error) { return recovery.Restore(a[0], a[1], cluster, digest) })}
+	restore := &cobra.Command{Use: "restore <image> <new-directory>", Short: "Install a pinned backup as three new offline voters", Args: cobra.ExactArgs(2), RunE: run(func(a []string) (recovery.Report, error) {
+		return recovery.RestoreAs(a[0], a[1], cluster, digest, format)
+	})}
+	restore.Flags().StringVar(&format, "format", "auto", "destination storage for a new group (auto, packed or extended)")
 	restore.Flags().StringVar(&cluster, "cluster", "", "fresh cluster ID")
 	restore.Flags().StringVar(&digest, "sha256", "", "trusted lowercase SHA-256 from backup")
 	for _, name := range []string{"cluster", "sha256"} {

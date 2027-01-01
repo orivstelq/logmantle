@@ -252,11 +252,26 @@ func Restore(path, root, target, digest string) (Report, error) {
 }
 
 func restore(path, root, target, digest string, fs storage.FS) (Report, error) {
+	return restoreAs(path, root, target, digest, "auto", fs)
+}
+
+// RestoreAs always creates a new identity. Never downsize LMS3.
+func RestoreAs(path, root, target, digest, format string) (Report, error) {
+	return restoreAs(path, root, target, digest, format, storage.OSFS{})
+}
+
+func restoreAs(path, root, target, digest, format string, fs storage.FS) (Report, error) {
 	var zero Report
+	if format != "auto" && format != "packed" && format != "extended" {
+		return zero, errors.New("unknown destination format")
+	}
 	if target == "" {
 		return zero, errors.New("restore requires a new cluster ID")
 	}
 	if r, ok, err := withExtended(path, target, func(r Report, source storage.ImageSource) error {
+		if format == "packed" {
+			return errors.New("LMS3 requires extended storage")
+		}
 		return restoreExtended(root, target, digest, r, source, fs)
 	}); ok || err != nil {
 		return r, err
@@ -267,6 +282,17 @@ func restore(path, root, target, digest string, fs storage.FS) (Report, error) {
 	}
 	if digest != r.SHA256 {
 		return zero, errors.New("expected original backup SHA-256")
+	}
+	if format == "extended" {
+		source, err := consensus.UpgradeSource(data, target)
+		if err != nil {
+			return zero, err
+		}
+		if err := restoreExtended(root, target, digest, r, source, fs); err != nil {
+			return zero, err
+		}
+		r.Target = target
+		return r, nil
 	}
 	snap, err := consensus.RestoreImage(data, target)
 	if err != nil {
@@ -280,18 +306,18 @@ func restore(path, root, target, digest string, fs storage.FS) (Report, error) {
 	if err != nil {
 		return zero, err
 	}
-	if err = install(stage, target, snap, fs); err != nil {
+	if err = install(stage, target, snap, fs, format == "packed"); err != nil {
 		return zero, fmt.Errorf("incomplete staging directory %s: %w", stage, err)
 	}
 	r.Target = target
 	return r, finish(stage, root)
 }
 
-func install(stage, target string, snap raftpb.Snapshot, fs storage.FS) error {
+func install(stage, target string, snap raftpb.Snapshot, fs storage.FS, packed bool) error {
 	hard := raftpb.HardState{Term: snap.Metadata.Term, Commit: snap.Metadata.Index}
 	for id := uint64(1); id <= 3; id++ {
 		dir := filepath.Join(stage, fmt.Sprintf("node-%d", id))
-		opts := storage.Options{V2: true, Identity: config.Config{ClusterID: target, NodeID: id}, FS: fs}
+		opts := storage.Options{V2: true, Packed: packed, Identity: config.Config{ClusterID: target, NodeID: id}, FS: fs}
 		disk, err := storage.Open(dir, opts)
 		if err != nil {
 			return err

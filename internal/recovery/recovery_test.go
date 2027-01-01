@@ -319,6 +319,12 @@ func TestConcurrentRestorePublishesOnce(t *testing.T) {
 }
 
 func TestPackedDonorIndependentRestore(t *testing.T) {
+	for _, format := range []string{"auto", "packed", "extended"} {
+		t.Run(format, func(t *testing.T) { donorIndependent(t, format) })
+	}
+}
+
+func donorIndependent(t *testing.T, format string) {
 	base := t.TempDir()
 	donor := filepath.Join(base, "source")
 	if err := os.Mkdir(donor, 0700); err != nil {
@@ -349,10 +355,19 @@ func TestPackedDonorIndependentRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := filepath.Join(base, "target")
-	if _, err := Restore(path, target, "fresh", report.SHA256); err != nil {
+	if _, err := restoreAs(path, target, "fresh", report.SHA256, format, failSecond{}); err == nil {
+		t.Fatal("interrupted publication succeeded")
+	}
+	if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("partial group visible")
+	}
+	if original, err := Verify(path); err != nil || original != report {
+		t.Fatal("source changed", err)
+	}
+	if _, err := RestoreAs(path, target, "fresh", report.SHA256, format); err != nil {
 		t.Fatal(err)
 	}
-	fresh, _ := openGroup(t, target, "fresh", true)
+	fresh, _ := openFormatGroup(t, target, "fresh", true, format != "auto", format == "extended")
 	leader := fresh.nodes[1]
 	ticket, err = leader.ReadCheckpoint("buyer", "reader", 100)
 	if fresh.result(t, ticket, err).Offset != 22 {
