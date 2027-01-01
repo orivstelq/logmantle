@@ -55,7 +55,7 @@ func (s *Store) Compact(snap raftpb.Snapshot) error {
 
 // CompactParts preserves complete event ranges across local publications.
 func (s *Store) CompactParts(snap raftpb.Snapshot, parts []SnapshotPart) error {
-	return s.compact(snap, fromBytes(snap.Data, parts))
+	return s.compact(snap, packedSource{image: fromBytes(snap.Data, parts)})
 }
 
 // CompactStream publishes bounded parts without allocating the portable
@@ -64,10 +64,19 @@ func (s *Store) CompactStream(meta raftpb.SnapshotMetadata, source ImageSource) 
 	if source == nil {
 		return ErrRange
 	}
-	return s.compact(raftpb.Snapshot{Metadata: meta}, source)
+	return s.compact(raftpb.Snapshot{Metadata: meta}, packedSource{image: source})
 }
 
-func (s *Store) compact(snap raftpb.Snapshot, source ImageSource) error {
+// CompactPortable is only for locally constructed LMS images. Received
+// images still pass through the independent installation and decode path.
+func (s *Store) CompactPortable(meta raftpb.SnapshotMetadata, source PortableSource) error {
+	if source == nil {
+		return ErrRange
+	}
+	return s.compact(raftpb.Snapshot{Metadata: meta}, packedSource{portable: source})
+}
+
+func (s *Store) compact(snap raftpb.Snapshot, source packedSource) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failed != nil {
@@ -122,7 +131,7 @@ func (s *Store) install(snap raftpb.Snapshot, entries []raftpb.Entry, hard raftp
 	if snap.Metadata.Index <= s.m.hard.Commit {
 		return ErrCommitted
 	}
-	if err := s.replace(snap, entries, hard, -1, source); err != nil {
+	if err := s.replace(snap, entries, hard, -1, packedSource{image: source}); err != nil {
 		return err
 	}
 	s.lifetime.Installs++
@@ -131,7 +140,7 @@ func (s *Store) install(snap raftpb.Snapshot, entries []raftpb.Entry, hard raftp
 
 // retire is the number of old segments to remove after local publication.
 // Install passes -1 to force an independent replacement of every extent.
-func (s *Store) replace(snap raftpb.Snapshot, entries []raftpb.Entry, hard raftpb.HardState, retire int, source ImageSource) error {
+func (s *Store) replace(snap raftpb.Snapshot, entries []raftpb.Entry, hard raftpb.HardState, retire int, source packedSource) error {
 	meta := snap.Metadata
 	fixed := raftpb.ConfState{Voters: []uint64{1, 2, 3}}
 	if !s.m.v2 || meta.Index < 3 || meta.Index > limits.MaxIndex || meta.Term == 0 || meta.Term > hard.Term ||

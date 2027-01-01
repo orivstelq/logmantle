@@ -635,6 +635,35 @@ jobs:
         env:
           LOG_READER: ${{ github.token }}
         run: python3 -B scripts/retrieve-public.py --archive
+  compaction:
+    if: contains(github.event.head_commit.message, '[turn6]')
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ubuntu-24.04, macos-15]
+    steps:
+      - name: Admit checkout and pinned toolchain
+        shell: bash
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          echo "$ImageOS $ImageVersion"
+          uname -sm
+          python3 -B -c 'import os,shutil; paths=[".",os.environ["RUNNER_TEMP"],os.environ["RUNNER_TOOL_CACHE"]]; free=[shutil.disk_usage(p).free for p in paths]; print(free); raise SystemExit(int(min(free)<10000000000))'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Compare identical windows after testing publication failure boundaries
+        run: |
+          test -z "$(gofmt -l internal/storage internal/consensus)"
+          go test -race -count=1 -run 'Test(PortableSeal|Packed|Extended)' ./internal/storage ./internal/consensus
+          python3 -B scripts/turn6.py
   contract:
     if: contains(github.event.head_commit.message, '[cycle6]') || contains(github.event.head_commit.message, '[check6]')
     runs-on: ubuntu-24.04

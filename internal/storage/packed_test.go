@@ -2,6 +2,7 @@ package storage_test
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"os"
 	"path/filepath"
@@ -200,7 +201,56 @@ func TestPackedReuseRequiresFreshRead(t *testing.T) {
 	}
 }
 
+func TestPortableSeal(t *testing.T) {
+	for _, mode := range []string{"complete", "missing", "short", "twice", "extra"} {
+		t.Run(mode, func(t *testing.T) {
+			fs := faultfs.New()
+			s, opts, next, _ := startPacked(t, "/node", fs)
+			sum := sha256.Sum256(next.Data)
+			want := append(bytes.Clone(next.Data), sum[:]...)
+			err := s.CompactPortable(next.Metadata, func(_ storage.RangeReader, emit, finish func(uint64, []byte) error) error {
+				if err := emit(0, next.Data[:16]); err != nil {
+					return err
+				}
+				if mode == "missing" {
+					return nil
+				}
+				if mode == "short" {
+					return finish(1, next.Data[16:31])
+				}
+				if err := finish(1, next.Data[16:]); err != nil {
+					return err
+				}
+				if mode == "twice" {
+					return finish(65, next.Data[:16])
+				}
+				if mode == "extra" {
+					return emit(65, next.Data[:16])
+				}
+				return nil
+			})
+			if mode == "complete" && err != nil || mode != "complete" && !errors.Is(err, storage.ErrFailed) {
+				t.Fatal(mode, err)
+			}
+			fs.PowerLoss()
+			disk, err := storage.OpenExisting("/node", opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := disk.Snapshot()
+			if err != nil || mode == "complete" && !bytes.Equal(got.Data, want) || mode != "complete" && got.Metadata.Index != 3 {
+				t.Fatal("wrong durable image", mode, err)
+			}
+		})
+	}
+}
+
 func TestPackedPublicationInterruptions(t *testing.T) {
+	t.Run("parts", func(t *testing.T) { checkPublicationInterruptions(t, false) })
+	t.Run("portable", func(t *testing.T) { checkPublicationInterruptions(t, true) })
+}
+
+func checkPublicationInterruptions(t *testing.T, portable bool) {
 	for _, fault := range []faultfs.Fault{
 		{Operation: faultfs.Create, Prefix: "snap-part-"},
 		{Operation: faultfs.Write, Prefix: "snap-part-", Partial: 1},
@@ -223,7 +273,23 @@ func TestPackedPublicationInterruptions(t *testing.T) {
 				t.Fatal(err)
 			}
 			fs.Arm(fault)
-			if err := s.CompactParts(next, parts); !errors.Is(err, storage.ErrFailed) || fs.Armed() {
+			if portable {
+				sum := sha256.Sum256(next.Data)
+				body := next.Data
+				next.Data = append(bytes.Clone(body), sum[:]...)
+				err = s.CompactPortable(next.Metadata, func(_ storage.RangeReader, emit, finish func(uint64, []byte) error) error {
+					if err := emit(0, body[:16]); err != nil {
+						return err
+					}
+					if err := emit(1, body[16:len(body)-16]); err != nil {
+						return err
+					}
+					return finish(65, body[len(body)-16:])
+				})
+			} else {
+				err = s.CompactParts(next, parts)
+			}
+			if !errors.Is(err, storage.ErrFailed) || fs.Armed() {
 				t.Fatalf("fault %+v not exercised: %v", fault, err)
 			}
 			if power {

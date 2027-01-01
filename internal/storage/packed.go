@@ -111,6 +111,16 @@ func (s *Store) unpack(desc []byte, materialize bool) ([]byte, []partRef, error)
 type RangeReader func(index uint64, offset int, dst []byte) error
 type ImageSource func(RangeReader, func(uint64, []byte) error) error
 
+// PortableSource emits the header and event groups, then finishes exactly
+// once with the producer and checkpoint bytes, excluding the image checksum.
+// All calls are synchronous. Neither callback may escape the writer lock.
+type PortableSource func(read RangeReader, emit, finish func(uint64, []byte) error) error
+
+type packedSource struct {
+	image    ImageSource
+	portable PortableSource
+}
+
 func fromBytes(data []byte, parts []SnapshotPart) ImageSource {
 	return func(_ RangeReader, emit func(uint64, []byte) error) error {
 		if len(parts) == 0 {
@@ -137,7 +147,7 @@ func fromBytes(data []byte, parts []SnapshotPart) ImageSource {
 
 // A failed source can leave only unreachable parts. Never publish a
 // descriptor if a producer swallowed a failed write or invalid range.
-func (s *Store) pack(m manifest, source ImageSource) ([]byte, []partRef, error) {
+func (s *Store) pack(m manifest, source packedSource) ([]byte, []partRef, error) {
 	desc := make([]byte, packHeader, maxPackBytes)
 	copy(desc, "LMP1")
 	order.PutUint64(desc[4:], m.snapshotGen)
@@ -155,9 +165,23 @@ func (s *Store) pack(m manifest, source ImageSource) ([]byte, []partRef, error) 
 	var refs []partRef
 	var failed error
 	total := 0
-	emit := func(key uint64, data []byte) error {
+	finished := false
+	write := func(key uint64, data []byte, final bool) error {
 		if failed != nil {
 			return failed
+		}
+		if finished || final && (len(refs) == 0 || len(data) < 16 || len(data) > maxPartBytes-sha256.Size) {
+			failed = ErrRange
+			return failed
+		}
+		if final {
+			// The portable trailer authenticates the preceding stream.
+			// Sum leaves h intact. The packed descriptor covers that same
+			// prefix followed by the trailer itself. Keep both digests and
+			// verify every inherited extent under this publication lock.
+			h.Write(data)
+			data = h.Sum(data)
+			finished = true
 		}
 		if len(data) == 0 || len(data) > maxPartBytes || len(refs) >= maxParts ||
 			total+len(data) > m.imageLimit() || key > limits.MaxIndex ||
@@ -188,7 +212,11 @@ func (s *Store) pack(m manifest, source ImageSource) ([]byte, []partRef, error) 
 			return failed
 		}
 		total += r.size
-		h.Write(data)
+		if final {
+			h.Write(data[len(data)-sha256.Size:])
+		} else {
+			h.Write(data)
+		}
 		refs = append(refs, r)
 		desc = order.AppendUint64(desc, r.gen)
 		desc = order.AppendUint64(desc, r.key)
@@ -196,7 +224,22 @@ func (s *Store) pack(m manifest, source ImageSource) ([]byte, []partRef, error) 
 		desc = append(desc, r.digest[:]...)
 		return nil
 	}
-	if err := source(s.readPacked, emit); err != nil || failed != nil || s.failed != nil {
+	emit := func(key uint64, data []byte) error { return write(key, data, false) }
+	var err error
+	switch {
+	case source.portable != nil && source.image == nil:
+		err = source.portable(s.readPacked, emit, func(key uint64, data []byte) error {
+			return write(key, data, true)
+		})
+		if err == nil && !finished {
+			err = ErrRange
+		}
+	case source.image != nil && source.portable == nil:
+		err = source.image(s.readPacked, emit)
+	default:
+		return nil, nil, ErrRange
+	}
+	if err != nil || failed != nil || s.failed != nil {
 		return nil, nil, errors.Join(err, failed, s.failed)
 	}
 	if total == 0 {

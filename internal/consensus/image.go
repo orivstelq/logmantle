@@ -88,6 +88,16 @@ func (s *streamState) encodePortable(cluster string, index, term uint64) (raftpb
 // it returns. Absolute offsets keep range boundaries fixed during expiry.
 func (s *streamState) emitImage(cluster string, index, term uint64, read storage.RangeReader, emit func(uint64, []byte) error) error {
 	h := sha256.New()
+	return s.emitBody(cluster, index, term, read, func(key uint64, part []byte) error {
+		h.Write(part)
+		return emit(key, part)
+	}, func(key uint64, tail []byte) error {
+		h.Write(tail)
+		return emit(key, h.Sum(tail))
+	})
+}
+
+func (s *streamState) emitBody(cluster string, index, term uint64, read storage.RangeReader, emit, finish func(uint64, []byte) error) error {
 	data := make([]byte, 0, 256)
 	if s.extended {
 		data = append(data, extendedMagic...)
@@ -109,7 +119,6 @@ func (s *streamState) emitImage(cluster string, index, term uint64, read storage
 	if err := emit(0, data); err != nil {
 		return err
 	}
-	h.Write(data)
 	data = data[:0]
 	key := s.first()
 	for i, e := range s.events {
@@ -148,7 +157,6 @@ func (s *streamState) emitImage(cluster string, index, term uint64, read storage
 			if err := emit(key, data); err != nil {
 				return err
 			}
-			h.Write(data)
 			data = data[:0]
 			key = offset + 1
 		}
@@ -169,8 +177,7 @@ func (s *streamState) emitImage(cluster string, index, term uint64, read storage
 		str(k.id)
 		put(s.checkpoints[k])
 	}
-	h.Write(data)
-	return emit(key, h.Sum(data))
+	return finish(key, data)
 }
 
 type image struct {
@@ -317,16 +324,19 @@ func (n *Node) maybeCompact() error {
 			return e
 		}
 		snap.Metadata = raftpb.SnapshotMetadata{Index: n.applied, Term: term, ConfState: fixedVoters()}
-		err = n.disk.CompactStream(snap.Metadata, func(read storage.RangeReader, emit func(uint64, []byte) error) error {
+		err = n.disk.CompactPortable(snap.Metadata, func(read storage.RangeReader, emit, finish func(uint64, []byte) error) error {
 			// Exclude time in the storage writer from the encoding timer.
 			began = time.Now()
 			defer func() { n.buildNS += uint64(time.Since(began)) }()
-			return n.stream.emitImage(n.options.Identity.ClusterID, n.applied, term, read, func(key uint64, data []byte) error {
-				n.buildNS += uint64(time.Since(began))
-				err := emit(key, data)
-				began = time.Now()
-				return err
-			})
+			timed := func(write func(uint64, []byte) error) func(uint64, []byte) error {
+				return func(key uint64, data []byte) error {
+					n.buildNS += uint64(time.Since(began))
+					err := write(key, data)
+					began = time.Now()
+					return err
+				}
+			}
+			return n.stream.emitBody(n.options.Identity.ClusterID, n.applied, term, read, timed(emit), timed(finish))
 		})
 	} else {
 		snap, err = n.capture()
