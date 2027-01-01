@@ -63,6 +63,7 @@ type FollowerProgress struct {
 }
 
 type Status struct {
+	Installing                                        bool   `json:",omitempty"`
 	SnapshotIndex, FirstReadableOffset, RetainedBytes uint64 `json:",omitempty"`
 	MutationCapacity                                  bool
 	StorageBytes, StorageSegments                     int

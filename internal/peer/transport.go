@@ -29,13 +29,17 @@ import (
 const WireBytes = limits.MessageBytes + 128
 
 type route struct {
-	conn   *grpc.ClientConn
-	queue  chan *wire.PeerMessage
-	failed atomic.Bool
-	state  atomic.Int32
+	snapshots chan raftpb.Message
+	conn      *grpc.ClientConn
+	queue     chan *wire.PeerMessage
+	failed    atomic.Bool
+	state     atomic.Int32
 }
 
 type Transport struct {
+	receiving     atomic.Bool
+	reports       chan Delivery
+	installations chan Installation
 	wire.UnimplementedPeerServer
 	authority secure.Material
 	identity  config.Config
@@ -69,7 +73,7 @@ func New(identity config.Config, settings config.Runtime) (*Transport, error) {
 	if err != nil {
 		return nil, fmt.Errorf("bind peer listener: %w", err)
 	}
-	t := &Transport{
+	t := &Transport{reports: make(chan Delivery, 2), installations: make(chan Installation),
 		authority: material, identity: identity, listener: rpcbound.Limit(l, settings.Connections),
 		inbox: make(chan consensus.Packet, settings.Queue), timeout: settings.PeerTimeout(),
 		failure: make(chan error, 1),
@@ -100,7 +104,7 @@ func New(identity config.Config, settings config.Runtime) (*Transport, error) {
 			t.Close()
 			return nil, err
 		}
-		t.routes[peer.ID] = &route{conn: conn, queue: make(chan *wire.PeerMessage, settings.Queue)}
+		t.routes[peer.ID] = &route{snapshots: make(chan raftpb.Message, 1), conn: conn, queue: make(chan *wire.PeerMessage, settings.Queue)}
 	}
 	return t, nil
 }
@@ -115,6 +119,7 @@ func (t *Transport) Start(ctx context.Context) {
 	for _, r := range t.routes {
 		if r != nil {
 			t.workers.Go(func() { t.deliver(ctx, r) })
+			t.workers.Go(func() { t.transfer(ctx, r) })
 		}
 	}
 }
@@ -122,10 +127,22 @@ func (t *Transport) Start(ctx context.Context) {
 func (t *Transport) Send(packet consensus.Packet) error {
 	m := packet.Message
 	if packet.ClusterID != t.identity.ClusterID || m.From != t.identity.NodeID || m.To < 1 || m.To > 3 ||
-		t.routes[m.To] == nil || m.Size() > limits.MessageBytes {
+		t.routes[m.To] == nil || m.Type != raftpb.MsgSnap && m.Size() > limits.MessageBytes {
 		return errors.New("invalid local peer frame")
 	}
 	frame := t.routes[m.To]
+	if m.Type == raftpb.MsgSnap {
+		if m.Snapshot == nil || len(m.Snapshot.Data) == 0 || len(m.Snapshot.Data) > limits.SnapshotBytes || t.stopped.Load() {
+			return consensus.ErrDelivery
+		}
+		select {
+		case frame.snapshots <- m:
+			return nil
+		default:
+			t.drop(frame)
+			return consensus.ErrDelivery
+		}
+	}
 	if t.stopped.Load() || len(frame.queue) == cap(frame.queue) {
 		t.drop(frame)
 		return consensus.ErrDelivery

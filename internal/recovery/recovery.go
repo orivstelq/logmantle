@@ -214,7 +214,7 @@ func install(stage, target string, entries []raftpb.Entry, fs storage.FS) error 
 	hard := raftpb.HardState{Term: last.Term, Commit: last.Index}
 	for id := uint64(1); id <= 3; id++ {
 		dir := filepath.Join(stage, fmt.Sprintf("node-%d", id))
-		disk, err := storage.Open(dir, storage.Options{Identity: config.Config{ClusterID: target, NodeID: id}, FS: fs})
+		disk, err := storage.Open(dir, storage.Options{V2: true, Identity: config.Config{ClusterID: target, NodeID: id}, FS: fs})
 		if err != nil {
 			return err
 		}

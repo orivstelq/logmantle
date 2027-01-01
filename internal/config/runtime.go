@@ -11,6 +11,8 @@ const MaxAppendBatchSize = 8
 
 // Runtime configures the process without changing its persisted identity.
 type Runtime struct {
+	SnapshotEntries   uint64 `toml:"snapshot_entries,omitempty"`
+	OperatorPrincipal string `toml:"operator_principal,omitempty"`
 	// A pointer distinguishes omission from an explicit zero.
 	AppendBatchSize   *int      `toml:"append_batch_size,omitempty"`
 	OperatorListen    string    `toml:"operator_listen"`
@@ -57,6 +59,12 @@ func (c Config) Node() (Runtime, error) {
 		return Runtime{}, errors.New("node commands require [runtime] configuration")
 	}
 	r := *c.Runtime
+	if r.SnapshotEntries > 16384 {
+		return Runtime{}, errors.New("snapshot_entries must be zero (default) or at most 16384")
+	}
+	if p := r.OperatorPrincipal; p != "" && (!ValidClusterID(p) || len(p) > 48 || p[len(p)-1] == '-') {
+		return Runtime{}, errors.New("invalid operator_principal")
+	}
 	if r.AppendBatchSize == nil {
 		r.AppendBatchSize = new(1)
 	}

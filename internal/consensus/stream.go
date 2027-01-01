@@ -251,6 +251,15 @@ func (n *Node) Produce(actor, producer string, sequence uint64, payload []byte, 
 	if !ValidPrincipal(actor) || !validIdentifier(producer, 64) || sequence == 0 || len(payload) > MaxStreamPayload {
 		return Ticket{}, ErrInvalid
 	}
+	if !n.stream.canAppend(len(payload)) {
+		if err := n.health(); err != nil {
+			return Ticket{}, err
+		}
+		if !n.Status().IsLeader {
+			return Ticket{}, ErrNotLeader
+		}
+		return Ticket{}, ErrCapacity
+	}
 	return n.mutate(&wire.MutationV1{Principal: actor, Operation: &wire.MutationV1_Append{
 		Append: &wire.ProducerAppend{Producer: producer, Sequence: sequence, Payload: payload},
 	}}, deadline)

@@ -50,7 +50,7 @@ func Initialize(cfg config.Config) error {
 	if err != nil && !errors.Is(err, io.EOF) {
 		return err
 	}
-	n, err := consensus.Open(r.DataDir, consensus.Options{Identity: cfg.Identity(), Transport: initTransport{}, Logger: logger()})
+	n, err := consensus.Open(r.DataDir, consensus.Options{V2: true, Identity: cfg.Identity(), Transport: initTransport{}, Logger: logger()})
 	if err != nil {
 		return err
 	}
@@ -130,8 +130,8 @@ func StartLogged(ctx context.Context, cfg config.Config, events *slog.Logger) (*
 	}
 	metrics := newMetrics()
 	n, err := consensus.Open(r.DataDir, consensus.Options{
-		ObserveSync: func(elapsed time.Duration) { metrics.sync.Observe(elapsed.Seconds()) },
-		Identity:    cfg.Identity(), Transport: transport, RequireExisting: true, Logger: logger(),
+		V2: true, SnapshotEntries: r.SnapshotEntries, ObserveSync: func(elapsed time.Duration) { metrics.sync.Observe(elapsed.Seconds()) },
+		Identity: cfg.Identity(), Transport: transport, RequireExisting: true, Logger: logger(),
 	})
 	if err != nil {
 		operator.close()
@@ -220,6 +220,27 @@ func (h *Host) run(ctx context.Context, n *consensus.Node, interval time.Duratio
 				}
 			}
 			err = n.Tick()
+		case report := <-h.transport.Reports():
+			n.ReportSnapshot(report.Peer, report.Term, report.Index, report.OK)
+		case in := <-h.transport.Installations():
+			if in.Context.Err() != nil {
+				in.Done <- false
+				continue
+			}
+			err = n.Step(in.Packet)
+			if errors.Is(err, consensus.ErrPeer) {
+				in.Done <- false
+				continue
+			}
+			if err == nil {
+				err = h.drain(n)
+			}
+			state := n.Status()
+			in.Done <- err == nil && state.Commit >= in.Packet.Message.Snapshot.Metadata.Index && state.Term == in.Packet.Message.Term
+			if err != nil {
+				return err
+			}
+			continue
 		case packet := <-h.transport.Inbox():
 			err = n.Step(packet)
 			if errors.Is(err, consensus.ErrPeer) {
@@ -298,10 +319,14 @@ func (h *Host) publish(n *consensus.Node) {
 	}
 }
 
-func (h *Host) Status() consensus.Status { return *h.view.Load() }
-func (h *Host) PeerStats() peer.Stats    { return h.transport.Stats() }
-func (h *Host) Stop()                    { h.cancel() }
-func (h *Host) Done() <-chan struct{}    { return h.done }
+func (h *Host) Status() consensus.Status {
+	v := *h.view.Load()
+	v.Installing = h.transport != nil && h.transport.Installing()
+	return v
+}
+func (h *Host) PeerStats() peer.Stats { return h.transport.Stats() }
+func (h *Host) Stop()                 { h.cancel() }
+func (h *Host) Done() <-chan struct{} { return h.done }
 func (h *Host) Wait() error {
 	<-h.done
 	return h.failure
