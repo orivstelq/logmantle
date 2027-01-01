@@ -34,7 +34,7 @@ def collect(folder, cell, identity, tick=0):
     path = folder / (name + ".json")
     cmd = [str(folder/"driver"), "-binary", str(folder/"voter"),
            "-trial", mode, "-producers", str(workers), "-size", "1024",
-           "-phase", str(phase), "-append-batch-size", "8", "-packed-snapshots"]
+           "-phase", str(phase), "-append-batch-size", "8"]
     if tick:
         cmd.extend(["-trial-tick-ms", str(tick)])
     row = dict(id=name, state="running", release_credit=False, **identity)
@@ -43,6 +43,8 @@ def collect(folder, cell, identity, tick=0):
         code = subprocess.run(cmd, stdout=output).returncode
     row.update(state="invalidated", exit=code, raw=sha(path))
     try:
+        from trial_evidence import emit
+        row["public_raw"] = emit(name, path)
         t = audit["load"](path)
         row.update(success=t["Success"], attempts=t["Attempts"], missed=t["Missed"],
                    warm=t["Warm"], elapsed=t["DurationNS"], samples=t["Samples"],
@@ -52,7 +54,7 @@ def collect(folder, cell, identity, tick=0):
             raise ValueError("wrong trial")
         def observation(a, b):
             d = b["Diagnostics"]
-            if d["TickMS"] != (tick or 100) or b["ID"] != a["ID"]:
+            if not d["Packed"] or d["Extended"] or d["TickMS"] != (tick or 50) or b["ID"] != a["ID"]:
                 raise ValueError("runtime mismatch")
             return dict(tick=d["TickMS"], id=b["ID"], sync=d["SyncBuckets"],
                         rtt=d["PeerRTT"], queue_peak=d["QueuePeak"], wait_ns=d["QueueWaitNS"],
@@ -105,8 +107,8 @@ def main():
             cells = [(mode, 16, p, 0) for mode in ("steady-kill", "turnover-kill")
                      for p in (0, 6, 11, 19)]
             rows = [collect(root, c, identity, tick) for c in cells
-                    for tick in ((100, 50) if c[2]%2 == 0 else (50, 100))]
-            rows += [collect(root, ("scheduled", 16, rate, 0), identity, 50)
+                    for tick in ((100, 0) if c[2]%2 == 0 else (0, 100))]
+            rows += [collect(root, ("scheduled", 16, rate, 0), identity)
                      for rate in (10, 50, 100, 400, 1000)]
             return int(any(r["state"] != "completed" or r["failures"]
                            or r.get("read_ms", 0) > 900 or r["missed"] for r in rows))
@@ -127,8 +129,8 @@ def main():
             raise ValueError("invalid schedule")
         rows, controls = [], []
         for cell in planned:
-            ticks = (100, 50) if cell[2] % 2 == 0 else (50, 100)
-            for tick in (ticks if cell[0].endswith("kill") else (50,)):
+            ticks = (100, 0) if cell[2] % 2 == 0 else (0, 100)
+            for tick in (ticks if cell[0].endswith("kill") else (0,)):
                 row = collect(root, cell, identity, tick)
                 (controls if tick == 100 else rows).append(row)
         all_rows = rows + controls
@@ -151,6 +153,9 @@ def main():
                    audit["load"](root/(r["id"]+".json"))) for r in rows]
         result = audit["series"](trials)
         print(json.dumps(result, allow_nan=False, sort_keys=True), flush=True)
+        print(json.dumps(dict(measured_performance=result["metrics"],
+                              candidate_failures=result["failures"], control_failed=controls_failed,
+                              release_credit=False)))
         return int(bool(result["failures"]) or controls_failed)
 
 if __name__ == "__main__":

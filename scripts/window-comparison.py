@@ -37,11 +37,13 @@ def measure(root, window, packed, repeat):
         result = subprocess.run(command, stdout=output)
     row.update(exit=result.returncode, evidence=digest(path), state="invalidated")
     try:
+        from trial_evidence import emit
+        row["public_raw"] = emit(label, path)
         t = checker["load"](path)
         row.update(success=t["Success"], samples=t["Samples"], elapsed=t["DurationNS"],
                    attempts=t["Attempts"], warm=t["Warm"], syncs=t["Syncs"], cpu=t["CPUSeconds"],
                    missing=len(t["SampleFailures"] or []), peak_kib=t["RSSKiB"])
-        if any(v["Diagnostics"]["Packed"] is not packed or
+        if any(v["Diagnostics"]["TickMS"] != 50 or v["Diagnostics"]["Packed"] is not packed or
                v["Diagnostics"]["Extended"] is not (window >= 64)
                for v in t["After"]["Status"]):
             raise ValueError("unexpected persisted format")
@@ -111,6 +113,9 @@ def main():
         elif sys.argv[1:]:
             raise ValueError("unsupported schedule")
         passed = [measure(root, w, p, r) for w, p, r in cells]
+        print(json.dumps(dict(control_failures=[c for c, ok in zip(cells, passed) if not c[1] and not ok],
+                              candidate_failures=[c for c, ok in zip(cells, passed) if c[1] and not ok],
+                              release_credit=False)))
         return int(not all(passed))
 
 

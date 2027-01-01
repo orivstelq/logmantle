@@ -7,6 +7,8 @@ check = runpy.run_path("scripts/audit-trials.py")
 
 
 def main():
+    from trial_evidence import emit
+    preserved = emit("soak", sys.argv[1])
     t = check["load"](sys.argv[1])
     if t["Mode"] != "soak" or t["PackedSnapshots"] is not True:
         raise ValueError("wrong experiment")
@@ -22,7 +24,7 @@ def main():
                 raise ValueError("incomplete allocation measurements")
             previous[i] = n
     elapsed = t["DurationNS"] / check["SECOND"]
-    results = dict(seconds=elapsed, observed=metrics, elapsed=t["DurationNS"],
+    results = dict(public_raw=preserved, seconds=elapsed, observed=metrics, elapsed=t["DurationNS"],
                    id="soak", warm=t["Warm"], attempts=t["Attempts"], syncs=t["Syncs"],
                    samples=t["Samples"], cpu=t["CPUSeconds"], missed=t["Missed"],
                    writes=[{k: end["Written"][k]-v for k, v in start["Written"].items()}

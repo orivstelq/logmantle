@@ -165,6 +165,7 @@ jobs:
           go test -count=1 -run '^TestCommonPayloadReservations$' ./tools/benchmark
           python3 -B scripts/capacity.py
           LOGMANTLE_CALIBRATE=1 go test -count=1 -v -run '^TestGeneratorCalibration$' ./tools/benchmark
+          python3 -B scripts/hosted-diagnostics.py scheduling
           python3 -B scripts/hosted-series.py --focus
   windows:
     runs-on: ubuntu-24.04
@@ -290,7 +291,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        suite: ${{ fromJSON(contains(github.event.head_commit.message, '[diagnostics]') && '["profile","transport","batch"]' || contains(github.event.head_commit.message, '[followup]') && '["pressure","pairs"]' || '["profile"]') }}
+        suite: ${{ fromJSON(contains(github.event.head_commit.message, '[diagnostics]') && '["profile","transport","batch","pressure","pairs"]' || contains(github.event.head_commit.message, '[followup]') && '["pressure","pairs"]' || '["profile"]') }}
     env:
       SUITE: ${{ matrix.suite }}
     runs-on: ubuntu-24.04
@@ -411,7 +412,7 @@ jobs:
           go build -trimpath -buildvcs=false -o "$work/driver" ./tools/benchmark
           sha256sum "$work/voter" "$work/driver"
           status=0
-          "$work/driver" -binary "$work/voter" -trial soak -size 1024 -producers 1 -append-batch-size 8 -packed-snapshots > "$work/observations.json" || status=$?
+          "$work/driver" -binary "$work/voter" -trial soak -size 1024 -producers 1 -append-batch-size 8 > "$work/observations.json" || status=$?
           sha256sum "$work/observations.json"
           python3 -B scripts/endurance-check.py "$work/observations.json"
           exit "$status"
@@ -436,7 +437,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Report every unavailable or failed dependency
+      - name: Check hosted dependencies and enforce the independent release hold
         env:
           JOB_RESULTS: ${{ toJSON(needs) }}
         run: python3 -B scripts/evaluate-candidate.py --hosted

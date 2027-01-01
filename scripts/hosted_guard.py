@@ -1,7 +1,10 @@
 """Run an Actions shell step under the existing capacity supervisor."""
+import hashlib
+import json
 import os
 from pathlib import Path
 import platform
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -31,6 +34,21 @@ def main():
         raise guard.Pause("unexpected Go toolchain")
     print("native", machine, target, version, os.environ["ImageVersion"],
           os.environ["GITHUB_SHA"], flush=True)
+    info = os.environ
+    run = info["GITHUB_RUN_ID"]
+    attempt = info["GITHUB_RUN_ATTEMPT"]
+    tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
+    if goos == "linux":
+        kind = subprocess.check_output(["stat", "-f", "-c", "%T", "."], text=True).strip()
+    else:
+        disk = subprocess.check_output(["diskutil", "info", "-plist", "/"])
+        kind = plistlib.loads(disk)["FilesystemType"]
+    print(json.dumps(dict(source=info["GITHUB_SHA"], tree=tree, job=info["GITHUB_JOB"],
+                          attempt=attempt, run="https://github.com/orivstelq/logmantle/actions/runs/"
+                          +run+"/attempts/"+attempt, filesystem=kind, procs=info.get("GOMAXPROCS"),
+                          step_sha256=hashlib.sha256(script.read_bytes()).hexdigest(),
+                          tools={p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+                                 for p in sorted(Path("scripts").glob("*.py"))})), flush=True)
     paths = []
     for path in [".", temp, os.getenv("TMPDIR", "/tmp"), cache, modules, Path.home()]:
         root = Path(path).resolve()

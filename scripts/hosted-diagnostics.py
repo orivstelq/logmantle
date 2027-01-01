@@ -50,7 +50,7 @@ def build(root, name, spec=None):
 def trial(root, label, name, mode, size, workers, args=(), capture=None):
     dest = root/(label+".result")
     cmd = [root/"driver", "-binary", root/name, "-trial", mode,
-           "-size", str(size), "-producers", str(workers), "-packed-snapshots",
+           "-size", str(size), "-producers", str(workers),
            "-append-batch-size", "64" if mode in ("large", "window") else "8", *args]
     env = os.environ.copy()
     if capture:
@@ -62,6 +62,8 @@ def trial(root, label, name, mode, size, workers, args=(), capture=None):
         code = subprocess.run(cmd, env=env, stdout=output, stderr=subprocess.DEVNULL).returncode
     row.update(exit=code, state="invalidated", raw=sha(dest))
     try:
+        from trial_evidence import emit
+        row["public_raw"] = emit(label, dest)
         t = audit["load"](dest)
         row.update(attempts=t["Attempts"], success=t["Success"], missed=t["Missed"],
                    elapsed=t["DurationNS"], syncs=t["Syncs"], samples=t["Samples"],
@@ -85,6 +87,10 @@ def trial(root, label, name, mode, size, workers, args=(), capture=None):
                    ms=[ordered[math.ceil(p*len(ordered))-1]/1e6 for p in (.5, .95, .99, 1)],
                    groups=[s["Diagnostics"]["Groups"] for s in t["After"]["Status"]],
                    peak_queue=[s["Diagnostics"]["QueuePeak"] for s in t["After"]["Status"]])
+        if mode == "scheduled":
+            period = 10**9//t["Phase"]
+            blocked = sum(m["AvailableNS"] > (m["Slot"]+1)*period for m in (t["SlotMisses"] or []))
+            row.update(worker_busy=blocked, wake_late=t["Missed"]-blocked)
         if mode == "paired":
             if (row["capacity"] or t["WarmNS"] < 2_000_000_000 or
                     (t["Success"] != 2048 and t["DurationNS"] < 30_000_000_000)):
@@ -156,6 +162,19 @@ def screen(root, long=False):
     return passed
 
 
+def scheduling(root):
+    build(root, "lottery", overlay(root, "lottery", "internal/nodehost", None, "host.go",
+          [("if !preferred && h.appendBatchSize", "if false && !preferred && h.appendBatchSize")]))
+    passed = []
+    for rep in range(4):
+        for rate in (400, 1000):
+            order = ["voter", "lottery"]
+            for name in (order if rep % 2 == 0 else reversed(order)):
+                passed.append(trial(root, f"arrival-{name}-{rate}-{rep}",
+                                    name, "scheduled", 1024, 16, ["-phase", str(rate)]))
+    return passed
+
+
 def batching(root):
     # A potential group may wait only behind existing unresolved work.
     # Use a separate binary per bound so there is no hidden runtime flag.
@@ -193,7 +212,7 @@ def pressure(root):
 
 
 def main():
-    suite = {"profile": profiles, "transport": screen, "batch": batching,
+    suite = {"scheduling": scheduling, "profile": profiles, "transport": screen, "batch": batching,
              "pressure": pressure, "pairs": lambda root: screen(root, long=True)}[sys.argv[1]]
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
