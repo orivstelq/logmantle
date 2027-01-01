@@ -213,9 +213,11 @@ def arrivals(t):
         skipped = set()
         for m in misses:
             k = number(m["Slot"])
-            require(k < 10*rate and k not in skipped
-                    and number(m["AvailableNS"]) <= number(m["WakeNS"]) <= t["DurationNS"]
-                    and m["WakeNS"] > (k+1)*SECOND//rate, "invalid skipped slot")
+            end = (k+1)*SECOND//rate
+            ready, wake, prepared = map(number, (m["AvailableNS"], m["WakeNS"], m.get("PreparedNS", 0)))
+            require(k < 10*rate and k not in skipped and ready <= wake <= t["DurationNS"]
+                    and (wake > end if not prepared else wake <= end < prepared <= t["DurationNS"]),
+                    "invalid skipped slot")
             skipped.add(k)
         require(len(skipped) == t["Missed"] and not skipped.intersection(slots),
                 "incomplete miss evidence")
@@ -227,7 +229,7 @@ def arrivals(t):
         previous[w] = slot
         intended = slot*SECOND//rate
         start, end = number(a["StartNS"]), number(a["EndNS"])
-        require(intended <= start < end <= t["DurationNS"]
+        require(intended <= start <= (slot+1)*SECOND//rate and start < end <= t["DurationNS"]
                 and end-intended <= number(t["LatencyNS"][i]) <= t["DurationNS"]-intended
                 and number(t["ServiceNS"][i]) >= end-start, "intended latency")
         lag.append(start-intended)

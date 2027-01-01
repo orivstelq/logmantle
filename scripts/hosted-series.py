@@ -78,7 +78,8 @@ def collect(folder, cell, identity, tick=0):
                        rejected=account["Rejected"], ambiguous=account["Unknown"],
                        pending=account["Pending"], late=sum(v > 3*10**9 for v in t["LatencyNS"]),
                        start_after_slot=sum(v > period for v in lag),
-                       worker_busy=blocked, wake_late=len(skipped)-blocked,
+                       worker_busy=blocked, wake_late=sum(m["AvailableNS"] <= (m["Slot"]+1)*period < m["WakeNS"] for m in skipped),
+                       preparation_late=sum(m["PreparedNS"] > 0 for m in skipped),
                        service_p95_ms=sorted(t["ServiceNS"])[math.ceil(.95*t["Success"])-1]/1e6,
                        offered=phase*10, enqueue_ms=[lag[math.ceil(p*len(lag))-1]/1e6
                        for p in (.5, .95, .99, 1)], drain_ns=t["DurationNS"]-10**10)

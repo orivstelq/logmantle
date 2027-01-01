@@ -47,3 +47,30 @@ The public schema withheld all four phase-zero records containing
 ambiguous RPC details. Keep those earlier records incomplete. The next
 driver records only the classification, numeric status and digest of
 a probe error, preserving the independent receipt and retry proof.
+
+## Release-build investigation
+
+On [053e7b4](https://github.com/orivstelq/logmantle/actions/runs/53127507648)
+the first packed 32 MiB trial failed with 1,120 successes in 1,184 attempts.
+A separate diagnostic, the first 64 MiB soft heap run, failed with 1,898
+successes in 1,962 attempts and a 1,013 ms maximum tick delay. Both raw
+objects were withheld by the public filter. The summary records cannot
+establish the outcome of each mutation. Do not infer either loss or safety
+from these two intervals.
+
+[876ac05](https://github.com/orivstelq/logmantle/actions/runs/53128033835)
+kept the identical voter digest and recorded status, per-voter receipt
+lookup results and failure classifications separately from the timed
+operation. The three tick settings each ran six times in rotated order
+at 32 MiB. All 18 completed. All reported term two throughout the sampled
+boundaries. Peak tick delay was 453.79 ms at the default 50 ms, 309.15 ms
+at 60 ms and 443.17 ms at 100 ms. Eight paired memory-pressure controls
+also completed. No recurrence was observed. These observations do not
+identify the earlier cause or justify choosing an interval by peak alone.
+
+The [focused scheduled trial](https://github.com/orivstelq/logmantle/actions/runs/53127507648/job/164516343621)
+recorded one issued 1,000/s slot whose measured start crossed the end of
+its window during preparation. Preserve it as issued in that trial.
+The next driver checks again at the RPC boundary. Account for worker,
+wakeup and preparation misses separately, without sending a late request
+or incrementing the producer sequence for an unissued slot.

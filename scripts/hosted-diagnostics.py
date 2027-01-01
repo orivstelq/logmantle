@@ -93,7 +93,10 @@ def trial(root, label, name, mode, size, workers, args=(), capture=None):
         if mode == "scheduled":
             period = 10**9//t["Phase"]
             blocked = sum(m["AvailableNS"] > (m["Slot"]+1)*period for m in (t["SlotMisses"] or []))
-            row.update(worker_busy=blocked, wake_late=t["Missed"]-blocked)
+            skipped = t["SlotMisses"] or []
+            row.update(worker_busy=blocked,
+                       wake_late=sum(m["AvailableNS"] <= (m["Slot"]+1)*period < m["WakeNS"] for m in skipped),
+                       preparation_late=sum(m["PreparedNS"] > 0 for m in skipped))
         if mode == "paired":
             if (row["capacity"] or t["WarmNS"] < 2_000_000_000 or
                     (t["Success"] != 2048 and t["DurationNS"] < 30_000_000_000)):

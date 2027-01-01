@@ -132,6 +132,23 @@ class EvidenceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 audit["arrivals"](dict(t, **change))
 
+    def test_preparation_crossing(self):
+        t = dict(DurationNS=10**10, Phase=10, Producers=16, Success=1, Missed=99,
+                 ScheduledSlots=[0], LatencyNS=[7], ServiceNS=[5],
+                 History=[dict(Worker=0, StartNS=2, EndNS=7)],
+                 SlotMisses=[dict(Slot=i, AvailableNS=i*10**8, WakeNS=i*10**8+5,
+                                  PreparedNS=(i+1)*10**8+1) for i in range(1, 100)])
+        t["DurationNS"] += 100
+        self.assertEqual(audit["arrivals"](t), [2])
+        bad = copy.deepcopy(t)
+        bad["SlotMisses"][0]["PreparedNS"] = 2*10**8
+        with self.assertRaises(ValueError):
+            audit["arrivals"](bad)
+        t["History"][0].update(StartNS=10**8+1, EndNS=10**8+6)
+        t["LatencyNS"] = [10**8+6]
+        with self.assertRaises(ValueError):
+            audit["arrivals"](t)
+
     def test_successor_proof(self):
         old = dict(ID=1, IsLeader=True, Term=3, Commit=140)
         leader = dict(ID=2, IsLeader=True, Term=4, Commit=141, Applied=141)
