@@ -181,7 +181,33 @@ func TestProcessStreamLifecycleAndMetrics(t *testing.T) {
 		t.Fatalf("retry after leader exit: %+v %v", r, err)
 	}
 	nodes[old] = startProcess(t, paths[old])
-	waitProcess(t, func() bool { return readStatus(old).Events == 2 })
+	var last consensus.Status
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("restart observation voter=%d seen=%d term=%d leader=%d last=%d commit=%d applied=%d events=%d",
+				old, last.ID, last.Term, last.Leader, last.Last, last.Commit, last.Applied, last.Events)
+		}
+	})
+	waitProcess(t, func() bool {
+		select {
+		case <-nodes[old].done:
+			// Classify an exit without copying child output into evidence.
+			why := "other"
+			for _, reason := range []string{"address already in use", "lock", "corrupt", "failed", "timeout"} {
+				if strings.Contains(nodes[old].output.String(), reason) {
+					why = reason
+					break
+				}
+			}
+			t.Fatalf("restarted voter %d exited (%s): %v", old, why, nodes[old].err)
+		default:
+		}
+		if s := readStatus(old); s.ID == old {
+			last = s
+			return s.Events == 2
+		}
+		return false
+	})
 	out = cli(append([]string{"checkpoint", "read", "consumer"}, flags(leader)...)...)
 	if !bytes.Contains(out, []byte(`"offset":"1"`)) {
 		t.Fatalf("recovered checkpoint: %s", out)

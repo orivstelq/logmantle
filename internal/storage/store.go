@@ -511,6 +511,7 @@ type Lifecycle struct {
 	// local compactions. Reused bytes must not enter the write numerator.
 	SuffixReusedBytes, SuffixRewrittenBytes uint64
 }
+
 // Ownership separates active ranges from old parts held by live readers.
 // Readers can share files. Count a pinned part exactly once.
 type Ownership struct {
