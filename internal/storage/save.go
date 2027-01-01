@@ -213,15 +213,24 @@ func (s *Store) plan(entries []raftpb.Entry, generation uint64) (int, int, []seg
 		total += seg.size
 	}
 	segments, size := keep, carry
+	// Reserve only bytes that will be encoded, excluding an extension's
+	// existing prefix. Keep the small Ready case on the stack.
+	spans := make([]int, 0, 8)
 	if carry > 0 {
+		spans = append(spans, 0)
 		segments++
 	}
 	for _, e := range entries {
 		frameSize := recordHeader + len(e.Data)
 		if size == 0 || s.rotate(segments, size, frameSize) {
 			segments++
+			if segments > limits.Segments {
+				return 0, 0, nil, nil, ErrLimit
+			}
+			spans = append(spans, 0)
 			size = 0
 		}
+		spans[len(spans)-1] += frameSize
 		size += frameSize
 		total += frameSize
 	}
@@ -232,7 +241,7 @@ func (s *Store) plan(entries []raftpb.Entry, generation uint64) (int, int, []seg
 	writes := make([]segmentWrite, 0, segments-keep)
 	refs := make([]location, 0, len(entries))
 	if carry != 0 && s.m.v2 && prefix == len(s.locations) {
-		writes = append(writes, segmentWrite{ref: s.m.segments[keep], extend: carry})
+		writes = append(writes, segmentWrite{ref: s.m.segments[keep], extend: carry, data: make([]byte, 0, spans[0])})
 	} else if carry != 0 {
 		old := s.m.segments[keep]
 		data, err := s.readFile(old.name(), s.m.segmentBytes)
@@ -245,15 +254,20 @@ func (s *Store) plan(entries []raftpb.Entry, generation uint64) (int, int, []seg
 		if err := s.validateCarry(old, data[:carry]); err != nil {
 			return 0, 0, nil, nil, err
 		}
+		prefixData := data[:carry:carry]
+		if spans[0] != 0 {
+			prefixData = make([]byte, carry, carry+spans[0])
+			copy(prefixData, data[:carry])
+		}
 		writes = append(writes, segmentWrite{
 			ref:  segment{first: old.first, last: s.m.base + uint64(prefix), generation: generation, size: carry},
-			data: data[:carry:carry],
+			data: prefixData,
 		})
 	}
 	for _, e := range entries {
 		frameSize := recordHeader + len(e.Data)
 		if len(writes) == 0 || s.rotate(keep+len(writes), writes[len(writes)-1].ref.size, frameSize) {
-			writes = append(writes, segmentWrite{ref: segment{first: e.Index, generation: generation}})
+			writes = append(writes, segmentWrite{ref: segment{first: e.Index, generation: generation}, data: make([]byte, 0, spans[len(writes)])})
 		}
 		w := &writes[len(writes)-1]
 		refs = append(refs, location{segment: keep + len(writes) - 1, offset: w.ref.size, size: frameSize, term: e.Term})
