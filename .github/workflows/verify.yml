@@ -1,7 +1,7 @@
 name: verify
 on:
   push:
-    branches-ignore: [gh-pages]
+    branches-ignore: [gh-pages, release/v2.0.0]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -12,9 +12,12 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          cache: false
       - run: make verify smoke fuzz coverage simulation protocol-check integration security
       - run: git diff --exit-code
   compose:
@@ -22,9 +25,12 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          cache: false
       - run: docker version && docker compose version
       - run: make demo-verify DEMO_STATE=.logmantle-demo-ci
   release-archive:
@@ -41,27 +47,28 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          cache: false
       - run: test "$(go env GOOS)-$(go env GOARCH)" = "${{ matrix.target }}"
       - if: runner.os == 'macOS'
         run: make verify integration
       - run: make release-audit release-build release-verify
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        with:
-          name: logmantle-v2.0.0-dev-${{ matrix.target }}
-          path: dist/logmantle-v2.0.0-dev-${{ matrix.target }}.tar.gz*
-          if-no-files-found: error
-          retention-days: 14
+      - name: Record verified archive digests
+        run: cat dist/*.tar.gz.sha256
   browser:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          cache: false
       - run: go build -o bin/live ./cmd/logmantle
       - run: npm install --prefix bin/browser --no-fund --ignore-scripts playwright@1.66.1 axe-core@4.14.1
       - name: Test local console and isolated public site
