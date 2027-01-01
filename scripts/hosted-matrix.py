@@ -83,7 +83,8 @@ def run(root, size, workers, cell):
         row.update(success=count, attempts=t["Attempts"], warm=warm,
                    limited=t["CapacityLimited"], elapsed=t["DurationNS"],
                    stage=t.get("Startup", {}).get("Stage"), missed=t["Missed"],
-                   rss=t["RSSKiB"], syncs=t["Syncs"], cpu=t["CPUSeconds"])
+                   rss=t["RSSKiB"], syncs=t["Syncs"], cpu=t["CPUSeconds"],
+                   failed=len(t["Failed"] or []), warm_ns=t["WarmNS"])
         require((t["Mode"], t["Size"], t["Producers"], t["Batch"]) ==
                 (mode, size, workers, 8), "wrong workload")
         ordered = sorted(t["LatencyNS"] or [])

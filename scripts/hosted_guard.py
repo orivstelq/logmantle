@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import sys
 
@@ -42,10 +43,13 @@ def main():
     guard.FLOOR = 2_000_000_000
     with Path(__file__).open("rb") as reservation:
         guard.reserve(reservation)
-        return guard.supervise(
-            paths, 5_000_000_000, 500_000_000,
-            ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
-            record=lambda **kw: print(kw, flush=True) if "free" not in kw else None)
+        try:
+            return guard.supervise(
+                paths, 5_000_000_000, 500_000_000,
+                ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
+                record=lambda **kw: print(kw, flush=True) if "free" not in kw else None)
+        finally:
+            print({"end_free": min(shutil.disk_usage(p).free for p in paths)}, flush=True)
 
 
 if __name__ == "__main__":

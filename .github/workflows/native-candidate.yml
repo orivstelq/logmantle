@@ -96,6 +96,43 @@ jobs:
           export NODE_PATH="$PWD/bin/browser/node_modules"
           export CHROMIUM="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
           sh scripts/hosted-archive.sh darwin/arm64
+  formats:
+    if: contains(github.event.head_commit.message, '[native]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Admit checkout and pinned toolchain
+        shell: bash
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          echo "$ImageOS $ImageVersion"
+          uname -sm
+          python3 -B -c 'import os,shutil; paths=[".",os.environ["RUNNER_TEMP"],os.environ["RUNNER_TOOL_CACHE"]]; free=[shutil.disk_usage(p).free for p in paths]; print(free); raise SystemExit(int(min(free)<10000000000))'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Check both packed formats with the original turnover seeds
+        run: |
+          python3 -B scripts/test_candidate.py -v
+          go test -count=1 -race -run 'Test(Packed|Extended)TurnoverCampaign' ./internal/consensus
+          for mode in Packed Extended; do
+            for count in 4096 50; do
+              long=0
+              if [ "$count" = 50 ]; then long=1; fi
+              log="$RUNNER_TEMP/$mode-$count.txt"
+              LOGMANTLE_CAMPAIGN_SEEDS="$count" LOGMANTLE_LONG_CAMPAIGN="$long" go test -v -count=1 -run "^Test${mode}TurnoverCampaign$" ./internal/consensus > "$log" || {
+                grep -E 'FAIL|panic:|_test.go:' "$log" | tail -40
+                exit 1
+              }
+              sha256sum "$log"
+              grep "turnover packed=true .*seeds=$count " "$log"
+            done
+          done
   windows:
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -118,6 +155,7 @@ jobs:
       - name: Check storage publication before measurement
         run: |
           go test -count=1 ./internal/storage ./internal/consensus ./tools/benchmark
+          python3 -B scripts/test_candidate.py -v
           gofmt -d internal/peer internal/recovery internal/storage internal/consensus tools/benchmark internal/config internal/nodehost
       - name: Compare both formats on one runner and expose observed failures
         run: python3 -B scripts/window-comparison.py
@@ -292,6 +330,23 @@ jobs:
           "$work/client" -binary "$work/voter" -workload full > "$work/raw.json"
           sha256sum "$work/raw.json"
           python3 -B scripts/legacy-check.py "$work/raw.json"
+      - name: Compare anonymous stable Pages bytes with the preserved branch
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && contains(github.event.head_commit.message, '[native]') }}
+        run: |
+          ref=$(git rev-parse 'refs/remotes/origin/gh-pages^{commit}')
+          printf 'Pages source %s\n' "$ref"
+          git tag --list v1.0.0 v2.0.0
+          tmp="$(mktemp -d)"
+          for file in index.html demo/index.html demo/demo.js demo/healthy.json demo/leader-before-quorum.json demo/lost-reply.json replay.js style.css cluster.png; do
+            url="https://orivstelq.github.io/logmantle/${file%index.html}"
+            git show "$ref:$file" > "$tmp/expected"
+            printf '%s ' "$file"
+            status=$(curl -q -fsS --max-time 30 --max-filesize 4194304 --retry 2 -o "$tmp/page" -w '%{http_code}' "$url")
+            echo "$status"
+            test "$status" = 200
+            cmp "$tmp/page" "$tmp/expected"
+            sha256sum "$tmp/page" | cut -c1-64
+          done
   endurance:
     if: contains(github.event.head_commit.message, '[endurance]')
     runs-on: ubuntu-24.04
@@ -319,8 +374,8 @@ jobs:
       - name: Exercise continuous turnover on the hosted diagnostic machine
         run: |
           work="$(mktemp -d)"
-          go build -o "$work/voter" ./cmd/logmantle
-          go build -o "$work/driver" ./tools/benchmark
+          go build -trimpath -buildvcs=false -o "$work/voter" ./cmd/logmantle
+          go build -trimpath -buildvcs=false -o "$work/driver" ./tools/benchmark
           sha256sum "$work/voter" "$work/driver"
           status=0
           "$work/driver" -binary "$work/voter" -trial soak -size 1024 -producers 1 -append-batch-size 8 -packed-snapshots > "$work/observations.json" || status=$?
@@ -329,7 +384,7 @@ jobs:
           exit "$status"
   disposition:
     if: always()
-    needs: [verify, darwin, windows, extended, timing, compatibility, endurance, comparisons, diagnostics]
+    needs: [verify, darwin, formats, windows, extended, timing, compatibility, endurance, comparisons, diagnostics]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

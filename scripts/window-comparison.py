@@ -36,7 +36,8 @@ def measure(root, window, packed, repeat):
     row.update(exit=result.returncode, evidence=digest(path), state="invalidated")
     try:
         t = checker["load"](path)
-        row.update(success=t["Success"], samples=t["Samples"],
+        row.update(success=t["Success"], samples=t["Samples"], elapsed=t["DurationNS"],
+                   attempts=t["Attempts"], warm=t["Warm"], syncs=t["Syncs"], cpu=t["CPUSeconds"],
                    missing=len(t["SampleFailures"] or []), peak_kib=t["RSSKiB"])
         if (t["WindowMiB"] != window or t["PackedSnapshots"] != packed
                 or t["Mode"] != "window"):
@@ -51,6 +52,11 @@ def measure(root, window, packed, repeat):
         rows = []
         for a, b in zip(t["Before"]["Status"], t["After"]["Status"]):
             rows.append(dict(voter=b["ID"], publication=b.get("Publication"),
+                             foreground={k: t["Foreground"]["Status"][b["ID"]-1]["Written"][k]-v
+                                         for k, v in a["Written"].items()},
+                             allocated=b["Diagnostics"]["UnlinkedAllocatedBytes"]-a["Diagnostics"]["UnlinkedAllocatedBytes"],
+                             logical=b["Diagnostics"]["ReclaimedBytes"]-a["Diagnostics"]["ReclaimedBytes"],
+                             unmeasured=b["Diagnostics"]["UnmeasuredUnlinks"]-a["Diagnostics"]["UnmeasuredUnlinks"],
                              delta={k: b["Written"][k]-v for k, v in a["Written"].items()},
                              waits=b["Diagnostics"]["LagWaits"]-a["Diagnostics"]["LagWaits"],
                              expired=b["Diagnostics"]["LagExpirations"]-a["Diagnostics"]["LagExpirations"],
@@ -61,6 +67,8 @@ def measure(root, window, packed, repeat):
         checker["rss"](t)
         metrics = checker["audit"](t, strict=False)
         row.update(metrics=metrics, failures=checker["gates"](metrics))
+        if any(r["unmeasured"] for r in rows):
+            row["failures"].append("incomplete unlink observations")
         if window >= 64:
             if (x["Stage"] != "complete" or x["High"] != t["Warm"]+t["Success"]+1056
                     or x["Installs"] < 1 or x["Staged"] < window*1048576
@@ -87,7 +95,7 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         for output, pkg in [("driver", "./tools/benchmark"), ("voter", "./cmd/logmantle")]:
-            subprocess.run(["go", "build", "-o", str(root/output), pkg], check=True)
+            subprocess.run(["go", "build", "-trimpath", "-buildvcs=false", "-o", str(root/output), pkg], check=True)
         cells = [(w, p, 0) for w in (8, 16, 32)
                  for p in ((True, False) if w == 16 else (False, True))]
         cells.extend((32, p, r) for r in (1, 2) for p in ((True, False) if r == 1 else (False, True)))

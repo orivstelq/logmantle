@@ -22,7 +22,13 @@ def main():
                 raise ValueError("incomplete allocation measurements")
             previous[i] = n
     elapsed = t["DurationNS"] / check["SECOND"]
-    results = dict(seconds=elapsed, observed=metrics,
+    results = dict(seconds=elapsed, observed=metrics, elapsed=t["DurationNS"],
+                   id="soak", warm=t["Warm"], attempts=t["Attempts"], syncs=t["Syncs"],
+                   samples=t["Samples"], cpu=t["CPUSeconds"], missed=t["Missed"],
+                   writes=[{k: end["Written"][k]-v for k, v in start["Written"].items()}
+                           for start, end in zip(rows[0], rows[-1])],
+                   logical_unlinks=[end["Diagnostics"]["ReclaimedBytes"]-start["Diagnostics"]["ReclaimedBytes"]
+                                    for start, end in zip(rows[0], rows[-1])],
                    allocated_unlinks=[row["Diagnostics"]["UnlinkedAllocatedBytes"]
                                       - start["Diagnostics"]["UnlinkedAllocatedBytes"]
                                       for row, start in zip(rows[-1], rows[0])],
