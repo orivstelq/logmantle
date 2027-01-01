@@ -18,7 +18,7 @@ const ElectionTicks = 10
 
 var (
 	ErrStopped  = errors.New("node stopped")
-	ErrSnapshot = errors.New("Raft snapshots are unsupported")
+	ErrSnapshot = errors.New("invalid Raft snapshot")
 	ErrDelivery = errors.New("recoverable peer delivery failure")
 	ErrPeer     = errors.New("invalid Raft peer message")
 )
@@ -42,6 +42,8 @@ const (
 )
 
 type Options struct {
+	V2              bool
+	SnapshotEntries uint64
 	ObserveSync     func(time.Duration)
 	Identity        config.Config
 	RequireExisting bool
@@ -61,15 +63,16 @@ type FollowerProgress struct {
 }
 
 type Status struct {
-	MutationCapacity              bool
-	StorageBytes, StorageSegments int
-	ID, Term, Leader              uint64
-	IsLeader                      bool
-	Last, Commit, Applied         uint64
-	Events                        uint64
-	Pending                       int
-	Stopped                       bool
-	Followers                     [2]FollowerProgress `json:",omitzero"`
+	SnapshotIndex, FirstReadableOffset, RetainedBytes uint64 `json:",omitempty"`
+	MutationCapacity                                  bool
+	StorageBytes, StorageSegments                     int
+	ID, Term, Leader                                  uint64
+	IsLeader                                          bool
+	Last, Commit, Applied                             uint64
+	Events                                            uint64
+	Pending                                           int
+	Stopped                                           bool
+	Followers                                         [2]FollowerProgress `json:",omitzero"`
 }
 
 type Event struct {
@@ -100,7 +103,7 @@ func Open(dir string, opts Options) (*Node, error) {
 	if opts.RequireExisting {
 		openStorage = storage.OpenExisting
 	}
-	disk, err := openStorage(dir, storage.Options{FS: opts.FS, Identity: opts.Identity, ObserveSync: opts.ObserveSync})
+	disk, err := openStorage(dir, storage.Options{V2: opts.V2, FS: opts.FS, Identity: opts.Identity, ObserveSync: opts.ObserveSync})
 	if err != nil {
 		return nil, err
 	}
@@ -109,6 +112,17 @@ func Open(dir string, opts Options) (*Node, error) {
 		return nil, fmt.Errorf("recover consensus: %w", err)
 	}
 	n := &Node{disk: disk, view: view, options: opts, operations: make(map[uint64]*operation)}
+	snap, err := view.MemoryStorage.Snapshot()
+	if err != nil {
+		return nil, err
+	}
+	if !raft.IsEmptySnap(snap) {
+		n.stream, err = validateStateSnapshot(snap, opts.Identity.ClusterID)
+		if err != nil {
+			return nil, err
+		}
+		n.applied = snap.Metadata.Index
+	}
 	for _, e := range committed {
 		if err := n.apply(e, false); err != nil {
 			return nil, fmt.Errorf("replay committed entries: %w", err)
@@ -183,6 +197,17 @@ func (n *Node) Step(packet Packet) error {
 	}
 	m := packet.Message
 	basic := n.raw.BasicStatus()
+	if m.Type == raftpb.MsgSnap {
+		if !n.options.V2 {
+			return n.stop(ErrSnapshot)
+		}
+		if m.Term < basic.Term || m.Snapshot.Metadata.Index <= basic.Commit {
+			return ErrPeer
+		}
+		if _, err := validateStateSnapshot(*m.Snapshot, packet.ClusterID); err != nil {
+			return ErrPeer
+		}
+	}
 	// The owner can only have released entries through the published view.
 	// A fabricated higher match can make RawNode probe beyond the log. Do not
 	// suppress a higher term response that must still fence this leader.
@@ -209,9 +234,10 @@ func (n *Node) Status() Status {
 	hard := n.disk.HardState()
 	last, _ := n.disk.LastIndex()
 	usage := n.disk.Usage()
-	status := Status{
-		MutationCapacity: n.hasMutationCapacity(limits.PayloadBytes + 32), ID: basic.ID, Term: basic.Term, Leader: basic.Lead, IsLeader: basic.RaftState == raft.StateLeader && n.stopped == nil,
-		Last: last, StorageBytes: usage.Bytes, StorageSegments: usage.Segments, Commit: hard.Commit, Applied: n.applied, Events: uint64(len(n.stream.events)),
+	first, _ := n.disk.FirstIndex()
+	status := Status{SnapshotIndex: first - 1, FirstReadableOffset: n.stream.first(), RetainedBytes: uint64(n.stream.bytes),
+		MutationCapacity: n.stream.canAppend(MaxStreamPayload) && n.hasMutationCapacity(limits.PayloadBytes+32), ID: basic.ID, Term: basic.Term, Leader: basic.Lead, IsLeader: basic.RaftState == raft.StateLeader && n.stopped == nil,
+		Last: last, StorageBytes: usage.Bytes, StorageSegments: usage.Segments, Commit: hard.Commit, Applied: n.applied, Events: n.stream.high(),
 		Pending: len(n.operations), Stopped: n.stopped != nil,
 	}
 	if status.IsLeader {
@@ -234,10 +260,10 @@ func (n *Node) Status() Status {
 // AppliedEvent is diagnostic state for verification. Read is the operation
 // that exposes a linearizable client result.
 func (n *Node) AppliedEvent(offset uint64) (Event, bool) {
-	if offset == 0 || offset > uint64(len(n.stream.events)) {
+	if offset < n.stream.first() || offset > n.stream.high() {
 		return Event{}, false
 	}
-	return n.stream.events[offset-1], true
+	return n.stream.events[offset-n.stream.first()], true
 }
 
 // Stop ends admission and resolves accepted operations with unknown outcomes.
@@ -255,9 +281,7 @@ func (n *Node) health() error {
 	if n.stopped != nil {
 		return n.stopped
 	}
-	if n.view.snapshotRequested {
-		return n.stop(ErrSnapshot)
-	}
+
 	return nil
 }
 
@@ -268,7 +292,14 @@ func ValidatePacket(packet Packet, identity config.Config) error {
 	if packet.ClusterID != identity.ClusterID || m.To != id || !voter(m.From) || m.From == id {
 		return ErrPeer
 	}
-	if m.Type == raftpb.MsgSnap || m.Snapshot != nil {
+	if m.Type == raftpb.MsgSnap {
+		if m.Snapshot == nil || m.Term == 0 || m.Term >= math.MaxUint64-1 || m.Term < m.Snapshot.Metadata.Term ||
+			len(m.Entries) != 0 || len(m.Responses) != 0 || len(m.Context) != 0 || m.Snapshot.Metadata.Index < 3 || m.Snapshot.Metadata.Index > limits.MaxIndex || m.Snapshot.Metadata.Term == 0 || len(m.Snapshot.Data) > limits.SnapshotBytes || m.Snapshot.Metadata.ConfState.Equivalent(fixedVoters()) != nil {
+			return ErrSnapshot
+		}
+		return nil
+	}
+	if m.Snapshot != nil {
 		return ErrSnapshot
 	}
 	switch m.Type {
@@ -277,8 +308,8 @@ func ValidatePacket(packet Packet, identity config.Config) error {
 	default:
 		return fmt.Errorf("%w: unsupported message %s", ErrPeer, m.Type)
 	}
-	if m.Term == 0 || m.Term >= math.MaxUint64-1 || m.Index > limits.Entries || m.Commit > limits.Entries ||
-		m.LogTerm > m.Term || m.RejectHint > limits.Entries || len(m.Context) > 16 ||
+	if m.Term == 0 || m.Term >= math.MaxUint64-1 || m.Index > limits.MaxIndex || m.Commit > limits.MaxIndex ||
+		m.LogTerm > m.Term || m.RejectHint > limits.MaxIndex || len(m.Context) > 16 ||
 		len(m.Entries) > limits.Entries || len(m.Responses) != 0 || m.Size() > limits.MessageBytes {
 		return fmt.Errorf("%w: message exceeds bounds", ErrPeer)
 	}
@@ -288,7 +319,7 @@ func ValidatePacket(packet Packet, identity config.Config) error {
 	if m.Type == raftpb.MsgApp {
 		prior := m.LogTerm
 		for i, e := range m.Entries {
-			if e.Index != m.Index+uint64(i)+1 || e.Index > limits.Entries || e.Term == 0 || e.Term < prior || e.Term > m.Term ||
+			if e.Index != m.Index+uint64(i)+1 || e.Index > limits.MaxIndex || e.Term == 0 || e.Term < prior || e.Term > m.Term ||
 				len(e.Data) > limits.PayloadBytes {
 				return fmt.Errorf("%w: invalid append entry", ErrPeer)
 			}
@@ -305,4 +336,17 @@ func (n *Node) ReportUnreachable(id uint64) {
 	if n.stopped == nil && voter(id) && id != n.options.Identity.NodeID {
 		n.raw.ReportUnreachable(id)
 	}
+}
+
+// ReportSnapshot ignores callbacks from prior terms and superseded transfers.
+func (n *Node) ReportSnapshot(id, term, index uint64, ok bool) {
+	status := n.raw.Status()
+	if n.stopped != nil || status.Term != term || status.Progress[id].PendingSnapshot != index {
+		return
+	}
+	result := raft.SnapshotFailure
+	if ok {
+		result = raft.SnapshotFinish
+	}
+	n.raw.ReportSnapshot(id, result)
 }

@@ -23,10 +23,22 @@ func (s *Store) recover(m manifest, files []fs.DirEntry, trimTail bool) (Report,
 	for _, seg := range m.segments {
 		referenced[seg.name()] = true
 	}
+	s.m = m
+	if m.base > 0 {
+		if _, err := s.snapshot(); err != nil {
+			return report, err
+		}
+		referenced[snapshotName(m.snapshotGen)] = true
+	}
 	var debris []string
 	for _, file := range files {
 		name := file.Name()
 		if name == manifestName || referenced[name] {
+			continue
+		}
+		var gen uint64
+		if _, err := fmt.Sscanf(name, "snap-%d.lm", &gen); m.v2 && err == nil && name == snapshotName(gen) && file.Type().IsRegular() {
+			debris = append(debris, name)
 			continue
 		}
 		var orphan segment
@@ -37,7 +49,6 @@ func (s *Store) recover(m manifest, files []fs.DirEntry, trimTail bool) (Report,
 		debris = append(debris, name)
 	}
 
-	s.m = m
 	s.locations = make([]location, 0, m.last()-m.base)
 	lastTerm := m.baseTerm
 	for i, seg := range m.segments {

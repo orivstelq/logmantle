@@ -20,6 +20,7 @@ const _ = grpc.SupportPackageIsVersion9
 
 const (
 	Peer_Deliver_FullMethodName = "/logmantle.peer.v1.Peer/Deliver"
+	Peer_Install_FullMethodName = "/logmantle.peer.v1.Peer/Install"
 )
 
 // PeerClient is the client API for Peer service.
@@ -28,6 +29,7 @@ const (
 type PeerClient interface {
 	// Deliver admits a message to the receiver's owner queue.
 	Deliver(ctx context.Context, in *PeerMessage, opts ...grpc.CallOption) (*PeerAccepted, error)
+	Install(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[SnapshotChunk, PeerAccepted], error)
 }
 
 type peerClient struct {
@@ -48,12 +50,26 @@ func (c *peerClient) Deliver(ctx context.Context, in *PeerMessage, opts ...grpc.
 	return out, nil
 }
 
+func (c *peerClient) Install(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[SnapshotChunk, PeerAccepted], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &Peer_ServiceDesc.Streams[0], Peer_Install_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[SnapshotChunk, PeerAccepted]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Peer_InstallClient = grpc.ClientStreamingClient[SnapshotChunk, PeerAccepted]
+
 // PeerServer is the server API for Peer service.
 // All implementations must embed UnimplementedPeerServer
 // for forward compatibility.
 type PeerServer interface {
 	// Deliver admits a message to the receiver's owner queue.
 	Deliver(context.Context, *PeerMessage) (*PeerAccepted, error)
+	Install(grpc.ClientStreamingServer[SnapshotChunk, PeerAccepted]) error
 	mustEmbedUnimplementedPeerServer()
 }
 
@@ -66,6 +82,9 @@ type UnimplementedPeerServer struct{}
 
 func (UnimplementedPeerServer) Deliver(context.Context, *PeerMessage) (*PeerAccepted, error) {
 	return nil, status.Error(codes.Unimplemented, "method Deliver not implemented")
+}
+func (UnimplementedPeerServer) Install(grpc.ClientStreamingServer[SnapshotChunk, PeerAccepted]) error {
+	return status.Error(codes.Unimplemented, "method Install not implemented")
 }
 func (UnimplementedPeerServer) mustEmbedUnimplementedPeerServer() {}
 func (UnimplementedPeerServer) testEmbeddedByValue()              {}
@@ -106,6 +125,13 @@ func _Peer_Deliver_Handler(srv interface{}, ctx context.Context, dec func(interf
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Peer_Install_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(PeerServer).Install(&grpc.GenericServerStream[SnapshotChunk, PeerAccepted]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Peer_InstallServer = grpc.ClientStreamingServer[SnapshotChunk, PeerAccepted]
+
 // Peer_ServiceDesc is the grpc.ServiceDesc for Peer service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -118,6 +144,12 @@ var Peer_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _Peer_Deliver_Handler,
 		},
 	},
-	Streams:  []grpc.StreamDesc{},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "Install",
+			Handler:       _Peer_Install_Handler,
+			ClientStreams: true,
+		},
+	},
 	Metadata: "internal/wire/peer.proto",
 }

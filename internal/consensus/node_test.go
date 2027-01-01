@@ -16,11 +16,12 @@ import (
 )
 
 type testNetwork struct {
-	nodes      [4]*Node
-	disks      [4]*faultfs.FS
-	boundaries [4]func(Phase, Status) error
-	blocked    [4]bool
-	queue      []Packet
+	snapshotEntries uint64
+	nodes           [4]*Node
+	disks           [4]*faultfs.FS
+	boundaries      [4]func(Phase, Status) error
+	blocked         [4]bool
+	queue           []Packet
 }
 
 func newNetwork(t *testing.T) *testNetwork {
@@ -40,7 +41,7 @@ func (c *testNetwork) Send(p Packet) error {
 
 func (c *testNetwork) restart(t *testing.T, id uint64) {
 	t.Helper()
-	opts := Options{
+	opts := Options{V2: c.snapshotEntries != 0, SnapshotEntries: c.snapshotEntries,
 		Identity: config.Config{ClusterID: "integration", NodeID: id},
 		FS:       c.disks[id], Transport: c, Logger: quietLogger(),
 		Boundary: func(phase Phase, status Status) error {

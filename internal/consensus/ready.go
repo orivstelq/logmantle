@@ -26,6 +26,11 @@ func (n *Node) Drain() error {
 		n.reconcileLeadership()
 		if !n.raw.HasReady() {
 			n.queuedEntries, n.queuedBytes = 0, 0
+			if n.options.V2 {
+				if err := n.maybeCompact(); err != nil {
+					return n.stop(err)
+				}
+			}
 			return nil
 		}
 		batch := n.raw.Ready()
@@ -44,9 +49,27 @@ func (n *Node) Drain() error {
 
 func (n *Node) handleReady(batch raft.Ready) error {
 	if !raft.IsEmptySnap(batch.Snapshot) {
-		return ErrSnapshot
-	}
-	if len(batch.Entries) != 0 || !raft.IsEmptyHardState(batch.HardState) {
+		if !n.options.V2 {
+			return ErrSnapshot
+		}
+		state, err := validateStateSnapshot(batch.Snapshot, n.options.Identity.ClusterID)
+		if err != nil {
+			return err
+		}
+		if err = n.disk.Install(batch.Snapshot, batch.Entries, batch.HardState); err != nil {
+			return fmt.Errorf("install snapshot: %w", err)
+		}
+		if err = n.view.ApplySnapshot(batch.Snapshot); err != nil {
+			return err
+		}
+		if err = n.view.publish(batch.Entries, batch.HardState); err != nil {
+			return err
+		}
+		n.stream, n.applied = state, batch.Snapshot.Metadata.Index
+		if err = n.boundary(AfterPersist); err != nil {
+			return err
+		}
+	} else if len(batch.Entries) != 0 || !raft.IsEmptyHardState(batch.HardState) {
 		if err := n.disk.Save(batch.Entries, batch.HardState); err != nil {
 			return fmt.Errorf("persist Ready: %w", err)
 		}
@@ -58,15 +81,21 @@ func (n *Node) handleReady(batch raft.Ready) error {
 		}
 	}
 	for _, message := range batch.Messages {
-		if message.Type == raftpb.MsgSnap || message.Snapshot != nil {
-			return ErrSnapshot
-		}
-		if message.Size() > limits.MessageBytes || !voter(message.To) {
+		if message.Type == raftpb.MsgSnap {
+			if message.Snapshot == nil || !n.options.V2 || !voter(message.To) {
+				return ErrSnapshot
+			}
+		} else if message.Snapshot != nil || message.Size() > limits.MessageBytes || !voter(message.To) {
 			return errors.New("outbound message exceeds Raft bounds")
 		}
 		packet := Packet{ClusterID: n.options.Identity.ClusterID, Message: message}
-		if err := n.options.Transport.Send(packet); err != nil && !errors.Is(err, ErrDelivery) {
-			return fmt.Errorf("release durable Raft message: %w", err)
+		if err := n.options.Transport.Send(packet); err != nil {
+			if !errors.Is(err, ErrDelivery) {
+				return fmt.Errorf("release durable Raft message: %w", err)
+			}
+			if message.Type == raftpb.MsgSnap {
+				n.raw.ReportSnapshot(message.To, raft.SnapshotFailure)
+			}
 		}
 	}
 	commit := n.disk.HardState().Commit

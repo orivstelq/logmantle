@@ -125,6 +125,122 @@ func (*PeerAccepted) Descriptor() ([]byte, []int) {
 	return file_internal_wire_peer_proto_rawDescGZIP(), []int{1}
 }
 
+type SnapshotChunk struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ClusterId     string                 `protobuf:"bytes,1,opt,name=cluster_id,json=clusterId,proto3" json:"cluster_id,omitempty"`
+	SenderId      uint64                 `protobuf:"varint,2,opt,name=sender_id,json=senderId,proto3" json:"sender_id,omitempty"`
+	DestinationId uint64                 `protobuf:"varint,3,opt,name=destination_id,json=destinationId,proto3" json:"destination_id,omitempty"`
+	LeaderTerm    uint64                 `protobuf:"varint,4,opt,name=leader_term,json=leaderTerm,proto3" json:"leader_term,omitempty"`
+	Index         uint64                 `protobuf:"varint,5,opt,name=index,proto3" json:"index,omitempty"`
+	Term          uint64                 `protobuf:"varint,6,opt,name=term,proto3" json:"term,omitempty"`
+	Total         uint64                 `protobuf:"varint,7,opt,name=total,proto3" json:"total,omitempty"`
+	Digest        []byte                 `protobuf:"bytes,8,opt,name=digest,proto3" json:"digest,omitempty"`
+	Offset        uint64                 `protobuf:"varint,9,opt,name=offset,proto3" json:"offset,omitempty"`
+	Data          []byte                 `protobuf:"bytes,10,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SnapshotChunk) Reset() {
+	*x = SnapshotChunk{}
+	mi := &file_internal_wire_peer_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SnapshotChunk) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SnapshotChunk) ProtoMessage() {}
+
+func (x *SnapshotChunk) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_wire_peer_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SnapshotChunk.ProtoReflect.Descriptor instead.
+func (*SnapshotChunk) Descriptor() ([]byte, []int) {
+	return file_internal_wire_peer_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *SnapshotChunk) GetClusterId() string {
+	if x != nil {
+		return x.ClusterId
+	}
+	return ""
+}
+
+func (x *SnapshotChunk) GetSenderId() uint64 {
+	if x != nil {
+		return x.SenderId
+	}
+	return 0
+}
+
+func (x *SnapshotChunk) GetDestinationId() uint64 {
+	if x != nil {
+		return x.DestinationId
+	}
+	return 0
+}
+
+func (x *SnapshotChunk) GetLeaderTerm() uint64 {
+	if x != nil {
+		return x.LeaderTerm
+	}
+	return 0
+}
+
+func (x *SnapshotChunk) GetIndex() uint64 {
+	if x != nil {
+		return x.Index
+	}
+	return 0
+}
+
+func (x *SnapshotChunk) GetTerm() uint64 {
+	if x != nil {
+		return x.Term
+	}
+	return 0
+}
+
+func (x *SnapshotChunk) GetTotal() uint64 {
+	if x != nil {
+		return x.Total
+	}
+	return 0
+}
+
+func (x *SnapshotChunk) GetDigest() []byte {
+	if x != nil {
+		return x.Digest
+	}
+	return nil
+}
+
+func (x *SnapshotChunk) GetOffset() uint64 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+func (x *SnapshotChunk) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
 var File_internal_wire_peer_proto protoreflect.FileDescriptor
 
 const file_internal_wire_peer_proto_rawDesc = "" +
@@ -136,9 +252,24 @@ const file_internal_wire_peer_proto_rawDesc = "" +
 	"\tsender_id\x18\x02 \x01(\x04R\bsenderId\x12%\n" +
 	"\x0edestination_id\x18\x03 \x01(\x04R\rdestinationId\x12!\n" +
 	"\fraft_message\x18\x04 \x01(\fR\vraftMessage\"\x0e\n" +
-	"\fPeerAccepted2R\n" +
+	"\fPeerAccepted\"\x97\x02\n" +
+	"\rSnapshotChunk\x12\x1d\n" +
+	"\n" +
+	"cluster_id\x18\x01 \x01(\tR\tclusterId\x12\x1b\n" +
+	"\tsender_id\x18\x02 \x01(\x04R\bsenderId\x12%\n" +
+	"\x0edestination_id\x18\x03 \x01(\x04R\rdestinationId\x12\x1f\n" +
+	"\vleader_term\x18\x04 \x01(\x04R\n" +
+	"leaderTerm\x12\x14\n" +
+	"\x05index\x18\x05 \x01(\x04R\x05index\x12\x12\n" +
+	"\x04term\x18\x06 \x01(\x04R\x04term\x12\x14\n" +
+	"\x05total\x18\a \x01(\x04R\x05total\x12\x16\n" +
+	"\x06digest\x18\b \x01(\fR\x06digest\x12\x16\n" +
+	"\x06offset\x18\t \x01(\x04R\x06offset\x12\x12\n" +
+	"\x04data\x18\n" +
+	" \x01(\fR\x04data2\xa2\x01\n" +
 	"\x04Peer\x12J\n" +
-	"\aDeliver\x12\x1e.logmantle.peer.v1.PeerMessage\x1a\x1f.logmantle.peer.v1.PeerAcceptedB.Z,github.com/orivstelq/logmantle/internal/wireb\x06proto3"
+	"\aDeliver\x12\x1e.logmantle.peer.v1.PeerMessage\x1a\x1f.logmantle.peer.v1.PeerAccepted\x12N\n" +
+	"\aInstall\x12 .logmantle.peer.v1.SnapshotChunk\x1a\x1f.logmantle.peer.v1.PeerAccepted(\x01B.Z,github.com/orivstelq/logmantle/internal/wireb\x06proto3"
 
 var (
 	file_internal_wire_peer_proto_rawDescOnce sync.Once
@@ -152,16 +283,19 @@ func file_internal_wire_peer_proto_rawDescGZIP() []byte {
 	return file_internal_wire_peer_proto_rawDescData
 }
 
-var file_internal_wire_peer_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_internal_wire_peer_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_internal_wire_peer_proto_goTypes = []any{
-	(*PeerMessage)(nil),  // 0: logmantle.peer.v1.PeerMessage
-	(*PeerAccepted)(nil), // 1: logmantle.peer.v1.PeerAccepted
+	(*PeerMessage)(nil),   // 0: logmantle.peer.v1.PeerMessage
+	(*PeerAccepted)(nil),  // 1: logmantle.peer.v1.PeerAccepted
+	(*SnapshotChunk)(nil), // 2: logmantle.peer.v1.SnapshotChunk
 }
 var file_internal_wire_peer_proto_depIdxs = []int32{
 	0, // 0: logmantle.peer.v1.Peer.Deliver:input_type -> logmantle.peer.v1.PeerMessage
-	1, // 1: logmantle.peer.v1.Peer.Deliver:output_type -> logmantle.peer.v1.PeerAccepted
-	1, // [1:2] is the sub-list for method output_type
-	0, // [0:1] is the sub-list for method input_type
+	2, // 1: logmantle.peer.v1.Peer.Install:input_type -> logmantle.peer.v1.SnapshotChunk
+	1, // 2: logmantle.peer.v1.Peer.Deliver:output_type -> logmantle.peer.v1.PeerAccepted
+	1, // 3: logmantle.peer.v1.Peer.Install:output_type -> logmantle.peer.v1.PeerAccepted
+	2, // [2:4] is the sub-list for method output_type
+	0, // [0:2] is the sub-list for method input_type
 	0, // [0:0] is the sub-list for extension type_name
 	0, // [0:0] is the sub-list for extension extendee
 	0, // [0:0] is the sub-list for field type_name
@@ -178,7 +312,7 @@ func file_internal_wire_peer_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_wire_peer_proto_rawDesc), len(file_internal_wire_peer_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   2,
+			NumMessages:   3,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

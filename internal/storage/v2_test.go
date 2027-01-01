@@ -56,3 +56,69 @@ func TestV2AppendCrash(t *testing.T) {
 		}
 	}
 }
+
+func TestSnapshotFaultMatrix(t *testing.T) {
+	faults := []faultfs.Fault{
+		{Operation: faultfs.Create, Prefix: "snap-"},
+		{Operation: faultfs.Write, Prefix: "snap-", Partial: 2},
+		{Operation: faultfs.FileSync, Prefix: "snap-"},
+		{Operation: faultfs.DirectorySync},
+		{Operation: faultfs.Create, Prefix: "manifest"},
+		{Operation: faultfs.Write, Prefix: "manifest", Partial: 14},
+		{Operation: faultfs.FileSync, Prefix: "manifest"},
+		{Operation: faultfs.Rename},
+		{Operation: faultfs.DirectorySync, Skip: 1},
+		{Operation: faultfs.Remove},
+		{Operation: faultfs.DirectorySync, Skip: 2},
+	}
+	for _, install := range []bool{false, true} {
+		for _, power := range []bool{false, true} {
+			for _, fault := range faults {
+				fs := faultfs.New()
+				opts := storage.Options{FS: fs, V2: true, Identity: config.Config{ClusterID: "test", NodeID: 1}}
+				s, err := storage.Open("/node", opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				hard := raftpb.HardState{Term: 2, Vote: 1, Commit: 3}
+				if err = s.Save([]raftpb.Entry{{Index: 1, Term: 1}, {Index: 2, Term: 1}, {Index: 3, Term: 1}, {Index: 4, Term: 2}}, hard); err != nil {
+					t.Fatal(err)
+				}
+				snap := raftpb.Snapshot{Data: []byte("state"), Metadata: raftpb.SnapshotMetadata{Index: 3, Term: 1, ConfState: raftpb.ConfState{Voters: []uint64{1, 2, 3}}}}
+				fs.Arm(fault)
+				if install {
+					snap.Metadata.Index, snap.Metadata.Term = 5, 2
+					hard.Commit = 5
+					err = s.Install(snap, nil, hard)
+				} else {
+					err = s.Compact(snap)
+				}
+				if fs.Armed() || !errors.Is(err, storage.ErrFailed) {
+					t.Fatalf("%+v: %v", fault, err)
+				}
+				if power {
+					fs.PowerLoss()
+				}
+				s, err = storage.OpenExisting("/node", opts)
+				if err != nil {
+					t.Fatalf("%+v: %v", fault, err)
+				}
+				first, _ := s.FirstIndex()
+				last, _ := s.LastIndex()
+				if first == 1 {
+					if last != 4 || s.HardState().Commit != 3 {
+						t.Fatal("mixed old state")
+					}
+				} else {
+					got, err := s.Snapshot()
+					if err != nil || string(got.Data) != "state" || first != snap.Metadata.Index+1 || s.HardState() != hard || last != max(4, snap.Metadata.Index) {
+						t.Fatal("mixed new state", err)
+					}
+				}
+				if s.HardState().Vote != 1 {
+					t.Fatal("vote lost")
+				}
+			}
+		}
+	}
+}

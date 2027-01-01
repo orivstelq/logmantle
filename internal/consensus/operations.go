@@ -29,6 +29,8 @@ type Ticket struct {
 }
 
 type Result struct {
+	High                 uint64
+	Image                []byte
 	Duplicate            bool
 	Page                 *wire.FetchReply
 	Offset               uint64

@@ -87,7 +87,7 @@ func (s modelState) transition(op Operation) (modelState, modelOutput) {
 	case "read-checkpoint":
 		value.Offset = s.checkpoints[modelKey{op.Actor, op.Group}]
 	case "fetch":
-		page := &wire.FetchReply{HighWater: uint64(len(s.events)), NextOffset: op.Offset}
+		page := &wire.FetchReply{FirstReadableOffset: 1, HighWater: uint64(len(s.events)), NextOffset: op.Offset}
 		if op.Offset == 0 || op.Offset > page.HighWater+1 {
 			return deny("offset")
 		}

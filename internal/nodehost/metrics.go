@@ -86,7 +86,7 @@ func (m *nodeMetrics) attach(h *Host) {
 		{"storage_live_bytes", "Bytes referenced by the active storage manifest.", func(s consensus.Status) float64 { return float64(s.StorageBytes) }},
 		{"storage_segments", "Segments referenced by the active storage manifest.", func(s consensus.Status) float64 { return float64(s.StorageSegments) }},
 		{"storage_utilization_ratio", "Maximum utilization across hard byte, entry and segment limits.", func(s consensus.Status) float64 {
-			return max(float64(s.Last)/limits.Entries, float64(s.StorageBytes)/limits.StorageBytes, float64(s.StorageSegments)/limits.Segments)
+			return max(float64(s.Last-s.SnapshotIndex)/limits.Entries, float64(s.StorageBytes)/limits.StorageBytes, float64(s.StorageSegments)/limits.Segments)
 		}},
 	} {
 		m.registry.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{Namespace: "logmantle", Name: metric.name, Help: metric.help}, func() float64 {

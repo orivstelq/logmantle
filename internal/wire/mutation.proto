@@ -10,6 +10,7 @@ message MutationV1 {
   oneof operation {
     ProducerAppend append = 4;
     CheckpointCommit checkpoint = 5;
+    RetentionPolicy retention = 6;
   }
 }
 
@@ -22,4 +23,9 @@ message ProducerAppend {
 message CheckpointCommit {
   string group = 1;
   uint64 offset = 2;
+}
+
+message RetentionPolicy {
+  uint64 max_events = 1;
+  uint64 max_bytes = 2;
 }

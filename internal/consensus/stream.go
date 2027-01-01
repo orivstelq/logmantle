@@ -64,9 +64,11 @@ func (n *Node) LookupReceipt(actor, producer string, seq uint64, payload []byte,
 }
 
 type streamState struct {
-	events      []Event
-	producers   map[streamKey]producerState
-	checkpoints map[streamKey]uint64
+	expired, maxEvents, maxBytes uint64
+	bytes                        int
+	events                       []Event
+	producers                    map[streamKey]producerState
+	checkpoints                  map[streamKey]uint64
 }
 
 func ValidPrincipal(s string) bool {
@@ -120,6 +122,10 @@ func validateMutation(cmd *wire.MutationV1) error {
 		if a := op.Append; a != nil && validIdentifier(a.Producer, 64) && a.Sequence != 0 && len(a.Payload) <= MaxStreamPayload {
 			return nil
 		}
+	case *wire.MutationV1_Retention:
+		if p := op.Retention; p != nil && p.MaxEvents <= limits.Entries && p.MaxBytes <= limits.StorageBytes {
+			return nil
+		}
 	case *wire.MutationV1_Checkpoint:
 		if c := op.Checkpoint; c != nil && validIdentifier(c.Group, 64) {
 			return nil
@@ -128,12 +134,44 @@ func validateMutation(cmd *wire.MutationV1) error {
 	return ErrInvalid
 }
 
+type OffsetExpired struct{ First, High uint64 }
+
+func (e *OffsetExpired) Error() string {
+	return fmt.Sprintf("offset expired, first readable %d, high water %d", e.First, e.High)
+}
+func (s *streamState) first() uint64 { return s.expired + 1 }
+func (s *streamState) high() uint64  { return s.expired + uint64(len(s.events)) }
+func (s *streamState) overPolicy() bool {
+	return s.maxEvents > 0 && uint64(len(s.events)) > s.maxEvents || s.maxBytes > 0 && uint64(s.bytes) > s.maxBytes
+}
+func (s *streamState) canAppend(size int) bool {
+	return (s.maxEvents != 0 || len(s.events) < limits.Entries) && (s.maxBytes != 0 || s.bytes+size <= limits.StorageBytes)
+}
+func (s *streamState) trim() {
+	for s.overPolicy() {
+		s.bytes -= len(s.events[0].Payload)
+		s.events[0] = Event{}
+		s.events = s.events[1:]
+		s.expired++
+	}
+}
+
 func (s *streamState) addEvent(index uint64, payload string) Result {
+	if !s.canAppend(len(payload)) {
+		return Result{Index: index, Err: ErrCapacity}
+	}
+	s.bytes += len(payload)
 	s.events = append(s.events, Event{Index: index, Payload: payload})
-	return Result{Offset: uint64(len(s.events)), Payload: payload, Found: true, Index: index}
+	s.trim()
+	return Result{Offset: s.high(), Payload: payload, Found: true, Index: index}
 }
 
 func (s *streamState) apply(index uint64, cmd *wire.MutationV1) Result {
+	if p := cmd.GetRetention(); p != nil {
+		s.maxEvents, s.maxBytes = p.MaxEvents, p.MaxBytes
+		s.trim()
+		return Result{Index: index, Offset: s.first(), High: s.high()}
+	}
 	if a := cmd.GetAppend(); a != nil {
 		key := streamKey{cmd.Principal, a.Producer}
 		prior, existing := s.producers[key]
@@ -153,13 +191,16 @@ func (s *streamState) apply(index uint64, cmd *wire.MutationV1) Result {
 			s.producers = make(map[streamKey]producerState)
 		}
 		result := s.addEvent(index, string(a.Payload))
+		if result.Err != nil {
+			return result
+		}
 		s.producers[key] = producerState{sequence: a.Sequence, offset: result.Offset, size: len(a.Payload), digest: sha256.Sum256(a.Payload)}
 		return result
 	}
 	c := cmd.GetCheckpoint()
 	key := streamKey{cmd.Principal, c.Group}
 	prior, existing := s.checkpoints[key]
-	if c.Offset < prior || c.Offset > uint64(len(s.events)) {
+	if c.Offset < prior || c.Offset > s.high() {
 		return Result{Err: ErrCheckpoint, Index: index}
 	}
 	if c.Offset != prior {
@@ -215,6 +256,12 @@ func (n *Node) Produce(actor, producer string, sequence uint64, payload []byte, 
 	}}, deadline)
 }
 
+func (n *Node) SetRetention(actor string, events, bytes, deadline uint64) (Ticket, error) {
+	if !n.options.V2 || !ValidPrincipal(actor) || events > limits.Entries || bytes > limits.StorageBytes {
+		return Ticket{}, ErrInvalid
+	}
+	return n.mutate(&wire.MutationV1{Principal: actor, Operation: &wire.MutationV1_Retention{Retention: &wire.RetentionPolicy{MaxEvents: events, MaxBytes: bytes}}}, deadline)
+}
 func (n *Node) CommitCheckpoint(actor, group string, offset, deadline uint64) (Ticket, error) {
 	if !ValidPrincipal(actor) || !validIdentifier(group, 64) {
 		return Ticket{}, ErrInvalid
@@ -252,16 +299,19 @@ func (n *Node) Fetch(offset uint64, count, byteLimit int, deadline uint64) (Tick
 }
 
 func (n *Node) fetchApplied(offset uint64, count, byteLimit int) Result {
-	high := uint64(len(n.stream.events))
+	high, first := n.stream.high(), n.stream.first()
+	if offset < first {
+		return Result{Err: &OffsetExpired{first, high}}
+	}
 	if offset > high+1 {
 		return Result{Err: ErrOffset}
 	}
-	reply := &wire.FetchReply{HighWater: high, NextOffset: offset}
+	reply := &wire.FetchReply{FirstReadableOffset: first, HighWater: high, NextOffset: offset}
 	eventBytes := 0
 	for i := offset; i <= high && len(reply.Events) < count; i++ {
-		e := &wire.Event{Offset: i, Payload: []byte(n.stream.events[i-1].Payload)}
+		e := &wire.Event{Offset: i, Payload: []byte(n.stream.events[i-first].Payload)}
 		nextBytes := eventBytes + protowire.SizeTag(1) + protowire.SizeBytes(proto.Size(e))
-		header := &wire.FetchReply{HighWater: high, NextOffset: i + 1}
+		header := &wire.FetchReply{FirstReadableOffset: first, HighWater: high, NextOffset: i + 1}
 		if nextBytes+proto.Size(header) > byteLimit {
 			if len(reply.Events) == 0 {
 				return Result{Err: ErrPageBytes}
