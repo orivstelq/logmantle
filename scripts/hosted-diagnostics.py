@@ -66,6 +66,15 @@ def trial(root, label, name, mode, size, workers, args=(), capture=None):
         row.update(attempts=t["Attempts"], success=t["Success"], missed=t["Missed"],
                    elapsed=t["DurationNS"], syncs=t["Syncs"], samples=t["Samples"],
                    cpu=t["CPUSeconds"], startup=t["Startup"]["Stage"])
+        row.update(warm=t["Warm"], warm_ns=t["WarmNS"], capacity=t["CapacityLimited"],
+                   unresolved=sum(not x["ResolvedOffset"] for x in (t["Failed"] or [])),
+                   failed=len(t["Failed"] or []))
+        if not t["After"]["Errors"]:
+            row["pressure"] = [dict(voter=s["ID"], pause_ns=s.get("GCPauseNS", 0),
+                                     **{k: s["Diagnostics"][k] for k in (
+                                        "HeapLive", "HeapInUse", "AssistNS", "SchedulerP99NS",
+                                        "QueuePeak", "TickDelayNS", "SyncBuckets", "Compactions")})
+                               for s in t["After"]["Status"]]
         require((t["Mode"], t["Producers"], t["Size"], t["PackedSnapshots"],
                  t["VariedPayload"]) == (mode, workers, size, True, "-varied-payload" in args),
                 "wrong experiment")
@@ -76,6 +85,10 @@ def trial(root, label, name, mode, size, workers, args=(), capture=None):
                    ms=[ordered[math.ceil(p*len(ordered))-1]/1e6 for p in (.5, .95, .99, 1)],
                    groups=[s["Diagnostics"]["Groups"] for s in t["After"]["Status"]],
                    peak_queue=[s["Diagnostics"]["QueuePeak"] for s in t["After"]["Status"]])
+        if mode == "paired":
+            if (row["capacity"] or t["WarmNS"] < 2_000_000_000 or
+                    (t["Success"] != 2048 and t["DurationNS"] < 30_000_000_000)):
+                row["failures"].append("incomplete pair")
         if code == 0:
             row["state"] = "completed"
     except (ValueError, IndexError, KeyError, TypeError) as exc:
@@ -121,7 +134,7 @@ def profiles(root):
     return passed
 
 
-def screen(root):
+def screen(root, long=False):
     build(root, "sequence", overlay(root, "peer", "internal/peer", "route", "transport.go", [
         ("wire.RegisterPeerServer(t.server, t)", "wire.RegisterPeerServer(t.server, t)\n\tregisterSequence(t)"),
         ("client := wire.NewPeerClient(r.conn)", "client := &linkSequence{ctx: ctx, conn: r.conn}")]))
@@ -130,8 +143,12 @@ def screen(root):
         for size in (128, 1024, 16384):
             for workers in (1, 4, 16, 64):
                 for name in (("sequence", "voter") if rep % 2 else ("voter", "sequence")):
-                    label = f"screen-{name}-{size}-{workers}-{rep}"
-                    passed.append(trial(root, label, name, "short", size, workers))
+                    study = "paired" if long else "screen"
+                    label = f"{study}-{name}-{size}-{workers}-{rep}"
+                    passed.append(trial(root, label, name, "paired" if long else "short", size, workers))
+    if long:
+        require(len(passed) == 120, "incomplete transport schedule")
+        return passed
     for name in ("sequence", "voter"):
         for mode in ("steady-kill", "turnover-kill"):
             passed.append(trial(root, f"{name}-{mode}", name, mode, 1024, 16))
@@ -158,8 +175,26 @@ def batching(root):
     return passed
 
 
+def pressure(root):
+    # Change only the child voter's soft runtime target. The driver keeps
+    # the same settings. exec preserves the PID used for RSS and ownership.
+    names = ["voter"]
+    for mib in (128, 64, 32):
+        path = root/f"soft{mib}"
+        path.write_text(f'#!/bin/sh\nexport GOMEMLIMIT={mib}MiB\nexec "$(dirname "$0")/voter" "$@"\n')
+        path.chmod(0o700)
+        print(json.dumps(dict(wrapper=path.name, sha=sha(path), binary=sha(root/"voter"))))
+        names.append(path.name)
+    passed = []
+    for rep in range(2):
+        for name in (names if rep == 0 else reversed(names)):
+            passed.append(trial(root, f"pressure-{name}-{rep}", name, "window", 16384, 64))
+    return passed
+
+
 def main():
-    suite = {"profile": profiles, "transport": screen, "batch": batching}[sys.argv[1]]
+    suite = {"profile": profiles, "transport": screen, "batch": batching,
+             "pressure": pressure, "pairs": lambda root: screen(root, long=True)}[sys.argv[1]]
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         build(root, "driver")

@@ -1,6 +1,6 @@
 # 0011. Reuse immutable ranges of the applied image
 
-Status pending diagnostic comparison. This option is for fresh development
+Status experimental. The initial design and results below are historical. This option is for fresh development
 groups. The default stays inline. Never enable it on an existing directory.
 
 The 32 MiB inline run wrote 310,112,345 snapshot bytes, 90,024,425 WAL
@@ -109,3 +109,43 @@ The portable contract and 32 MiB application ceiling are unchanged.
 An LMM3 offline backup uses the same verified committed application
 image as LMM2. Restore writes fresh inline directories. Never switch
 the packed option on an existing voter.
+
+## Current implementation
+
+The range index, streaming encoder and reader leases are implemented.
+A replicated snapshot and an in-memory replication suffix have separate
+lower bounds. Losing the optional suffix at restart requires ordinary
+snapshot catch-up. A reader pins the selected generation through close.
+Publication can reuse a part across cuts. Cleanup waits until the part
+is unreachable from both the active descriptor and all readers. Count
+unlink and allocated blocks separately from proven physical reclamation.
+
+Fresh packed and extended manifests use canonical unsigned varints
+(LMM5 and LMM6). Reopening older packed formats preserves their encoding.
+The extended path uses LMS3, a bounded staging file and an authenticated
+chunk stream. Raft selection and durable publication still precede
+installation. Charge staging and local part writes separately even for a
+single logical install. See the [format matrix](../V2-ENGINE.md#opting-into-packed-development-storage).
+
+[Run 53114978351](https://github.com/orivstelq/logmantle/actions/runs/53114978351)
+at 029a734 used three fresh voters. The 32 MiB cases each committed
+5,120 events of 16 KiB. The extended runs each wrote four windows,
+then forced follower rejoin, restarted and checked cold reads, backup
+and restore. The last column includes rejoin and restart writes on
+each voter divided by the corresponding committed payload. The earlier
+columns end before the deliberate outage.
+
+| Retention | Peak aggregate MiB | Worst voter | With rejoin |
+| --- | ---: | ---: | ---: |
+| 32 MiB inline | 831.84, 825.57, 826.54 | 5.171, 5.184, 5.181 | separate test |
+| 32 MiB packed | 218.89, 229.60, 221.40 | 2.263, 2.257, 2.254 | separate test |
+| 64 MiB extended | 229, 237 | 2.213, 2.216 | 2.375, 2.375 |
+| 128 MiB extended | 235, 234 | 2.200, 2.212 | 2.405, 2.400 |
+
+Earlier [128 MiB trials](https://github.com/orivstelq/logmantle/actions/runs/53113332816/job/164471940263)
+saw 31 installs on one voter and 9.419 times the payload in writes.
+A 200 ms admission pause still allowed 15 installs. Extended admission
+now pauses when match lag reaches 128 entries and rearms at 64. The
+four new intervals had no spontaneous installs. Each exercised a
+deliberate one after the measured interval. These Linux measurements
+do not certify other machines, file systems or a final release.

@@ -54,6 +54,48 @@ jobs:
           export NODE_PATH="$PWD/bin/browser/node_modules"
           export CHROMIUM="$(command -v google-chrome)"
           scripts/native-qualify.sh linux/amd64
+      - name: Rebuild in separate clean source directories
+        if: contains(github.event.head_commit.message, '[native]')
+        run: |
+          export NODE_PATH="$PWD/bin/browser/node_modules"
+          export CHROMIUM="$(command -v google-chrome)"
+          sh scripts/hosted-archive.sh linux/amd64
+  darwin:
+    if: contains(github.event.head_commit.message, '[native]')
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Admit checkout and pinned toolchain
+        shell: bash
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          echo "$ImageOS $ImageVersion"
+          uname -sm
+          python3 -B -c 'import os,shutil; paths=[".",os.environ["RUNNER_TEMP"],os.environ["RUNNER_TOOL_CACHE"]]; free=[shutil.disk_usage(p).free for p in paths]; print(free); raise SystemExit(int(min(free)<10000000000))'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Exercise native file and process behavior
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(go env GOOS)/$(go env GOARCH)" = darwin/arm64
+          export GOFLAGS=-p=1
+          make verify smoke integration simulation protocol-check coverage fuzz release-audit
+          LOGMANTLE_EXTENDED_SIM=1 go test -count=1 -run '^TestGeneratedSeeds$' ./internal/sim
+          LOGMANTLE_CAMPAIGN_SEEDS=4096 go test -count=1 -run '^TestTurnoverCampaign$' ./internal/consensus
+          LOGMANTLE_CAMPAIGN_SEEDS=50 LOGMANTLE_LONG_CAMPAIGN=1 go test -count=1 -run '^TestTurnoverCampaign$' ./internal/consensus
+          git diff --exit-code
+      - run: npm install --prefix bin/browser --no-fund --ignore-scripts playwright@1.66.1 axe-core@4.14.1
+      - name: Rebuild and exercise the packaged console and lab
+        run: |
+          export NODE_PATH="$PWD/bin/browser/node_modules"
+          export CHROMIUM="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+          sh scripts/hosted-archive.sh darwin/arm64
   windows:
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -172,12 +214,12 @@ jobs:
       - name: Compare matched groups on the same runner
         run: python3 -B scripts/hosted-matrix.py
   diagnostics:
-    if: contains(github.event.head_commit.message, '[diagnostics]') || contains(github.event.head_commit.message, '[profiles]')
+    if: contains(github.event.head_commit.message, '[diagnostics]') || contains(github.event.head_commit.message, '[profiles]') || contains(github.event.head_commit.message, '[followup]')
     strategy:
       fail-fast: false
       max-parallel: 3
       matrix:
-        suite: ${{ fromJSON(contains(github.event.head_commit.message, '[diagnostics]') && '["profile","transport","batch"]' || '["profile"]') }}
+        suite: ${{ fromJSON(contains(github.event.head_commit.message, '[diagnostics]') && '["profile","transport","batch"]' || contains(github.event.head_commit.message, '[followup]') && '["pressure","pairs"]' || '["profile"]') }}
     env:
       SUITE: ${{ matrix.suite }}
     runs-on: ubuntu-24.04
@@ -287,7 +329,7 @@ jobs:
           exit "$status"
   disposition:
     if: always()
-    needs: [verify, windows, extended, timing, compatibility, endurance, comparisons, diagnostics]
+    needs: [verify, darwin, windows, extended, timing, compatibility, endurance, comparisons, diagnostics]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

@@ -7,7 +7,7 @@ names and field numbers remain stable.
 
 ## Operation and limits
 
-New voter initialization writes LMM2. Normal startup refuses v1 manifests.
+Default voter initialization writes LMM2. Normal startup refuses v1 manifests.
 One owner drives synchronous RawNode with quorum checking, pre-vote and
 safe ReadIndex. Each Ready MUST persist entries, vote, term, commit and any
 incoming image before sending dependent messages. Application follows the
@@ -166,6 +166,35 @@ Startup validates and replays storage before serving. A recovering voter
 has no live operator listener until startup completes. Installation while
 serving sets Installing. A probe is an instantaneous observation.
 
+## Opting into packed development storage
+
+The inline limits above describe the default. These development formats
+require all three voters to use the same build and settings. Use new
+directories. A packed group keeps the same 32 MiB WAL limit per voter,
+32,768 entry ceiling, 64 KiB payload ceiling and quorum durability rules.
+
+| Runtime settings | Manifest on fresh data | Portable application image | Retained payload ceiling |
+| --- | --- | --- | --- |
+| Defaults | LMM2 | LMS2 | 32 MiB |
+| `packed_snapshots = true` | LMM5 | LMS2 | 32 MiB |
+| Both `packed_snapshots = true` and `extended_window = true` | LMM6 | LMS3 | 128 MiB |
+
+LMM3 and LMM4 remain readable with their original packed and extended
+settings respectively. The checksummed manifest selects a descriptor.
+It authenticates the ordering and contents of immutable parts against
+the recorded digest. A local index locates events by absolute offset.
+Never copy individual parts into another group. Missing parts or a
+digest mismatch require investigation before the voter can serve.
+
+Retention still requires a replicated policy. At 16 KiB, 4,096 and
+8,192 live events occupy 64 and 128 MiB respectively. Retaining 131,072
+one KiB events is unsupported. Allow for partially written generations,
+outstanding readers, transfer staging and backup separately. The 130 MiB
+extended image limit includes metadata. It is not a disk space budget.
+Watch follower lag, admission waits, pinned bytes and snapshot failures
+during transfers. The extended leader can pause new admissions for up to
+750 ms per lag episode. Processing of ticks and peer traffic continues.
+
 ## Backup, upgrade and rollback
 
 1. For v1, fence writers and stop all original voters at a common fully
@@ -185,6 +214,10 @@ serving sets Installing. A probe is an instantaneous observation.
    also export when their complete images and overlapping WALs agree.
 4. Run `logmantle storage verify-backup IMAGE`. For disaster recovery use
    `logmantle storage restore IMAGE NEWROOT --cluster NEWID --sha256 DIGEST`.
+   For LMS2, the default `--format auto` creates inline voters. Append
+   `--format packed` to create packed voters, or `--format extended`
+   to create extended voters. For LMS3 use auto or extended. No downgrade
+   is provided. Set the matching runtime flags before the first start.
    Each restore requires a new ID different from the source, an unused
    destination and new trust roots. The operator MUST ensure global
    uniqueness and fence all competing groups and writers. A checksum

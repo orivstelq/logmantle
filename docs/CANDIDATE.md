@@ -24,7 +24,10 @@ Rollback after new writes requires reconciliation and a verified backup
 compatible with the target version in fresh directories. Reusing a lost
 voter identity can compromise voting safety.
 
-The retained payload ceiling is 32 MiB per voter. The snapshot encoder
+The default retained payload ceiling is 32 MiB per voter. Experimental
+packed groups can opt into an extended 128 MiB ceiling before creating
+any voters. See V2-ENGINE.md for format and count restrictions. Never
+toggle storage modes on an existing directory. The snapshot encoder
 can stall the owner at large windows. Do not rely on a runtime heap
 limit to bound process RSS. No fixed throughput or recovery SLA is
 provided. Receipt equality uses length and SHA-256. An unknown write

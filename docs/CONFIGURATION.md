@@ -16,6 +16,8 @@ The input is strict TOML, limited to 16 KiB. Unknown keys are rejected. The iden
 | `runtime.peer_tls` | Required `ca`, `cert`, `key` file paths |
 | `runtime.append_batch_size` | Default 1, integer from 1 to 64 in v2, 1 to 8 in v1 |
 | `runtime.snapshot_entries` | V2 only. Omit or set zero for 4,096, otherwise 1 through 16,384 |
+| `runtime.packed_snapshots` | Development only. Default false. Choose once per group before initialization or restore. |
+| `runtime.extended_window` | Development only. Default false. Requires packed snapshots and identical mode on all voters. |
 | `runtime.operator_principal` | V2 only. Exact stream identity for export and policy changes. Omit to disable |
 | `runtime.tick_ms` | Default 100, range 20 to 1,000 |
 | `runtime.peer_timeout_ms` | Default 500, range 50 to 3,000 |
