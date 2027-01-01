@@ -145,9 +145,37 @@ func configsAt(t testing.TB, cluster string, addresses []string) ([4]config.Conf
 
 func StreamConfigs(t testing.TB, cluster string) ([4]config.Config, config.TLSFiles, config.TLSFiles) {
 	t.Helper()
-	// Allocate all nine endpoints in one reservation. A second allocation
-	// could otherwise reuse a released peer or operator port.
-	all := Addresses(t, 9)
+	return streamConfigsAt(t, cluster, Addresses(t, 9))
+}
+
+// ReservedStreamConfigs holds the three endpoints of each voter across
+// slow child initialization. Release only the voter about to start.
+func ReservedStreamConfigs(t testing.TB, cluster string) ([4]config.Config, config.TLSFiles, func(uint64)) {
+	t.Helper()
+	var sockets [9]net.Listener
+	var all []string
+	for i := range sockets {
+		socket, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sockets[i] = socket
+		all = append(all, socket.Addr().String())
+		t.Cleanup(func() { socket.Close() })
+	}
+	cfgs, actor, _ := streamConfigsAt(t, cluster, all)
+	return cfgs, actor, func(id uint64) {
+		t.Helper()
+		for _, i := range []uint64{id - 1, id + 2, id + 5} {
+			if err := sockets[i].Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+func streamConfigsAt(t testing.TB, cluster string, all []string) ([4]config.Config, config.TLSFiles, config.TLSFiles) {
+	t.Helper()
 	cfgs, _ := configsAt(t, cluster, all[:6])
 	ca := NewAuthority(t, "stream-ca")
 	addresses := all[6:]

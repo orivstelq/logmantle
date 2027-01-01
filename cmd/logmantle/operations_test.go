@@ -20,7 +20,7 @@ import (
 
 func TestProcessStreamLifecycleAndMetrics(t *testing.T) {
 	const cluster = "operator-test"
-	cfgs, actor, _ := testkit.StreamConfigs(t, cluster)
+	cfgs, actor, release := testkit.ReservedStreamConfigs(t, cluster)
 	partition := testkit.Partition(t, cfgs)
 	var paths [4]string
 	var nodes [4]*nodeProcess
@@ -30,6 +30,9 @@ func TestProcessStreamLifecycleAndMetrics(t *testing.T) {
 		if output, err := processCommand(t, "node", "init", "--file", paths[id]).CombinedOutput(); err != nil {
 			t.Fatalf("init: %v %s", err, output)
 		}
+	}
+	for id := uint64(1); id <= 3; id++ {
+		release(id)
 		nodes[id] = startProcess(t, paths[id])
 		client, err := streamclient.Dial(cfgs[id].Runtime.ClientListen, cluster, id, actor)
 		if err != nil {
