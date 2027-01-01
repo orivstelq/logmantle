@@ -229,6 +229,18 @@ func main() {
 		fmt.Fprintf(os.Stderr, "append-batch-size must be between 1 and %d\n", config.MaxAppendBatchSize)
 		os.Exit(2)
 	}
+	if *trialMode != "" {
+		t, err := qualification(*binary, *batchSize)
+		if e := json.NewEncoder(os.Stdout).Encode(t); e != nil {
+			fmt.Fprintln(os.Stderr, e)
+			os.Exit(1)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	var sizes, concurrencies []int
 	switch *workload {
 	case "full":

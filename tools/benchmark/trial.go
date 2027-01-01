@@ -1,0 +1,500 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/orivstelq/logmantle/internal/consensus"
+	"github.com/orivstelq/logmantle/internal/demokit"
+	"github.com/orivstelq/logmantle/internal/streamclient"
+	"github.com/orivstelq/logmantle/internal/wire"
+)
+
+var (
+	trialMode    = flag.String("trial", "", "One fresh qualification group: short, paired, sustained, scheduled, steady-kill, turnover-kill, window, large, soak or rotation")
+	trialSize    = flag.Int("size", 1024, "Payload bytes per logical append")
+	trialWorkers = flag.Int("producers", 16, "Concurrent producers")
+	trialPhase   = flag.Int("phase", 0, "Kill phase or scheduled arrivals per second")
+)
+
+type observation struct {
+	AtNS   int64
+	Status [3]consensus.Status
+}
+type failure struct {
+	Worker, Sequence int
+	Err              string
+	ElapsedNS        int64
+	ResolvedOffset   uint64
+}
+
+// No event data, credentials, addresses or storage paths enter the result.
+type trialResult struct {
+	RSSSeries                                                      [][2]int64
+	InvalidOffsets                                                 bool
+	CapacityLimited                                                bool
+	Mode                                                           string
+	Size, Producers, Batch, Phase, Warm, Attempts, Success, Missed int
+	DurationNS, WarmNS                                             int64
+	LatencyNS, ServiceNS                                           []int64
+	Failed                                                         []failure
+	Before, After                                                  observation
+	Series                                                         []observation
+	RSSKiB                                                         uint64
+	Samples                                                        int
+	Syncs                                                          uint64
+	CPUSeconds                                                     float64
+	ElectionNS, NewCommitNS, ReadNS, NextAppendNS                  int64
+	LostLeader                                                     uint64
+	ProbeOutcome                                                   string
+	ProbeOffset, RecoveredProbe                                    uint64
+	ProbeDelayNS                                                   int64
+	PostKill                                                       []observation
+}
+type trialGroup struct {
+	ctx     context.Context
+	ports   [9]string
+	nodes   [4]*child
+	dir     string
+	leader  uint64
+	clients []*streamclient.Client
+	payload []byte
+	start   time.Time
+	http    http.Client
+}
+
+func (g *trialGroup) observe(skip uint64) observation {
+	var s observation
+	for i, addr := range g.ports[6:] {
+		if uint64(i+1) == skip {
+			continue
+		}
+		resp, err := g.http.Get("http://" + addr + "/status")
+		if err == nil {
+			if resp.StatusCode == 200 {
+				_ = json.NewDecoder(resp.Body).Decode(&s.Status[i])
+			}
+			resp.Body.Close()
+		}
+	}
+	s.AtNS = time.Since(g.start).Nanoseconds()
+	return s
+}
+func (g *trialGroup) append(w, seq int, offsets *[]uint64) error {
+	ctx, cancel := context.WithTimeout(g.ctx, 3*time.Second)
+	defer cancel()
+	r, err := g.clients[w%len(g.clients)].Append(ctx, &wire.AppendRequest{Producer: fmt.Sprintf("producer-%d", w), Sequence: uint64(seq), Payload: g.payload})
+	if err != nil {
+		return streamclient.Outcome(err, true)
+	}
+	if r.Offset == 0 || r.Duplicate {
+		return errors.New("unexpected append receipt")
+	}
+	if offsets != nil {
+		*offsets = append(*offsets, r.Offset)
+	}
+	return nil
+}
+
+func (g *trialGroup) run(t *trialResult, cap int, duration time.Duration) {
+	type row struct {
+		lat, service []int64
+		offsets      []uint64
+		fail         *failure
+		missed       int
+	}
+	rows := make([]row, t.Producers)
+	var wg sync.WaitGroup
+	start := time.Now()
+	for worker := range rows {
+		wg.Go(func() {
+			r := &rows[worker]
+			for seq, slot := 1, worker; ; slot += t.Producers {
+				if (cap > 0 && slot >= cap) || (duration > 0 && time.Since(start) >= duration) || g.ctx.Err() != nil {
+					break
+				}
+				intended := time.Now()
+				if t.Mode == "scheduled" {
+					intended = start.Add(time.Duration(slot) * time.Second / time.Duration(t.Phase))
+					if intended.Sub(start) >= duration {
+						break
+					}
+					if time.Until(intended) < -time.Second/time.Duration(t.Phase) {
+						r.missed++
+						continue
+					}
+					time.Sleep(time.Until(intended))
+				}
+				sent := time.Now()
+				err := g.append(worker, seq, &r.offsets)
+				elapsed := time.Since(intended).Nanoseconds()
+				if err != nil {
+					r.fail = &failure{Worker: worker, Sequence: seq, ElapsedNS: elapsed, Err: err.Error()}
+					break
+				}
+				r.lat = append(r.lat, elapsed)
+				r.service = append(r.service, time.Since(sent).Nanoseconds())
+				seq++
+				if t.Mode == "soak" {
+					time.Sleep(80 * time.Millisecond)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	t.DurationNS = time.Since(start).Nanoseconds()
+	var offsets []uint64
+	for _, r := range rows {
+		t.LatencyNS = append(t.LatencyNS, r.lat...)
+		t.ServiceNS = append(t.ServiceNS, r.service...)
+		t.Missed += r.missed
+		offsets = append(offsets, r.offsets...)
+		if r.fail != nil {
+			t.Failed = append(t.Failed, *r.fail)
+		}
+	}
+	t.Success = len(t.LatencyNS)
+	if len(t.Failed) == 0 {
+		t.InvalidOffsets = !contiguous(offsets, uint64(t.Warm))
+	}
+	t.Attempts = t.Success + len(t.Failed)
+	if t.Mode == "scheduled" {
+		t.Missed = max(t.Missed, int(duration/time.Second)*t.Phase-t.Attempts)
+	}
+}
+func (g *trialGroup) kill(t *trialResult) error {
+	killed := g.leader
+	t.LostLeader = killed
+	prev := t.After.Status[killed-1]
+	if !prev.IsLeader || prev.Events == 0 {
+		return errors.New("lost stable prefix before kill")
+	}
+	// Cross the next snapshot boundary with one distinct mutation. Vary the
+	// delay to cover different portions of the append, including late kills.
+	probe := &wire.AppendRequest{Producer: "kill-probe", Sequence: 1, Payload: g.payload}
+	done := make(chan struct{})
+	sent := make(chan struct{})
+	var probeErr error
+	var probeOffset uint64
+	go func() {
+		defer close(done)
+		ctx, cancel := context.WithTimeout(g.ctx, 3*time.Second)
+		defer cancel()
+		close(sent)
+		r, e := g.clients[0].Append(ctx, probe)
+		probeErr = e
+		if e == nil {
+			probeOffset = r.Offset
+		}
+	}()
+	defer func() { <-done }()
+	<-sent
+	sendTime := time.Now()
+	time.Sleep(time.Duration((t.Phase*7)%83) * time.Millisecond)
+	t.ProbeDelayNS = time.Since(sendTime).Nanoseconds()
+	start := time.Now()
+	if err := g.nodes[killed].cmd.Process.Kill(); err != nil {
+		return err
+	}
+	for time.Since(start) < 12*time.Second {
+		s := g.observe(killed)
+		s.AtNS = time.Since(start).Nanoseconds()
+		t.PostKill = append(t.PostKill, s)
+		for _, v := range s.Status {
+			if !v.IsLeader || v.Term <= prev.Term || v.ID < 1 || v.ID > 3 {
+				continue
+			}
+			if t.ElectionNS == 0 {
+				t.ElectionNS = time.Since(start).Nanoseconds()
+			}
+			if v.Commit <= prev.Commit || v.Applied < v.Commit {
+				continue
+			}
+			if t.NewCommitNS == 0 {
+				t.NewCommitNS = time.Since(start).Nanoseconds()
+			}
+			c, err := streamclient.Dial(g.ports[v.ID+2], benchCluster, v.ID, demokit.TLSFiles(filepath.Join(g.dir, "client"), "stream"))
+			if err != nil {
+				continue
+			}
+			ctx, cancel := context.WithTimeout(g.ctx, 600*time.Millisecond)
+			page, err := c.Fetch(ctx, &wire.FetchRequest{Offset: prev.Events, MaxRecords: 1})
+			cancel()
+			if err != nil {
+				c.Close()
+				continue
+			}
+			if (page.HighWater != prev.Events && page.HighWater != prev.Events+1) || len(page.Events) != 1 || page.Events[0].Offset != prev.Events || !bytes.Equal(page.Events[0].Payload, g.payload) {
+				c.Close()
+				return errors.New("wrong recovered tail")
+			}
+			t.ReadNS = time.Since(start).Nanoseconds()
+			ctx, cancel = context.WithTimeout(g.ctx, 3*time.Second)
+			r, err := c.Append(ctx, &wire.AppendRequest{Producer: "post-kill", Sequence: 1, Payload: g.payload})
+			cancel()
+			defer c.Close()
+			if err != nil {
+				return err
+			}
+			if r.Duplicate || r.Offset != page.HighWater+1 {
+				return errors.New("wrong first post-election append")
+			}
+			t.NextAppendNS = time.Since(start).Nanoseconds()
+			<-done
+			t.ProbeOffset = probeOffset
+			t.ProbeOutcome = "acknowledged"
+			if probeErr != nil {
+				t.ProbeOutcome = streamclient.Outcome(probeErr, true).Error()
+			} else if probeOffset != prev.Events+1 || page.HighWater != probeOffset {
+				return errors.New("lost acknowledged probe")
+			}
+			ctx, cancel = context.WithTimeout(g.ctx, 3*time.Second)
+			defer cancel()
+			if page.HighWater > prev.Events {
+				receipt, e := c.LookupReceipt(ctx, probe)
+				if e != nil || receipt.Offset != page.HighWater {
+					return errors.New("probe receipt unavailable after leader loss")
+				}
+				t.RecoveredProbe = receipt.Offset
+			}
+			retry, e := c.Append(ctx, probe)
+			expected := r.Offset + 1
+			if page.HighWater > prev.Events {
+				expected = page.HighWater
+			}
+			if e != nil || retry.Duplicate != (page.HighWater > prev.Events) || retry.Offset != expected {
+				return errors.New("inconsistent probe retry")
+			}
+			return nil
+		}
+		time.Sleep(12 * time.Millisecond)
+	}
+	return errors.New("no linearizable successor within 12 seconds")
+}
+
+func qualification(binary string, batch int) (t trialResult, err error) {
+	t.Mode, t.Size, t.Producers, t.Batch, t.Phase = *trialMode, *trialSize, *trialWorkers, batch, *trialPhase
+	if t.Size < 1 || t.Size > consensus.MaxStreamPayload || t.Producers < 1 || t.Producers > 64 || t.Phase < 0 || t.Phase > 1000 {
+		return t, errors.New("invalid trial bounds")
+	}
+	cap, duration, threshold := 0, time.Duration(0), uint64(0)
+	var policy *wire.RetentionRequest
+	switch t.Mode {
+	case "short":
+		cap = 128
+	case "paired":
+		cap = 2048
+		duration = 30 * time.Second
+	case "sustained":
+		duration = 60 * time.Second
+		threshold = 1024
+		policy = &wire.RetentionRequest{MaxEvents: 4096, MaxBytes: 8 << 20}
+	case "scheduled":
+		if t.Phase == 0 {
+			return t, errors.New("arrival rate required")
+		}
+		duration = 10 * time.Second
+	case "steady-kill", "turnover-kill", "rotation":
+		cap = 128
+		if t.Mode != "steady-kill" {
+			threshold = 32
+			policy = &wire.RetentionRequest{MaxEvents: 16, MaxBytes: 32 << 10}
+		}
+	case "soak":
+		threshold = 512
+		duration = time.Hour
+		policy = &wire.RetentionRequest{MaxEvents: 512, MaxBytes: 512 << 10}
+	case "large":
+		threshold = 512
+		cap = 2048
+		policy = &wire.RetentionRequest{MaxEvents: 512, MaxBytes: 8 << 20}
+	case "window":
+		threshold = 512
+		cap = 5120
+		policy = &wire.RetentionRequest{MaxEvents: 32768, MaxBytes: 32 << 20}
+	default:
+		return t, errors.New("unknown trial")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), duration+10*time.Minute)
+	defer cancel()
+	dir, err := os.MkdirTemp("", "logmantle-group-")
+	if err != nil {
+		return t, err
+	}
+	defer os.RemoveAll(dir)
+	ports, err := addresses()
+	if err != nil {
+		return t, err
+	}
+	nodes, err := launchCluster(ctx, binary, dir, ports, batch, threshold)
+	if err != nil {
+		return t, err
+	}
+	g := trialGroup{ctx: ctx, dir: dir, ports: ports, nodes: nodes, payload: bytes.Repeat([]byte{0x6a}, t.Size), start: time.Now(), http: http.Client{Timeout: 350 * time.Millisecond}}
+	defer func() {
+		g.http.CloseIdleConnections()
+		for _, c := range g.clients {
+			c.Close()
+		}
+		for _, v := range nodes {
+			if v != nil {
+				err = errors.Join(err, v.stop(syscall.SIGTERM))
+				if st := v.cmd.ProcessState; st != nil {
+					t.CPUSeconds += (st.UserTime() + st.SystemTime()).Seconds()
+				}
+			}
+		}
+	}()
+	g.leader, err = ready(ctx, ports, 0)
+	if err != nil {
+		return t, err
+	}
+	for range min(t.Producers, 8) {
+		c, e := streamclient.Dial(ports[g.leader+2], benchCluster, g.leader, demokit.TLSFiles(filepath.Join(dir, "client"), "stream"))
+		if e != nil {
+			return t, e
+		}
+		g.clients = append(g.clients, c)
+	}
+	var rss [][2]int64
+	_, endRSS := observeRSS(ctx, nodes, func(kib uint64) {
+		rss = append(rss, [2]int64{time.Since(g.start).Nanoseconds(), int64(kib)})
+	})
+	defer func() { t.RSSKiB, t.Samples = endRSS(); t.RSSSeries = rss }()
+	if policy != nil {
+		inner, stop := context.WithTimeout(ctx, 3*time.Second)
+		_, err = g.clients[0].SetRetention(inner, policy)
+		stop()
+		if err != nil {
+			return t, err
+		}
+	}
+	start := time.Now()
+	for t.Warm < 8 || (t.Mode != "short" && t.Mode != "large" && t.Mode != "rotation" && time.Since(start) < 2*time.Second) {
+		if err = g.append(64+t.Warm%8, 1+t.Warm/8, nil); err != nil {
+			return t, err
+		}
+		t.Warm++
+	}
+	if t.Mode == "turnover-kill" {
+		// Align the kill probe after the measured prefix, outside throughput accounting.
+		if _, err = clusterSyncs(ctx, ports, t.Warm+t.Success); err != nil {
+			return t, err
+		}
+		idx := g.observe(0).Status[g.leader-1].Applied
+		for i := 0; i < int(31-idx%32); i++ {
+			if err = g.append(72, i+1, nil); err != nil {
+				return t, err
+			}
+			t.Warm++
+		}
+	}
+	t.WarmNS = time.Since(start).Nanoseconds()
+	before, err := clusterSyncs(ctx, ports, t.Warm)
+	if err != nil {
+		return t, err
+	}
+	t.Before = g.observe(0)
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		period := time.Second
+		if t.Mode == "soak" {
+			period = 5 * time.Second
+		}
+		tick := time.NewTicker(period)
+		defer tick.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-tick.C:
+				t.Series = append(t.Series, g.observe(0))
+			}
+		}
+	}()
+	// Keep headroom for the bounded v1 WAL and the v2 event limit.
+	// A capacity stop never qualifies as a 30 second or 2048 call cell.
+	if t.Mode == "paired" && t.Size >= 16384 {
+		cap = (30<<20)/t.Size - t.Warm
+		if cap < 1 {
+			return t, errors.New("no common log capacity")
+		}
+	}
+	g.run(&t, cap, duration)
+	t.CapacityLimited = t.Mode == "paired" && t.Success == cap && cap < 2048 && t.DurationNS < int64(duration)
+	close(stop)
+	<-done
+	if t.InvalidOffsets {
+		return t, errors.New("noncontiguous acknowledged offsets")
+	}
+	if len(t.Failed) > 0 {
+		for i, f := range t.Failed {
+			inner, end := context.WithTimeout(ctx, time.Second)
+			rec, e := g.clients[0].LookupReceipt(inner, &wire.AppendRequest{Producer: fmt.Sprintf("producer-%d", f.Worker), Sequence: uint64(f.Sequence), Payload: g.payload})
+			end()
+			if e == nil {
+				t.Failed[i].ResolvedOffset = rec.Offset
+			}
+		}
+		t.After = g.observe(0)
+		return t, errors.New("unexpected append failure")
+	}
+	if ctx.Err() != nil {
+		return t, ctx.Err()
+	}
+	after, err := clusterSyncs(ctx, ports, t.Warm+t.Success)
+	if err != nil {
+		return t, err
+	}
+	if after <= before {
+		return t, errors.New("sync counter did not advance")
+	}
+	t.Syncs = after - before
+	t.After = g.observe(0)
+	for i, v := range t.After.Status {
+		if v.ID != uint64(i+1) || v.Events != uint64(t.Warm+t.Success) || v.Applied < v.Commit || t.Before.Status[i].ID != v.ID {
+			return t, errors.New("missing or unconverged status")
+		}
+		if t.Mode == "large" && v.RetainedBytes != 8<<20 {
+			return t, errors.New("large trial did not fill window")
+		}
+		if t.Mode == "soak" || t.Mode == "window" {
+			d := v.Diagnostics
+			if d.SegmentsRemoved < 16 || d.Compactions < 8 || d.ReclaimedBytes == 0 || v.FirstReadableOffset <= 1 {
+				return t, errors.New("insufficient reclamation")
+			}
+			if t.Mode == "soak" && (d.Compactions < 10 || v.FirstReadableOffset <= 10*512 || t.DurationNS < int64(time.Hour)) {
+				return t, errors.New("short soak")
+			}
+			if t.Mode == "window" && v.RetainedBytes != 32<<20 {
+				return t, errors.New("window not filled")
+			}
+		}
+	}
+	if t.Mode == "turnover-kill" || t.Mode == "steady-kill" {
+		err = g.kill(&t)
+	}
+	return t, err
+}
+
+func contiguous(offsets []uint64, prefix uint64) bool {
+	seen := make([]bool, len(offsets))
+	for _, n := range offsets {
+		if n <= prefix || n-prefix > uint64(len(seen)) || seen[n-prefix-1] {
+			return false
+		}
+		seen[n-prefix-1] = true
+	}
+	return true
+}

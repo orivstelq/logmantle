@@ -103,7 +103,15 @@ func addresses() ([9]string, error) {
 	return result, nil
 }
 
-func startCluster(ctx context.Context, binary, dir string, addresses [9]string, batchSize int, turnover bool) (workers [4]*child, err error) {
+func startCluster(ctx context.Context, binary, dir string, addresses [9]string, batchSize int, turnover bool) ([4]*child, error) {
+	var threshold uint64
+	if turnover {
+		threshold = 32
+	}
+	return launchCluster(ctx, binary, dir, addresses, batchSize, threshold)
+}
+
+func launchCluster(ctx context.Context, binary, dir string, addresses [9]string, batchSize int, threshold uint64) (workers [4]*child, err error) {
 	defer func() {
 		if err != nil {
 			for _, worker := range workers {
@@ -135,8 +143,8 @@ func startCluster(ctx context.Context, binary, dir string, addresses [9]string, 
 			DataDir:         filepath.Join(sub, "data"), PeerListen: addresses[id-1], ClientListen: addresses[id+2],
 			OperatorListen: addresses[id+5], Peers: peers, PeerTLS: demokit.TLSFiles(sub, "peer"), ClientTLS: &tls,
 		}}
-		if turnover {
-			cfg.Runtime.SnapshotEntries = 32
+		if threshold > 0 {
+			cfg.Runtime.SnapshotEntries = threshold
 			cfg.Runtime.OperatorPrincipal = "demo"
 		}
 		data, err := toml.Marshal(cfg)
@@ -196,6 +204,10 @@ func ready(ctx context.Context, addresses [9]string, exclude uint64) (uint64, er
 }
 
 func collectRSS(ctx context.Context, workers [4]*child) (chan struct{}, func() (uint64, int)) {
+	return observeRSS(ctx, workers, nil)
+}
+
+func observeRSS(ctx context.Context, workers [4]*child, sample func(uint64)) (chan struct{}, func() (uint64, int)) {
 	var lock sync.Mutex
 	var peak uint64
 	var samples int
@@ -225,6 +237,9 @@ func collectRSS(ctx context.Context, workers [4]*child) (chan struct{}, func() (
 			sum += value
 		}
 		lock.Lock()
+		if sample != nil {
+			sample(sum)
+		}
 		peak = max(peak, sum)
 		samples++
 		lock.Unlock()
