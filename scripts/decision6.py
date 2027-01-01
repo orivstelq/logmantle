@@ -76,7 +76,8 @@ def read_shard(root, log, identity, system, shard, builds, job):
                       elapsed=t["DurationNS"], phase=t["Startup"]["Stage"],
                       lifecycle=t["ExtendedCheck"]["Stage"], errors=len(errors),
                       unresolved=sum(not f["ResolvedOffset"] for f in errors),
-                      sync=[s["Diagnostics"]["LastSlowSync"] for s in t["After"]["Status"]])),
+                      sync=[s.get("Diagnostics", {}).get("LastSlowSync")
+                            for s in t["After"]["Status"]])),
                       flush=True)
                 raise ValueError("nonzero driver")
             result = assess6.evaluate(cells[label], t)

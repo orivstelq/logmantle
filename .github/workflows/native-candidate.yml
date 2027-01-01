@@ -689,6 +689,62 @@ jobs:
           python3 -B scripts/test_cycle6.py -v
           go test -count=20 -race -run 'Test(StalledOwnerReceiptBarrier|HeartbeatStallBudget|BothFollowersStalled|PortableSeal|PackedPublicationInterruptions)$' ./internal/consensus ./internal/storage
           go test -count=1 ./tools/benchmark
+  read_stops:
+    if: contains(github.event.head_commit.message, '[triage6]')
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Admit checkout and pinned toolchain
+        shell: bash
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          echo "$ImageOS $ImageVersion"
+          uname -sm
+          python3 -B -c 'import os,shutil; paths=[".",os.environ["RUNNER_TEMP"],os.environ["RUNNER_TOOL_CACHE"]]; free=[shutil.disk_usage(p).free for p in paths]; print(free); raise SystemExit(int(min(free)<10000000000))'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Read interrupted intervals and verify observation boundaries
+        env:
+          LOG_READER: ${{ github.token }}
+        run: python3 -B scripts/triage6.py
+  medium:
+    if: contains(github.event.head_commit.message, '[triage6]')
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ubuntu-24.04, ubuntu-26.04, macos-26]
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 15
+    steps:
+      - name: Admit checkout and pinned toolchain
+        shell: bash
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          echo "$ImageOS $ImageVersion"
+          uname -sm
+          python3 -B -c 'import os,shutil; paths=[".",os.environ["RUNNER_TEMP"],os.environ["RUNNER_TOOL_CACHE"]]; free=[shutil.disk_usage(p).free for p in paths]; print(free); raise SystemExit(int(min(free)<10000000000))'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Attribute native storage and time full file and directory sync
+        run: |
+          python3 -B scripts/disk6.py
+          python3 -B scripts/test_cycle6.py -v
+          go test -count=3 -run 'Test(StalledOwnerReceiptBarrier|BothFollowersStalled)$' ./internal/consensus
   prior_bytes:
     if: contains(github.event.head_commit.message, '[first6]')
     runs-on: ubuntu-24.04
