@@ -35,7 +35,7 @@ func TestNetworkPersistedFormat(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tick == 0 {
-				tick = 100
+				tick = 50
 			}
 			if got.Packed != want || got.Extended || got.TickMS != uint64(tick) {
 				t.Fatalf("wrong persisted mode %t or tick %d", got.Packed, got.TickMS)

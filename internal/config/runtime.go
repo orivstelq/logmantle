@@ -86,7 +86,7 @@ func (c Config) Node() (Runtime, error) {
 		return Runtime{}, errors.New("operator listener must be a separate loopback IP:port")
 	}
 	if r.TickMS == 0 {
-		r.TickMS = 100
+		r.TickMS = 50
 	}
 	if r.PeerTimeoutMS == 0 {
 		r.PeerTimeoutMS = 500
