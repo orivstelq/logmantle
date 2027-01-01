@@ -1,5 +1,15 @@
 # Logmantle
 
+## Development branch
+
+This checkout builds an unreleased v2 engine. Read the [engine contract](docs/V2-ENGINE.md)
+before initializing voters or moving data. A v1 group needs a verified
+offline import into a new identity. Keep the original voters fenced.
+See [qualification](docs/V2-QUALIFICATION.md) for test coverage and open
+performance objectives.
+
+## Released v1.0.0
+
 Logmantle stores one ordered event stream on three fixed Raft
 voters. Append binary events, fetch committed pages and record
 how far a consumer has processed. The log is bounded at 32 MiB

@@ -1,5 +1,15 @@
 # Operator guide
 
+## Version 2 operations
+
+Check [startup and probes](V2-ENGINE.md#transfer-and-operator-signals)
+before routing requests. A failed /readyz with successful /read-readyz
+permits receipt reconciliation while writes face pressure. Check retained
+bytes, offsets, WAL usage, owner health and voter progress. Failing read
+probes can indicate an election, lost quorum or a stalled owner. Do not
+initialize replacement voters to clear a probe. Follow the [backup and
+restore procedure](V2-ENGINE.md#backup-upgrade-and-rollback).
+
 ## Provision and start
 
 Decide the cluster identifier, voter IDs, literal IP endpoints and storage paths before initialization. Use distinct peer and stream authorities. See the [configuration reference](CONFIGURATION.md) for required certificate identities. Each voter must use a directory on a local filesystem with reliable synchronization and locking.

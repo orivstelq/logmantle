@@ -1,5 +1,24 @@
 # Threat and failure model
 
+## Version 2 trust boundaries
+
+Peer and client authorities remain separate. Every trusted voter can
+participate in Raft and send a snapshot. Transport authentication binds
+cluster, sender and recipient. Voters validate the declared snapshot
+point, data digest and fixed membership. A compromised voter is outside
+the crash fault model. A compromised operator can export retained events
+and irreversibly shrink the readable window. Client principal reuse also
+grants access to that principal's receipt and checkpoint namespace.
+
+Retention changes visibility. Old data can persist in staged files, backups,
+freed blocks and logs until independently reclaimed. A producer digest
+can reveal guesses about a low-entropy payload. Protect images and data
+directories accordingly. Neither image integrity nor distinct cluster IDs
+prevent simultaneous writers to two independent groups. Operators own
+source fencing, backup freshness and trust root isolation.
+
+## Common assumptions and v1 limits
+
 A node process owns its data directory and trusts the host, kernel and local storage implementation. Multiple processes sharing one directory are unsupported. Files and directories use owner-only permissions when created. The deployment boundary must prevent untrusted users from replacing data-directory components or access credentials.
 
 Raft assumes crash faults and may face loss, delay, reordering and duplication of messages. Peers are trusted group participants. Peer transport authenticates the expected voter through mutual TLS. A peer holding valid cluster credentials can misbehave beyond the crash-fault model. CRC32C detects accidental corruption, with a finite collision probability, and provides no authenticity.

@@ -1,5 +1,11 @@
 # Move a stopped cluster
 
+For v2 use the [upgrade, restore and rollback procedure](V2-ENGINE.md#backup-upgrade-and-rollback).
+A voter with intact storage can rejoin its original group. A voter that
+lost its disk cannot be safely reinitialized under its former identity.
+Version 2 also supports a live leader backup. The historical offline
+instructions below describe the v1 image and limits.
+
 Use this procedure for a planned migration or to restore a previously verified offline backup after loss of the original group. A backup needs all three original voter directories at the same committed boundary. Keep the image, its separately recorded SHA-256 and appropriate access controls in your backup system. Only the native Linux and macOS implementations support exclusive publication.
 
 ## Take a backup

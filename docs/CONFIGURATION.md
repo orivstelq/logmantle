@@ -1,5 +1,9 @@
 # Configuration reference
 
+See the [v2 settings](V2-ENGINE.md#operation-and-limits) for byte caps and
+automatic compaction thresholds. Retention is a replicated operation.
+Do not set a retention clock or policy in a local configuration file.
+
 The input is strict TOML, limited to 16 KiB. Unknown keys are rejected. The identity fields are required. The runtime section is required to initialize or run a voter. Paths are interpreted relative to the process working directory unless absolute.
 
 | Setting | Requirement or default |
@@ -10,7 +14,9 @@ The input is strict TOML, limited to 16 KiB. Unknown keys are rejected. The iden
 | `runtime.peer_listen` | Literal IP:port for inbound peer traffic |
 | `runtime.peers` | Exactly three distinct voter IDs and literal dial addresses |
 | `runtime.peer_tls` | Required `ca`, `cert`, `key` file paths |
-| `runtime.append_batch_size` | Default 1, integer from 1 to 8 |
+| `runtime.append_batch_size` | Default 1, integer from 1 to 64 in v2, 1 to 8 in v1 |
+| `runtime.snapshot_entries` | V2 only. Omit or set zero for 4,096, otherwise 1 through 16,384 |
+| `runtime.operator_principal` | V2 only. Exact stream identity for export and policy changes. Omit to disable |
 | `runtime.tick_ms` | Default 100, range 20 to 1,000 |
 | `runtime.peer_timeout_ms` | Default 500, range 50 to 3,000 |
 | `runtime.peer_queue` | Default 16, range 1 to 64 packets |

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased v2.0.0
+
+* Add quorum receipt lookup and separate read and mutation readiness.
+* Publish a compacted Raft prefix with retained events, producer state and
+  checkpoints. Stream snapshots to lagging voters over peer mTLS.
+* Add operator-controlled count and byte retention, online export and
+  offline import into a fresh group. Default retention preserves events.
+* Require [offline migration](docs/V2-ENGINE.md#backup-upgrade-and-rollback)
+  from v1 storage. Mixed-version voter groups are unsupported.
+
 ## v1.0.0
 
 - Added an isolated native demo, authenticated local console and recorded failure playback.

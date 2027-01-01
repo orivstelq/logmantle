@@ -1,5 +1,10 @@
 # Logmantle interface · revision 1
 
+For v2 engine architecture see [ADR 0010](docs/adr/0010-snapshot-authority.md)
+and [publication, transfer and recovery](docs/V2-ENGINE.md). The revision 1
+interface below describes the released console. A v2 operator should use
+the CLI or SDK for retention, receipt reconciliation and image export.
+
 Approved by the owner. This document covers the local
 read-only console, public overview and recorded demo.
 

@@ -1,4 +1,23 @@
-# Logmantle v1.0.0 specification
+# Logmantle specification
+
+## Version 2 development contract
+
+The [v2 contract](docs/V2-ENGINE.md) is normative for this branch. Its
+storage, recovery, authorization, capacity, retention, transport and
+receipt rules supersede conflicting v1 rules below. The existing four
+public stream RPCs and their field numbers MUST remain compatible.
+Voters MUST run the same engine generation. Any migration MUST use
+a fresh fenced identity. A normal open MUST reject a legacy voter.
+
+State MUST be reconstructible from the selected applied image and the
+committed WAL suffix. The first readable application offset and the
+first available Raft index advance independently. Only a replicated
+retention decision can remove a previously readable event. A read of
+an expired offset MUST expose the boundary. No caller may infer an
+append failed from a missing receipt alone. See [invariants](INVARIANTS.md)
+and the [verification map](docs/V2-QUALIFICATION.md).
+
+## Logmantle v1.0.0 specification
 
 Logmantle targets a static three-node Raft group for one event partition. The v1.0.0 source, archive and image builds report v1.0.0 at the release revision. Cluster identifiers contain 1 to 64 lowercase ASCII letters, digits or hyphens. Each node has a stable ID in the set {1, 2, 3}. A storage directory belongs to exactly one node and cluster.
 

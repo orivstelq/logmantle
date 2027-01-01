@@ -1,5 +1,9 @@
 # Correctness invariants
 
+The [v2 verification map](docs/V2-QUALIFICATION.md) connects INV-20
+through INV-25 with code and tests. The original prefix rules apply to
+the image and committed suffix together after a v2 compaction.
+
 | ID | Requirement | Status and evidence |
 | --- | --- | --- |
 | INV-01 | Append success implies quorum durability, commitment and application. | Verified by TestBootstrapElectionReplicationAndRead, TestFollowerSyncFailureDoesNotReleaseReplicationAck and TestCommittedCrashBoundaries. |

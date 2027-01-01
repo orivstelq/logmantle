@@ -1,5 +1,10 @@
 # Candidate benchmarks
 
+The v2 harness adds the matrix and turnover workloads. Follow the
+[Cycle 1 method](V2-QUALIFICATION.md#native-measurement-method) to
+repeat the runs. The historical measurements below retain their original
+workload definitions.
+
 ## December 11 offline recovery development build
 
 Paired runs used the released v0.1.0 executable and the x/net-fixed v0.2.0 development executable. Both used the same machine, three processes, TCP loopback, mTLS, APFS and synchronous durable acknowledgement. The Go benchmark driver was 1.27.5. Each cell uses 128 operations per workload. One full run per binary provides no estimate of run-to-run variance. Build and test activity overlapped portions of the development run. Do not infer a causal speed change from these observations. The Go process storage microbenchmarks run in the driver and are distinct from the per-binary cluster comparisons.
