@@ -105,6 +105,12 @@ func TestProcessStreamLifecycleAndMetrics(t *testing.T) {
 		t.Helper()
 		data, err := processCommand(t, cmdArgs...).CombinedOutput()
 		if err != nil {
+			for id := uint64(1); id <= 3; id++ {
+				if nodes[id] != nil {
+					s := readStatus(id)
+					t.Logf("voter=%d term=%d leader=%d commit=%d applied=%d tick_ms=%d tick_delay_ns=%d", id, s.Term, s.Leader, s.Commit, s.Applied, s.Diagnostics.TickMS, s.Diagnostics.TickDelayNS)
+				}
+			}
 			t.Fatalf("CLI %v failed: %v %s", cmdArgs[:1], err, data)
 		}
 		return data

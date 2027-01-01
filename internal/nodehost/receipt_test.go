@@ -26,7 +26,7 @@ func TestNetworkReceiptAtCapacity(t *testing.T) {
 		if err := Initialize(cfg); err != nil {
 			t.Fatal(err)
 		}
-		disk, err := storage.OpenExisting(cfg.Runtime.DataDir, storage.Options{Identity: cfg.Identity()})
+		disk, err := storage.OpenExisting(cfg.Runtime.DataDir, storage.Options{Identity: cfg.Identity(), V2: true, FollowPacked: true})
 		if err != nil {
 			t.Fatal(err)
 		}
