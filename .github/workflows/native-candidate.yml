@@ -44,6 +44,22 @@ jobs:
           python3 -B scripts/test_qualification_guard.py -v
           python3 -B scripts/test_candidate.py -v
           go test -count=1 ./internal/storage ./internal/consensus ./tools/benchmark
+      - name: Check active format against the pinned Cycle 4 voter
+        if: contains(github.event.head_commit.message, '[manifest]')
+        run: |
+          python3 -B - <<'PY'
+          import runpy, sys, tempfile
+          from pathlib import Path
+          sys.path.insert(0, "scripts")
+          suite = runpy.run_path("scripts/hosted-matrix.py")
+          with tempfile.TemporaryDirectory() as work:
+              root = Path(work)
+              suite["build"](root)
+              for arm in ("c4", "c5"):
+                  for mode in ("short", "paired"):
+                      row = suite["run"](root, 1024, 4, (f"check-{mode}-{arm}", "c5", arm, mode))
+                      suite["require"](row["state"] == "completed" and row["public_raw"], "format check")
+          PY
       - name: Verify allocation and lease boundaries
         run: |
           python3 -B scripts/allocation-control.py

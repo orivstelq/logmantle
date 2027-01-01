@@ -108,6 +108,40 @@ func (w *rangeWitness) OpenFile(name string, flags int, mode os.FileMode) (stora
 	return w.OSFS.OpenFile(name, flags, mode)
 }
 
+func TestDensePackedGeneration(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "voter")
+	startPacked(t, dir, nil)
+	if gen, err := storage.DensePackedGeneration(dir, "test", 1); err != nil || gen == 0 {
+		t.Fatal(gen, err)
+	}
+	reject := func(cluster string, id uint64) {
+		t.Helper()
+		if _, err := storage.DensePackedGeneration(dir, cluster, id); err == nil {
+			t.Fatal("unexpected format or identity accepted")
+		}
+	}
+	reject("other", 1)
+	reject("test", 2)
+	path := filepath.Join(dir, "manifest.lm")
+	buf, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf[len(buf)-1] ^= 1
+	if err := os.WriteFile(path, buf, 0600); err != nil {
+		t.Fatal(err)
+	}
+	reject("test", 1)
+	for _, extended := range []bool{false, true} {
+		dir = filepath.Join(t.TempDir(), "voter")
+		_, err := storage.Open(dir, storage.Options{V2: true, Packed: extended, Extended: extended, Identity: config.Config{ClusterID: "test", NodeID: 1}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reject("test", 1)
+	}
+}
+
 func TestPackedReuseRequiresFreshRead(t *testing.T) {
 	for _, action := range []string{"same", "changed", "damaged"} {
 		t.Run(action, func(t *testing.T) {

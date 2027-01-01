@@ -154,3 +154,22 @@ audit verified 95 timing and 120 paired records on each of 053e7b4 and
 4162095. Both older hour jobs were still running. Repeat the independent
 retrieval after they finish. Check the build pair, run identity, ordered
 start and terminal states, digest and original plan for timing evidence.
+
+## Comparator status compatibility
+
+The [1 KiB four-producer shard](https://github.com/orivstelq/logmantle/actions/runs/53132253878/job/164531224110)
+on d6cb103 returned nonzero for all ten Cycle 4 short and paired trials
+after their writes completed. Cycle 4 accepts the explicit packed
+setting but its status schema predates the packed bit. Reading a missing
+field as false invalidated the trial. Earlier drivers combined the
+requested setting with the status bit, which is insufficient proof.
+Keep all affected results invalid.
+
+For each packed comparison, read the published manifest at both
+boundaries outside the timed interval. Use the existing bounded reader
+and production decoder to verify its checksum, dense nonextended format,
+cluster and node identity. Require a positive generation that advances
+on each voter. Do not open a second writer. Keep the actual status
+checks on Cycle 5. Keep all timed work, syncs, commands, caps and the
+older immutable binaries unchanged. Check the two arms directly before
+the new full run. Never count the smoke check in the matrix.

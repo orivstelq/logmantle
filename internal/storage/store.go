@@ -200,6 +200,25 @@ func inspect(dir string, filesystem FS) (*Store, Report, error) {
 	return s, report, err
 }
 
+// DensePackedGeneration reads only the atomically published manifest.
+// It validates the complete LMM5 encoding, checksum and voter identity.
+// It does not open a writer or verify the files referenced by the manifest.
+func DensePackedGeneration(dir, cluster string, voter uint64) (uint64, error) {
+	data, err := newStore(dir, nil).readFile(manifestName, maxManifestBytes)
+	if err != nil {
+		return 0, err
+	}
+	m, err := decodeManifest(data)
+	if err != nil {
+		return 0, err
+	}
+	if !m.dense || !m.packed || m.extended || m.identity.ClusterID != cluster ||
+		m.identity.NodeID != voter || m.generation == 0 {
+		return 0, errors.New("unexpected packed manifest")
+	}
+	return m.generation, nil
+}
+
 func newStore(dir string, filesystem FS) *Store {
 	if filesystem == nil {
 		filesystem = OSFS{}

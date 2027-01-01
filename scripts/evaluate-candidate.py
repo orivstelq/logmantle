@@ -95,6 +95,8 @@ def verify_cell(key, t, row, candidate, tree):
     if not key.startswith(("original-", "matched-")):
         packed = revision in (candidate, matrix["sources"]["c4"][0])
         require(t["PackedSnapshots"] is packed, "wrong storage mode")
+        if packed and expected[0] in ("short", "paired"):
+            matrix["packed_generations"](t)
         require(t.get("Supplement", False) is key.startswith("supplement-"), "wrong budget")
     require(row["source"] == revision and row["tree"] == root, "stale comparator")
     require((t["Mode"], t["Size"], t["Producers"], t["Phase"], t["Batch"],

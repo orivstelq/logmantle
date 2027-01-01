@@ -68,6 +68,15 @@ def schedule(size, workers):
                 yield f"{study}-{prefix}-{rep}-{arm}", driver, arm, mode
 
 
+def packed_generations(t):
+    observations = t["ManifestGenerations"]
+    require(len(observations) == 2 and all(len(row) == 3 for row in observations),
+            "missing manifests")
+    for first, last in zip(*observations):
+        require(type(first) is int and type(last) is int and 0 < first < last,
+                "stale packed generation")
+
+
 def run(root, size, workers, cell):
     label, driver, arm, mode = cell
     output = root/(label+".json")
@@ -105,6 +114,8 @@ def run(root, size, workers, cell):
                 and not t["Missed"] and t["Syncs"] > 0, "unsuccessful trial")
         supplemental = label.startswith("supplement-")
         if driver == "c5":
+            if arm in ("c4", "c5"):
+                packed_generations(t)
             if arm == "c5":
                 require(all(v["Diagnostics"]["Packed"] and v["Diagnostics"]["TickMS"] == 60
                             and not v["Diagnostics"]["Extended"] for v in t["After"]["Status"]),

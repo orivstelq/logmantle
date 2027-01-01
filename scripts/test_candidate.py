@@ -10,6 +10,14 @@ audit = gate["check"]
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_packed_generations(self):
+        verify = gate["matrix"]["packed_generations"]
+        verify(dict(ManifestGenerations=[[5, 9, 3], [90, 40, 88]]))
+        for row in ([], [[0]*3, [2]*3], [[1]*3, [2, 1, 3]], [[1]*3, [2, 3]],
+                    [[1]*3, [True]*3], [[1]*3, [2]*3, [3]*3]):
+            with self.assertRaises(ValueError):
+                verify(dict(ManifestGenerations=row))
+
     def test_log_identity(self):
         read = runpy.run_path("scripts/retrieve-public.py")
         identity = read["timing_identity"]

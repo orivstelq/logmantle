@@ -19,6 +19,7 @@ import (
 
 	"github.com/orivstelq/logmantle/internal/consensus"
 	"github.com/orivstelq/logmantle/internal/demokit"
+	"github.com/orivstelq/logmantle/internal/storage"
 	"github.com/orivstelq/logmantle/internal/streamclient"
 	"github.com/orivstelq/logmantle/internal/wire"
 	"google.golang.org/grpc/status"
@@ -63,6 +64,8 @@ type failure struct {
 
 // No event data, credentials, addresses or storage paths enter the result.
 type trialResult struct {
+	ManifestGenerations [2][3]uint64
+
 	Reconciliation []observation
 
 	ProbeCode       uint32
@@ -490,6 +493,20 @@ func consistentReceipt(receipts [3]uint64) uint64 {
 	return confirmed
 }
 
+func (t *trialResult) observePacked(dir string, point int) error {
+	for i := range t.ManifestGenerations[point] {
+		gen, err := storage.DensePackedGeneration(filepath.Join(dir, fmt.Sprint(i+1), "data"), benchCluster, uint64(i+1))
+		if err != nil {
+			return err
+		}
+		if point == 1 && gen <= t.ManifestGenerations[0][i] {
+			return errors.New("packed generation did not advance")
+		}
+		t.ManifestGenerations[point][i] = gen
+	}
+	return nil
+}
+
 func qualification(binary string, batch int) (t trialResult, err error) {
 	if *controlBytes && (*trialMode != "large" && *trialMode != "window" || *extendedTrial) {
 		return t, errors.New("payload control requires the large or original window workload")
@@ -701,6 +718,15 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 	}
 	// Record the observed format even on a failed foreground append.
 	t.PackedSnapshots = t.Before.Status[0].Diagnostics.Packed
+	// The Cycle 4 status schema has no packed bit. For both packed
+	// comparison arms verify all three manifests outside measurement.
+	comparePacked := (t.Mode == "short" || t.Mode == "paired") && (*packedTrial || t.PackedSnapshots)
+	if comparePacked {
+		if err := t.observePacked(dir, 0); err != nil {
+			return t, err
+		}
+		t.PackedSnapshots = true
+	}
 	// Keep headroom for the bounded v1 WAL and the v2 event limit.
 	// A capacity stop never qualifies as a 30 second or 2048 call cell.
 	if t.Mode == "paired" && t.Size >= 16384 {
@@ -775,7 +801,12 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 			return t, errors.New("missing periodic status")
 		}
 	}
-	if (*packedTrial && !t.PackedSnapshots) || t.PackedSnapshots != t.After.Status[0].Diagnostics.Packed {
+	if comparePacked {
+		if err := t.observePacked(dir, 1); err != nil {
+			return t, err
+		}
+	}
+	if (*packedTrial && !t.PackedSnapshots) || t.Before.Status[0].Diagnostics.Packed != t.After.Status[0].Diagnostics.Packed {
 		return t, errors.New("unexpected storage mode")
 	}
 	for i, v := range t.After.Status {
