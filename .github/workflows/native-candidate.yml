@@ -430,9 +430,92 @@ jobs:
           sha256sum "$work/observations.json"
           python3 -B scripts/endurance-check.py "$work/observations.json"
           exit "$status"
+  previous:
+    if: contains(github.event.head_commit.message, '[inspect]')
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Admit checkout and pinned toolchain
+        shell: bash
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          echo "$ImageOS $ImageVersion"
+          uname -sm
+          python3 -B -c 'import os,shutil; paths=[".",os.environ["RUNNER_TEMP"],os.environ["RUNNER_TOOL_CACHE"]]; free=[shutil.disk_usage(p).free for p in paths]; print(free); raise SystemExit(int(min(free)<10000000000))'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Check public records independently on a fresh runner
+        env:
+          LOG_READER: ${{ github.token }}
+        run: python3 -B scripts/retrieve-public.py --previous
+  log_audit:
+    if: always() && contains(github.event.head_commit.message, '[endurance]')
+    needs: [timing, diagnostics, endurance]
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Admit checkout and pinned toolchain
+        shell: bash
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          echo "$ImageOS $ImageVersion"
+          uname -sm
+          python3 -B -c 'import os,shutil; paths=[".",os.environ["RUNNER_TEMP"],os.environ["RUNNER_TOOL_CACHE"]]; free=[shutil.disk_usage(p).free for p in paths]; print(free); raise SystemExit(int(min(free)<10000000000))'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Check public records independently on a fresh runner
+        env:
+          LOG_READER: ${{ github.token }}
+        run: python3 -B scripts/retrieve-public.py
+  archive_audit:
+    if: always() && contains(github.event.head_commit.message, '[archive-audit]')
+    needs: [endurance]
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Admit checkout and pinned toolchain
+        shell: bash
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          echo "$ImageOS $ImageVersion"
+          uname -sm
+          python3 -B -c 'import os,shutil; paths=[".",os.environ["RUNNER_TEMP"],os.environ["RUNNER_TOOL_CACHE"]]; free=[shutil.disk_usage(p).free for p in paths]; print(free); raise SystemExit(int(min(free)<10000000000))'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Check public records independently on a fresh runner
+        env:
+          LOG_READER: ${{ github.token }}
+        run: python3 -B scripts/retrieve-public.py --archive
   disposition:
     if: always()
-    needs: [investigation, verify, darwin, formats, windows, extended, timing, compatibility, endurance, comparisons, diagnostics]
+    needs: [log_audit, investigation, verify, darwin, formats, windows, extended, timing, compatibility, endurance, comparisons, diagnostics]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

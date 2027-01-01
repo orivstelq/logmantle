@@ -15,7 +15,7 @@ base = Path(__file__).resolve().parent
 check = runpy.run_path(str(base/"audit-trials.py"))
 matrix = runpy.run_path(str(base/"hosted-matrix.py"))
 require, number = check["require"], check["number"]
-jobs = {"investigation", "verify", "darwin", "formats", "windows", "extended", "timing", "compatibility", "endurance", "comparisons", "diagnostics"}
+jobs = {"log_audit", "investigation", "verify", "darwin", "formats", "windows", "extended", "timing", "compatibility", "endurance", "comparisons", "diagnostics"}
 traits = dict(os="Darwin", arch="arm64", toolchain="go1.27.5", procs=3,
               quiet=True, ac=True, thermal="nominal", native=True,
               voters=3, fresh=True, loopback=True, mtls=True, slots=8, deadline_ms=3000,
