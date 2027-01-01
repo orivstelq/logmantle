@@ -94,6 +94,16 @@ func (g *trialGroup) trialPayload(worker, seq int) []byte {
 	return out
 }
 
+// Reuse the fixed, immutable producer names across calls. Payloads,
+// sequence numbers, deadlines and owner-to-channel assignment do not change.
+var trialNames = func() [73]string {
+	var names [73]string
+	for worker := range names {
+		names[worker] = fmt.Sprintf("producer-%d", worker)
+	}
+	return names
+}()
+
 var errSlotClosed = errors.New("slot closed before RPC")
 
 func (g *trialGroup) issue(w, seq int, origin time.Time) (attempt, error) {
@@ -103,7 +113,7 @@ func (g *trialGroup) issue(w, seq int, origin time.Time) (attempt, error) {
 func (g *trialGroup) issueBefore(w, seq int, origin time.Time, latestNS int64) (attempt, error) {
 	ctx, cancel := context.WithTimeout(g.ctx, 3*time.Second)
 	defer cancel()
-	req := &wire.AppendRequest{Producer: fmt.Sprintf("producer-%d", w), Sequence: uint64(seq), Payload: g.trialPayload(w, seq)}
+	req := &wire.AppendRequest{Producer: trialNames[w], Sequence: uint64(seq), Payload: g.trialPayload(w, seq)}
 	a := attempt{Worker: w, Sequence: seq, Channel: w % len(g.clients), StartNS: time.Since(origin).Nanoseconds()}
 	// Building a request and acquiring a deadline may itself cross
 	// the slot boundary. Reject locally before calling the client.

@@ -56,16 +56,16 @@ export LOGMANTLE_BINARY=$(echo "$root"/clean/*/logmantle)
 )
 go build -trimpath -buildvcs=false -o "$root/driver" ./tools/benchmark
 shasum -a 256 "$root/driver" "$LOGMANTLE_BINARY"
-"$root/driver" -binary "$LOGMANTLE_BINARY" -trial short -size 1024 -producers 1 -append-batch-size 1 > "$root/extracted.json"
+"$root/driver" -binary "$LOGMANTLE_BINARY" -trial short -size 1024 -producers 1 > "$root/extracted.json"
 python3 -B - "$root/extracted.json" <<'PY'
 import json, sys
 from pathlib import Path
 sys.path.insert(0, "scripts")
 from trial_evidence import emit
 t = json.loads(Path(sys.argv[1]).read_bytes())
-if (t["Success"] != 128 or t["Failed"] or t["InvalidOffsets"] or t["Batch"] != 1
+if (t["Success"] != 128 or t["Failed"] or t["InvalidOffsets"] or t["Batch"] != 8 or not t["DefaultBatch"]
         or len(t["After"]["Status"]) != 3 or any(
-            v["Diagnostics"]["TickMS"] != 60 or not v["Diagnostics"]["Packed"]
+            v["Diagnostics"]["AppendLimit"] != 8 or v["Diagnostics"]["TickMS"] != 60 or not v["Diagnostics"]["Packed"]
             or v["Diagnostics"]["Extended"] for v in t["After"]["Status"])):
     raise ValueError("extracted production defaults")
 if not emit("extracted", sys.argv[1]):

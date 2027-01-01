@@ -1,11 +1,19 @@
 package consensus
 
 import (
+	"github.com/orivstelq/logmantle/internal/limits"
 	"github.com/orivstelq/logmantle/internal/storage"
 )
 
+// These are byte positions within one verified image, never Raft
+// indexes. Both image ceilings must fit even after a future limit change.
+const (
+	_ uint32 = limits.SnapshotBytes
+	_ uint32 = limits.ExtendedImage
+)
+
 type payloadRange struct {
-	start, size int
+	start, size uint32
 }
 
 type payloadIndex struct {
@@ -17,7 +25,7 @@ type payloadIndex struct {
 func (s *streamState) payloadSize(event Event) int {
 	if s.backing != nil {
 		if loc, ok := s.backing.locations[event.Index]; ok {
-			return loc.size
+			return int(loc.size)
 		}
 	}
 	return len(event.Payload)
@@ -27,7 +35,7 @@ func (s *streamState) payload(event Event) ([]byte, error) {
 	if s.backing != nil {
 		if loc, ok := s.backing.locations[event.Index]; ok {
 			data := make([]byte, loc.size)
-			if err := s.backing.disk.ReadPacked(s.backing.index, loc.start, data); err != nil {
+			if err := s.backing.disk.ReadPacked(s.backing.index, int(loc.start), data); err != nil {
 				return nil, err
 			}
 			return data, nil
@@ -47,7 +55,7 @@ func (n *Node) movePayloads(index uint64) {
 	pos := imageHeader(n.options.Identity.ClusterID)
 	for i, e := range s.events {
 		size := s.payloadSize(e)
-		p.locations[e.Index] = payloadRange{start: pos + 16, size: size}
+		p.locations[e.Index] = payloadRange{start: uint32(pos + 16), size: uint32(size)}
 		pos += 16 + size
 		s.events[i].Payload = ""
 	}

@@ -81,7 +81,7 @@ func decodeRanges(r io.Reader, size int, keep *[][32]byte) (image, error) {
 		if bad || n > MaxEventBytes || e.Index <= prev || e.Index > im.index || e.Index < offset+3 || s.bytes+int(n) > limits.ExtendedRetention {
 			return im, errImage
 		}
-		s.backing.locations[e.Index] = payloadRange{body - int(left.N), int(n)}
+		s.backing.locations[e.Index] = payloadRange{uint32(body - int(left.N)), uint32(n)}
 		s.bytes += int(n)
 		digests[offset-first] = sha256.Sum256(take(n))
 		if bad {

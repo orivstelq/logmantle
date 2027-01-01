@@ -23,7 +23,7 @@ advances a successfully processed Ready exactly once. A failed durability
 step fences that voter. Reopen the existing store after addressing the error.
 
 Use the existing strict TOML runtime settings. These optional settings
-illustrate a larger batch limit, an earlier snapshot and a privileged
+illustrate an explicit batch limit, an earlier snapshot and a privileged
 certificate principal. Change the principal to match your own credentials.
 
 ```toml
@@ -35,7 +35,7 @@ operator_principal = "maintenance"
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| append_batch_size | 1 | Integer 1 through 64. Only requests already queued on the owner turn qualify. A read or checkpoint drains preceding appends. Encoded command budgets split groups at 256 KiB. |
+| append_batch_size | 8 | Integer 1 through 64. Only requests already queued on the owner turn qualify. A read or checkpoint drains preceding appends. Encoded command budgets split groups at 256 KiB. |
 | snapshot_entries | 0 | Zero selects 4,096. Explicit thresholds from 1 through 16,384 count applied entries since the last snapshot. The owner can also trigger at 8 MiB of WAL or 384 files. |
 | operator_principal | empty | Empty disables online export and policy changes. Configure one exact stream certificate principal identically on all voters. |
 

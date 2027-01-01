@@ -136,8 +136,8 @@ func (s *streamState) emitImage(cluster string, index, term uint64, read storage
 			}
 			put(uint64(loc.size))
 			start := len(data)
-			data = data[:start+loc.size]
-			if err := read(s.backing.index, loc.start, data[start:]); err != nil {
+			data = data[:start+int(loc.size)]
+			if err := read(s.backing.index, int(loc.start), data[start:]); err != nil {
 				return err
 			}
 		} else {

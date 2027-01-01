@@ -14,7 +14,7 @@ The input is strict TOML, limited to 16 KiB. Unknown keys are rejected. The iden
 | `runtime.peer_listen` | Literal IP:port for inbound peer traffic |
 | `runtime.peers` | Exactly three distinct voter IDs and literal dial addresses |
 | `runtime.peer_tls` | Required `ca`, `cert`, `key` file paths |
-| `runtime.append_batch_size` | Default 1, integer from 1 to 64 in v2, 1 to 8 in v1 |
+| `runtime.append_batch_size` | Default 8 in v2, range 1 to 64. Default 1 in v1, range 1 to 8. |
 | `runtime.snapshot_entries` | V2 only. Omit or set zero for 4,096, otherwise 1 through 16,384 |
 | `runtime.packed_snapshots` | Omit for packed initialization and automatic recognition of existing nonextended v2 formats. Explicit false initializes inline. A conflicting setting prevents startup. |
 | `runtime.extended_window` | Default false. Requires explicit packed snapshots and identical mode on all voters. |
@@ -28,7 +28,7 @@ The input is strict TOML, limited to 16 KiB. Unknown keys are rejected. The iden
 | `runtime.client_connections` | Default 8 when enabled, range 1 to 16 |
 | `runtime.operator_listen` | Loopback IP:port, default 127.0.0.1:7900 plus the voter ID |
 
-To opt in for burst traffic, add `append_batch_size = 8` under `[runtime]` on each voter. The owner takes at most that many consecutive appends already in the queue. It never waits for a batch to fill. Reads and checkpoint writes end a batch. Each append keeps its own deadline and result. Set the value to 1 or omit it to drain after each append. The setting takes effect at startup and does not change stored data.
+To pin the v2 default, add `append_batch_size = 8` under `[runtime]` on each voter. The owner takes at most that many consecutive appends already in the queue. It never waits for a batch to fill. Reads and checkpoint writes end a batch. Each append keeps its own deadline and result. Set the value to 1 to drain after each append. The setting takes effect at startup and does not change stored data.
 
 The peer and client authorities must use separate keys. TLS key files must be private regular files. The certificate namespace uses the lowercase hex SHA-256 of the cluster identifier split into two 32-character DNS labels followed by `.logmantle.invalid`.
 

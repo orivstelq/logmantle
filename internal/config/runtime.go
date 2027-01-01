@@ -71,7 +71,7 @@ func (c Config) Node() (Runtime, error) {
 		return Runtime{}, errors.New("invalid operator_principal")
 	}
 	if r.AppendBatchSize == nil {
-		r.AppendBatchSize = new(1)
+		r.AppendBatchSize = new(8)
 	}
 	if *r.AppendBatchSize < 1 || *r.AppendBatchSize > MaxAppendBatchSize {
 		return Runtime{}, fmt.Errorf("runtime.append_batch_size must be between 1 and %d", MaxAppendBatchSize)

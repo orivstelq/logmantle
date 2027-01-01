@@ -18,7 +18,7 @@ def commands():
         yield "paired", 16384, n, 8, 0, ["-paired-6"]
     for mode, workers, rate in (("paired", 1, 0), ("paired", 16, 0),
                                 ("scheduled", 16, 400), ("steady-kill", 16, 11)):
-        for batch in ((0, 8, 16, 64) if workers == 1 or rate else (64, 16, 8, 0)):
+        for batch in ((1, 0, 16, 64) if workers == 1 or rate else (64, 16, 0, 1)):
             yield mode, 1024, workers, batch, rate, []
     yield "scheduled", 1024, 16, 8, 400, ["-scheduled-minute"]
 
@@ -55,7 +55,7 @@ def main():
                 lat = sorted(t["LatencyNS"])
                 before = t["Before"]["Status"]
                 after = t["After"]["Status"]
-                require(all(v["Diagnostics"]["AppendLimit"] == (batch or 1)
+                require(all(v["Diagnostics"]["AppendLimit"] == (batch or 8)
                             for v in before+after), "append limit")
                 def delta(k):
                     return sum(b["Diagnostics"][k]-a["Diagnostics"][k]

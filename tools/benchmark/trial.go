@@ -71,6 +71,8 @@ type failure struct {
 type trialResult struct {
 	ManifestGenerations [2][3]uint64
 
+	Converged observation
+
 	Reconciliation []observation
 
 	ProbeCode       uint32
@@ -411,7 +413,34 @@ func (g *trialGroup) kill(t *trialResult) error {
 				return errors.New("inconsistent probe retry")
 			}
 			t.RetryOffset, t.RetryDuplicate = retry.Offset, retry.Duplicate
-			return nil
+			// Keep the measured recovery endpoints above. After the probe
+			// retry, require both survivors to apply the exact final tail.
+			deadline := time.Now().Add(3 * time.Second)
+			for time.Now().Before(deadline) {
+				o := g.observe(killed)
+				t.Converged = o
+				if len(o.Errors) != 0 {
+					return errors.New("failed final survivor observation")
+				}
+				count := 0
+				var applied uint64
+				for i, peer := range o.Status {
+					if uint64(i+1) == killed {
+						continue
+					}
+					if peer.ID == uint64(i+1) && peer.Term == v.Term && peer.Leader == v.ID &&
+						peer.Applied == peer.Commit && (applied == 0 || applied == peer.Applied) &&
+						peer.Events == max(r.Offset, expected) && peer.Pending == 0 {
+						applied = peer.Applied
+						count++
+					}
+				}
+				if count == 2 {
+					return nil
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			return errors.New("survivors did not converge")
 		}
 		time.Sleep(12 * time.Millisecond)
 	}
@@ -530,8 +559,8 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 		return t, errors.New("supplement requires 16 KiB paired mode")
 	}
 	t.VariedPayload = *controlBytes
-	if *extendedTrial && (!*packedTrial || *trialMode != "window" || (*windowMiB != 64 && *windowMiB != 128) || *trialSize != 16384 || *trialWorkers != 64 || batch != 64) {
-		return t, errors.New("extended windows require packed storage, 64 or 128 MiB, 16 KiB events, 64 producers and batch 64")
+	if *extendedTrial && (!*packedTrial || *trialMode != "window" || (*windowMiB != 64 && *windowMiB != 128) || *trialSize != 16384 || *trialWorkers != 64 || !omitBatch && batch != 64) {
+		return t, errors.New("extended windows require packed storage, 64 or 128 MiB, 16 KiB events, 64 producers and default grouping or batch 64")
 	}
 	if *inlineMode && *packedTrial {
 		return t, errors.New("conflicting storage modes")
