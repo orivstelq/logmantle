@@ -58,7 +58,7 @@ func TestPackedRetainsOnlyLiveRanges(t *testing.T) {
 	if n := after.Written.Snapshot - before.Written.Snapshot; n != 32+68+3*56 {
 		t.Fatal("unexpected descriptor or payload charge", n)
 	}
-	if first.Data[0]+1 != snap.Data[0] || after.ReclaimedBytes-before.ReclaimedBytes >= 8192 {
+	if first.Data[0]+1 != snap.Data[0] || after.Lifecycle.ReclaimedBytes-before.Lifecycle.ReclaimedBytes >= 8192 {
 		t.Fatal("pinned data changed or shared range counted as reclaimed")
 	}
 	legacy := opts
