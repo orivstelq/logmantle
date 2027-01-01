@@ -13,10 +13,20 @@ import (
 	"github.com/orivstelq/logmantle/internal/storage/faultfs"
 )
 
-var scenarios = []struct {
+type scenario struct {
 	name string
 	run  func(*simulation)
-}{
+}
+
+var cycleScenarios = []string{"snapshot-catchup", "compaction-under-load", "receipt-after-restart", "superseded-after-restart", "conflicting-after-expiry", "empty-window", "byte-only", "count-only", "restore-disabled", "checkpoint-gap", "actor-isolation", "sequence-hole", "concurrent-receipts", "read-during-install", "checkpoint-regression", "retained-leader-loss"}
+
+func init() {
+	for _, name := range cycleScenarios {
+		scenarios = append(scenarios, scenario{name, cycleScenario})
+	}
+}
+
+var scenarios = []scenario{
 	{"healthy", healthy},
 	{"manifest-interruption", manifestInterruption},
 	{"capacity", capacity},

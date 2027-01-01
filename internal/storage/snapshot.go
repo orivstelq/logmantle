@@ -43,15 +43,16 @@ func (s *Store) Compact(snap raftpb.Snapshot) error {
 	if index <= s.m.base || index != s.m.hard.Commit || s.locations[index-s.m.base-1].term != snap.Metadata.Term {
 		return ErrRange
 	}
-	var suffix []raftpb.Entry
-	for i := index + 1; i <= s.m.last(); i++ {
-		e, err := s.readEntry(i)
-		if err != nil {
-			return s.fail(err)
-		}
-		suffix = append(suffix, e)
+	// Read each referenced suffix segment once while publication is excluded.
+	suffix, err := s.entries(index+1, s.m.last()+1, math.MaxUint64)
+	if err != nil {
+		return s.fail(err)
 	}
-	return s.replace(snap, suffix, s.m.hard)
+	if err = s.replace(snap, suffix, s.m.hard); err != nil {
+		return err
+	}
+	s.lifetime.Compactions++
+	return nil
 }
 
 // Install replaces the log only when RawNode has selected a newer snapshot,
@@ -65,7 +66,11 @@ func (s *Store) Install(snap raftpb.Snapshot, entries []raftpb.Entry, hard raftp
 	if snap.Metadata.Index <= s.m.hard.Commit {
 		return ErrCommitted
 	}
-	return s.replace(snap, entries, hard)
+	if err := s.replace(snap, entries, hard); err != nil {
+		return err
+	}
+	s.lifetime.Installs++
+	return nil
 }
 
 func (s *Store) replace(snap raftpb.Snapshot, entries []raftpb.Entry, hard raftpb.HardState) error {
@@ -121,18 +126,23 @@ func (s *Store) replace(snap raftpb.Snapshot, entries []raftpb.Entry, hard raftp
 	if err := s.publish(next); err != nil {
 		return s.fail(err)
 	}
+	removed := uint64(s.snapshotBytes)
+	segments := len(s.m.segments)
 	var old []string
 	if s.m.base != 0 {
 		old = append(old, snapshotName(s.m.snapshotGen))
 	}
 	for _, seg := range s.m.segments {
 		old = append(old, seg.name())
+		removed += uint64(seg.size)
 	}
 	s.m, s.locations = next, refs
 	s.snapshotBytes = len(snap.Data)
 	if err := s.removeFiles(old); err != nil {
 		return s.fail(err)
 	}
+	s.lifetime.SegmentsRemoved += uint64(segments)
+	s.lifetime.ReclaimedBytes += removed
 	return nil
 }
 

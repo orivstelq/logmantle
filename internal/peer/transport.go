@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"runtime/trace"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -37,9 +38,10 @@ type route struct {
 }
 
 type Transport struct {
-	receiving     atomic.Bool
-	reports       chan Delivery
-	installations chan Installation
+	receiving                       atomic.Bool
+	sent, received, failedTransfers atomic.Uint64
+	reports                         chan Delivery
+	installations                   chan Installation
 	wire.UnimplementedPeerServer
 	authority secure.Material
 	identity  config.Config
@@ -125,6 +127,9 @@ func (t *Transport) Start(ctx context.Context) {
 }
 
 func (t *Transport) Send(packet consensus.Packet) error {
+	if trace.IsEnabled() {
+		defer trace.StartRegion(context.Background(), "enqueue").End()
+	}
 	m := packet.Message
 	if packet.ClusterID != t.identity.ClusterID || m.From != t.identity.NodeID || m.To < 1 || m.To > 3 ||
 		t.routes[m.To] == nil || m.Type != raftpb.MsgSnap && m.Size() > limits.MessageBytes {
@@ -175,7 +180,9 @@ func (t *Transport) deliver(ctx context.Context, r *route) {
 			return
 		case msg := <-r.queue:
 			call, cancel := context.WithTimeout(ctx, t.timeout)
+			span := trace.StartRegion(call, "peer.send")
 			_, err := client.Deliver(call, msg)
+			span.End()
 			cancel()
 			if err != nil {
 				t.drop(r)
@@ -187,6 +194,9 @@ func (t *Transport) deliver(ctx context.Context, r *route) {
 }
 
 func (t *Transport) Deliver(ctx context.Context, frame *wire.PeerMessage) (*wire.PeerAccepted, error) {
+	if trace.IsEnabled() {
+		defer trace.StartRegion(context.Background(), "receive").End()
+	}
 	state, ok := rpcbound.TLSState(ctx)
 	id := frame.GetSenderId()
 	if !ok || frame.GetClusterId() != t.identity.ClusterID || id < 1 || id > 3 || id == t.identity.NodeID ||

@@ -2,11 +2,14 @@ package consensus
 
 import (
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"maps"
+	"runtime/trace"
 	"slices"
+	"time"
 
 	"github.com/orivstelq/logmantle/internal/config"
 	"github.com/orivstelq/logmantle/internal/limits"
@@ -172,6 +175,9 @@ func validateStateSnapshot(snap raftpb.Snapshot, cluster string) (streamState, e
 }
 
 func (n *Node) capture() (raftpb.Snapshot, error) {
+	if trace.IsEnabled() {
+		defer trace.StartRegion(context.Background(), "image").End()
+	}
 	term, err := n.view.Term(n.applied)
 	if err != nil {
 		return raftpb.Snapshot{}, err
@@ -190,7 +196,9 @@ func (n *Node) maybeCompact() error {
 		(n.applied-first+1 < limit && usage.Bytes < 8<<20 && usage.Segments < 384) {
 		return nil
 	}
+	began := time.Now()
 	snap, err := n.capture()
+	n.buildNS += uint64(time.Since(began))
 	if err != nil {
 		return err
 	}
@@ -208,7 +216,9 @@ func (n *Node) maybeCompact() error {
 // Backup captures an immutable point only after the read barrier applies.
 func (n *Node) Backup(deadline uint64) (Ticket, error) {
 	return n.readBarrier(deadline, func() Result {
+		began := time.Now()
 		snap, err := n.capture()
+		n.buildNS += uint64(time.Since(began))
 		return Result{Image: snap.Data, Err: err}
 	})
 }

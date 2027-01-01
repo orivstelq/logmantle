@@ -44,7 +44,7 @@ const (
 type Options struct {
 	V2              bool
 	SnapshotEntries uint64
-	ObserveSync     func(time.Duration)
+	ObserveSync     func(string, time.Duration)
 	Identity        config.Config
 	RequireExisting bool
 	FS              storage.FS
@@ -62,7 +62,17 @@ type FollowerProgress struct {
 	ID, Match, Lag uint64
 }
 
+// Diagnostics contains bounded process-local observations only. It never
+// participates in elections, application decisions or durable recovery.
+type Diagnostics struct {
+	storage.Lifecycle
+	ReceiptEvictions, SnapshotBuildNS, TransferSent, TransferReceived, TransferFailures uint64
+	Queued, QueueBytes, QueuePeak, QueueWaitNS, Groups, GroupAppends, GroupBytes        uint64
+	SyncBuckets                                                                         [5]uint64
+	HeapLive, HeapInUse, HeapGoal, Goroutines, SchedulerP99NS, AssistNS, TurnAgeMS      uint64
+}
 type Status struct {
+	Diagnostics                                       Diagnostics        `json:",omitzero"`
 	PeakPending, GCPauseNS                            uint64             `json:",omitempty"`
 	Written                                           storage.WriteStats `json:",omitzero"`
 	SnapshotBytes                                     int                `json:",omitempty"`
@@ -93,6 +103,7 @@ type Node struct {
 	options                    Options
 	applied                    uint64
 	stream                     streamState
+	buildNS                    uint64
 	operations                 map[uint64]*operation
 	sequence, now              uint64
 	stopped                    error
@@ -241,7 +252,7 @@ func (n *Node) Status() Status {
 	last, _ := n.disk.LastIndex()
 	usage := n.disk.Usage()
 	first, _ := n.disk.FirstIndex()
-	status := Status{Written: usage.Written, SnapshotBytes: usage.SnapshotBytes, SnapshotIndex: first - 1, FirstReadableOffset: n.stream.first(), RetainedBytes: uint64(n.stream.bytes),
+	status := Status{Diagnostics: Diagnostics{Lifecycle: usage.Lifecycle, ReceiptEvictions: n.stream.evictions, SnapshotBuildNS: n.buildNS}, Written: usage.Written, SnapshotBytes: usage.SnapshotBytes, SnapshotIndex: first - 1, FirstReadableOffset: n.stream.first(), RetainedBytes: uint64(n.stream.bytes),
 		MutationCapacity: n.stream.canAppend(MaxStreamPayload) && n.hasMutationCapacity(limits.PayloadBytes+32), ID: basic.ID, Term: basic.Term, Leader: basic.Lead, IsLeader: basic.RaftState == raft.StateLeader && n.stopped == nil,
 		Last: last, StorageBytes: usage.Bytes, StorageSegments: usage.Segments, Commit: hard.Commit, Applied: n.applied, Events: n.stream.high(),
 		Pending: len(n.operations), Stopped: n.stopped != nil,

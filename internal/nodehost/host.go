@@ -9,6 +9,7 @@ import (
 	"log"
 	"log/slog"
 	"os"
+	"runtime/trace"
 	"sync/atomic"
 	"time"
 
@@ -69,11 +70,12 @@ const (
 )
 
 type request struct {
-	size  int
-	ctx   context.Context
-	run   action
-	reply chan accepted
-	kind  requestKind
+	queuedAt time.Time
+	size     int
+	ctx      context.Context
+	run      action
+	reply    chan accepted
+	kind     requestKind
 }
 
 type accepted struct {
@@ -131,7 +133,7 @@ func StartLogged(ctx context.Context, cfg config.Config, events *slog.Logger) (*
 	}
 	metrics := newMetrics()
 	n, err := consensus.Open(r.DataDir, consensus.Options{
-		V2: true, SnapshotEntries: r.SnapshotEntries, ObserveSync: func(elapsed time.Duration) { metrics.sync.Observe(elapsed.Seconds()) },
+		V2: true, SnapshotEntries: r.SnapshotEntries, ObserveSync: metrics.observeSync,
 		Identity: cfg.Identity(), Transport: transport, RequireExisting: true, Logger: logger(),
 	})
 	if err != nil {
@@ -272,16 +274,22 @@ func (h *Host) drain(n *consensus.Node) error {
 // Only the owner receives from inbox. Snapshot the queued prefix before
 // admission so new arrivals cannot extend the turn or delay a lone append.
 func (h *Host) admitBatch(ctx context.Context, n *consensus.Node, req request, start time.Time, clients map[uint64]context.Context) error {
+	if trace.IsEnabled() {
+		defer trace.StartRegion(context.Background(), "group").End()
+	}
 	// Count the encoded command allowance as well as the payload.
 	// A request crossing the byte budget starts a new Ready group in
 	// this same bounded turn, so FIFO order survives without requeueing.
 	remaining := min(len(h.inbox), h.appendBatchSize-1)
 	used := req.size
+	items := 1
 	h.admit(n, req, start, clients)
 	for req.kind == appendRequest && remaining > 0 && ctx.Err() == nil {
 		req = <-h.inbox
 		remaining--
 		if req.kind != appendRequest || used+req.size > limits.MessageBytes {
+			h.metrics.group(items, used)
+			items = 0
 			used = 0
 			// Finish the append Ready before issuing a read barrier or
 			// checkpoint. Requeueing this request would break FIFO order.
@@ -292,13 +300,21 @@ func (h *Host) admitBatch(ctx context.Context, n *consensus.Node, req request, s
 				return nil
 			}
 		}
+		items++
 		used += req.size
 		h.admit(n, req, start, clients)
+	}
+	if req.kind == appendRequest {
+		h.metrics.group(items, used)
 	}
 	return nil
 }
 
 func (h *Host) admit(n *consensus.Node, req request, start time.Time, clients map[uint64]context.Context) {
+	if !req.queuedAt.IsZero() {
+		h.metrics.age.Add(uint64(time.Since(req.queuedAt)))
+		h.metrics.queuedBytes.Add(-int64(req.size))
+	}
 	a := accepted{err: req.ctx.Err()}
 	if a.err == nil {
 		deadline, _ := req.ctx.Deadline()
@@ -333,6 +349,15 @@ func (h *Host) publish(n *consensus.Node) {
 func (h *Host) Status() consensus.Status {
 	v := *h.view.Load()
 	v.Installing = h.transport != nil && h.transport.Installing()
+	if h.transport != nil {
+		v.Diagnostics.TransferSent, v.Diagnostics.TransferReceived, v.Diagnostics.TransferFailures = h.transport.TransferStats()
+	}
+	if h.metrics != nil {
+		h.metrics.fill(&v.Diagnostics, len(h.inbox))
+	}
+	if ts := h.lastTurn.Load(); ts > 0 {
+		v.Diagnostics.TurnAgeMS = uint64(max(0, time.Since(time.Unix(0, ts)).Milliseconds()))
+	}
 	return v
 }
 func (h *Host) PeerStats() peer.Stats { return h.transport.Stats() }
@@ -359,17 +384,24 @@ func (h *Host) do(ctx context.Context, kind requestKind, run action) (consensus.
 	return h.doSized(ctx, kind, 0, run)
 }
 func (h *Host) doSized(ctx context.Context, kind requestKind, size int, run action) (consensus.Result, error) {
+	if trace.IsEnabled() {
+		defer trace.StartRegion(context.Background(), "operation").End()
+	}
 	ctx, cancel := context.WithTimeout(ctx, OperationTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return consensus.Result{}, err
 	}
-	req := request{size: size, ctx: ctx, run: run, kind: kind, reply: make(chan accepted, 1)}
+	req := request{queuedAt: time.Now(), size: size, ctx: ctx, run: run, kind: kind, reply: make(chan accepted, 1)}
+	h.metrics.queuedBytes.Add(int64(size))
 	select {
 	case <-h.closing:
+		h.metrics.queuedBytes.Add(-int64(size))
 		return consensus.Result{}, consensus.ErrStopped
 	case h.inbox <- req:
+		h.metrics.notePeak(len(h.inbox))
 	default:
+		h.metrics.queuedBytes.Add(-int64(size))
 		if kind != readRequest {
 			h.metrics.admission.WithLabelValues("rejected").Inc()
 		}

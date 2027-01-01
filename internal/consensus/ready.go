@@ -1,9 +1,11 @@
 package consensus
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"runtime/trace"
 
 	"github.com/orivstelq/logmantle/internal/limits"
 	"go.etcd.io/raft/v3"
@@ -48,6 +50,9 @@ func (n *Node) Drain() error {
 }
 
 func (n *Node) handleReady(batch raft.Ready) error {
+	if trace.IsEnabled() {
+		defer trace.StartRegion(context.Background(), "Ready").End()
+	}
 	if !raft.IsEmptySnap(batch.Snapshot) {
 		if !n.options.V2 {
 			return ErrSnapshot
@@ -65,6 +70,7 @@ func (n *Node) handleReady(batch raft.Ready) error {
 		if err = n.view.publish(batch.Entries, batch.HardState); err != nil {
 			return err
 		}
+		state.evictions = n.stream.evictions
 		n.stream, n.applied = state, batch.Snapshot.Metadata.Index
 		if err = n.boundary(AfterPersist); err != nil {
 			return err
@@ -99,6 +105,9 @@ func (n *Node) handleReady(batch raft.Ready) error {
 		}
 	}
 	commit := n.disk.HardState().Commit
+	if trace.IsEnabled() {
+		trace.Logf(context.Background(), "durable", "voter=%d commit=%d", n.options.Identity.NodeID, commit)
+	}
 	for _, state := range batch.ReadStates {
 		if err := n.noteReadState(state, commit); err != nil {
 			return err
@@ -149,6 +158,9 @@ func (n *Node) noteReadState(state raft.ReadState, commit uint64) error {
 }
 
 func (n *Node) apply(e raftpb.Entry, live bool) error {
+	if trace.IsEnabled() {
+		defer trace.StartRegion(context.Background(), "apply").End()
+	}
 	if e.Index != n.applied+1 {
 		return fmt.Errorf("apply index %d after index %d", e.Index, n.applied)
 	}

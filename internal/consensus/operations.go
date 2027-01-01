@@ -1,11 +1,13 @@
 package consensus
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"maps"
 	"math"
+	"runtime/trace"
 	"slices"
 
 	"github.com/orivstelq/logmantle/internal/limits"
@@ -62,6 +64,9 @@ func (n *Node) Append(payload string, deadline uint64) (Ticket, error) {
 }
 
 func (n *Node) propose(op *operation, data []byte) (Ticket, error) {
+	if trace.IsEnabled() {
+		defer trace.StartRegion(context.Background(), "propose").End()
+	}
 	size := len(data) + 32
 	if !n.hasMutationCapacity(size) {
 		return Ticket{}, fmt.Errorf("%w: Raft log mutation capacity", ErrCapacity)
@@ -202,6 +207,9 @@ func (n *Node) reconcileLeadership() {
 }
 
 func (n *Node) resolve() {
+	if trace.IsEnabled() {
+		defer trace.StartRegion(context.Background(), "resolve").End()
+	}
 	for _, id := range slices.Sorted(maps.Keys(n.operations)) {
 		op := n.operations[id]
 		if op.index == 0 || n.applied < op.index {

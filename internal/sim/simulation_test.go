@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -25,8 +26,8 @@ func mustRun(t *testing.T, options Options) Report {
 }
 
 func TestRegressionScenarios(t *testing.T) {
-	if len(Names()) != 25 {
-		t.Fatalf("got %d scenarios, want 25", len(Names()))
+	if len(Names()) != 41 {
+		t.Fatalf("got %d scenarios, want 41", len(Names()))
 	}
 	for _, name := range Names() {
 		for _, seed := range regressionSeeds {
@@ -55,7 +56,10 @@ func TestNormalizedReplay(t *testing.T) {
 }
 
 func TestGeneratedSeeds(t *testing.T) {
-	const generatedSeedCount = 64
+	generatedSeedCount := 64
+	if os.Getenv("LOGMANTLE_EXTENDED_SIM") == "1" {
+		generatedSeedCount = 1000
+	}
 	random := rand.New(rand.NewPCG(20261206, 37001))
 	names := Names()
 	for i := range generatedSeedCount {

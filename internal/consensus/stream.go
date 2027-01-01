@@ -64,6 +64,7 @@ func (n *Node) LookupReceipt(actor, producer string, seq uint64, payload []byte,
 }
 
 type streamState struct {
+	evictions                    uint64
 	expired, maxEvents, maxBytes uint64
 	bytes                        int
 	events                       []Event
@@ -206,6 +207,9 @@ func (s *streamState) apply(index uint64, cmd *wire.MutationV1) Result {
 		result := s.addEvent(index, string(a.Payload))
 		if result.Err != nil {
 			return result
+		}
+		if existing {
+			s.evictions++
 		}
 		s.producers[key] = producerState{sequence: a.Sequence, offset: result.Offset, size: len(a.Payload), digest: sha256.Sum256(a.Payload)}
 		return result

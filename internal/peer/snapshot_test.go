@@ -3,6 +3,8 @@ package peer
 import (
 	"context"
 	"crypto/sha256"
+	"fmt"
+	"google.golang.org/protobuf/encoding/protowire"
 	"io"
 	"slices"
 	"testing"
@@ -96,72 +98,82 @@ func TestAuthenticatedPeerSnapshotInterruptions(t *testing.T) {
 // BenchmarkPeerRPC keeps the persistent stream experiment out of production.
 // Both modes enforce the same TLS identity, queue, frame and per-frame ack.
 func BenchmarkPeerRPC(b *testing.B) {
-	for _, mode := range []string{"unary", "stream"} {
-		b.Run(mode, func(b *testing.B) {
-			tr, conn := peerFixture(b)
-			desc := grpc.StreamDesc{StreamName: "Deliver", ClientStreams: true, ServerStreams: true, Handler: func(_ any, in grpc.ServerStream) error {
-				for {
-					var frame wire.PeerMessage
-					if err := in.RecvMsg(&frame); err != nil {
-						if err == io.EOF {
-							return nil
+	for _, size := range []int{0, 128, 1024, 16384} {
+		for _, mode := range []string{"unary", "stream"} {
+			b.Run(fmt.Sprintf("%s/%d", mode, size), func(b *testing.B) {
+				tr, conn := peerFixture(b)
+				desc := grpc.StreamDesc{StreamName: "Deliver", ClientStreams: true, ServerStreams: true, Handler: func(_ any, in grpc.ServerStream) error {
+					for {
+						var frame wire.PeerMessage
+						if err := in.RecvMsg(&frame); err != nil {
+							if err == io.EOF {
+								return nil
+							}
+							return err
 						}
-						return err
+						ack, err := tr.Deliver(in.Context(), &frame)
+						if err != nil {
+							return err
+						}
+						if err = in.SendMsg(ack); err != nil {
+							return err
+						}
 					}
-					ack, err := tr.Deliver(in.Context(), &frame)
+				}}
+				tr.server.RegisterService(&grpc.ServiceDesc{ServiceName: "test.Peer", HandlerType: (*wire.PeerServer)(nil), Streams: []grpc.StreamDesc{desc}}, tr)
+				tr.Start(b.Context())
+				ctx, cancel := context.WithTimeout(b.Context(), 30*time.Second)
+				defer cancel()
+				client := wire.NewPeerClient(conn)
+				var stream grpc.ClientStream
+				if mode == "stream" {
+					var err error
+					stream, err = conn.NewStream(ctx, &desc, "/test.Peer/Deliver")
 					if err != nil {
-						return err
-					}
-					if err = in.SendMsg(ack); err != nil {
-						return err
+						b.Fatal(err)
 					}
 				}
-			}}
-			tr.server.RegisterService(&grpc.ServiceDesc{ServiceName: "test.Peer", HandlerType: (*wire.PeerServer)(nil), Streams: []grpc.StreamDesc{desc}}, tr)
-			tr.Start(b.Context())
-			ctx, cancel := context.WithTimeout(b.Context(), 30*time.Second)
-			defer cancel()
-			client := wire.NewPeerClient(conn)
-			var stream grpc.ClientStream
-			if mode == "stream" {
-				var err error
-				stream, err = conn.NewStream(ctx, &desc, "/test.Peer/Deliver")
-				if err != nil {
-					b.Fatal(err)
+				call := func(i uint64) {
+					msg := raftpb.Message{Type: raftpb.MsgHeartbeat, From: 2, To: 1, Term: 2, Commit: i}
+					if size > 0 {
+						msg.Type = raftpb.MsgApp
+						msg.Entries = []raftpb.Entry{{Index: i + 5, Term: 2, Data: protowire.AppendBytes([]byte{8, 2, 16, 1, 26}, make([]byte, size))}}
+						msg.Index = i + 4
+						if msg.Index > 0 {
+							msg.LogTerm = 2
+						}
+					}
+					data, err := msg.Marshal()
+					if err != nil {
+						b.Fatal(err)
+					}
+					frame := &wire.PeerMessage{ClusterId: "transfer", SenderId: 2, DestinationId: 1, RaftMessage: data}
+					if stream == nil {
+						_, err = client.Deliver(ctx, frame)
+					} else if err = stream.SendMsg(frame); err == nil {
+						err = stream.RecvMsg(&wire.PeerAccepted{})
+					}
+					if err != nil {
+						b.Fatal(err)
+					}
+					if (<-tr.Inbox()).Message.Commit != i {
+						b.Fatal("out of order")
+					}
 				}
-			}
-			call := func(i uint64) {
-				msg := raftpb.Message{Type: raftpb.MsgHeartbeat, From: 2, To: 1, Term: 2, Commit: i}
-				data, err := msg.Marshal()
-				if err != nil {
-					b.Fatal(err)
+				call(0)
+				const window = 4096
+				timings := make([]time.Duration, min(b.N, window))
+				b.ReportAllocs()
+				b.ResetTimer()
+				for i := range b.N {
+					start := time.Now()
+					call(uint64(i + 1))
+					timings[i%window] = time.Since(start)
 				}
-				frame := &wire.PeerMessage{ClusterId: "transfer", SenderId: 2, DestinationId: 1, RaftMessage: data}
-				if stream == nil {
-					_, err = client.Deliver(ctx, frame)
-				} else if err = stream.SendMsg(frame); err == nil {
-					err = stream.RecvMsg(&wire.PeerAccepted{})
-				}
-				if err != nil {
-					b.Fatal(err)
-				}
-				if (<-tr.Inbox()).Message.Commit != i {
-					b.Fatal("out of order")
-				}
-			}
-			call(0)
-			const window = 4096
-			timings := make([]time.Duration, min(b.N, window))
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := range b.N {
-				start := time.Now()
-				call(uint64(i + 1))
-				timings[i%window] = time.Since(start)
-			}
-			b.StopTimer()
-			slices.Sort(timings)
-			b.ReportMetric(float64(timings[(len(timings)-1)*99/100].Nanoseconds())/1000, "p99-us")
-		})
+				b.StopTimer()
+				slices.Sort(timings)
+				b.ReportMetric(float64(timings[(len(timings)-1)*99/100].Nanoseconds())/1000, "p99-us")
+			})
+		}
 	}
 }

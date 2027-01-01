@@ -192,7 +192,16 @@ func (s *simulation) checkReceipt(op Operation, disks [4]durableState) {
 		}
 	default:
 		e, found := n.AppliedEvent(r.Offset)
-		if !found || e.Payload != op.Payload || e.Index > r.Index || (!r.Duplicate && e.Index != r.Index) {
+		// A receipt can survive expiration, including immediate expiry.
+		// Require its original record in the witnessed committed prefix.
+		if !found && r.Offset > 0 && r.Offset < n.Status().FirstReadableOffset {
+			history, err := consensus.ProjectEvents(disk.entries[:r.Index])
+			if err == nil && r.Offset <= uint64(len(history)) {
+				e = history[r.Offset-1]
+				found = true
+			}
+		}
+		if !found || e.Payload != op.Payload || e.Index > r.Index || (r.Duplicate && e.Index == r.Index) || (!r.Duplicate && e.Index != r.Index) {
 			s.fail("INV-01", "append %d did not return its applied record", op.ID)
 			return
 		}

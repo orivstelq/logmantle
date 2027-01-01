@@ -177,7 +177,7 @@ func Run(options Options) (Report, error) {
 
 func (s *simulation) open(id uint64) {
 	var interval uint64
-	if s.result.Scenario == "snapshot-recovery" {
+	if s.result.Scenario == "snapshot-recovery" || cycleEnabled(s.result.Scenario) {
 		interval = 4
 	}
 	n, err := consensus.Open(nodePath, consensus.Options{V2: s.result.Scenario == "retention" || interval != 0, SnapshotEntries: interval,

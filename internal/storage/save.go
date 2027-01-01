@@ -2,11 +2,13 @@ package storage
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"math"
 	"os"
+	"runtime/trace"
 	"slices"
 
 	"github.com/orivstelq/logmantle/internal/limits"
@@ -22,6 +24,9 @@ type segmentWrite struct {
 // Save replaces the suffix beginning at entries[0].Index and optionally
 // publishes a new HardState. A zero HardState leaves the existing value intact.
 func (s *Store) Save(entries []raftpb.Entry, hard raftpb.HardState) error {
+	if trace.IsEnabled() {
+		defer trace.StartRegion(context.Background(), "persist").End()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failed != nil {
@@ -113,10 +118,12 @@ func (s *Store) Save(entries []raftpb.Entry, hard raftpb.HardState) error {
 		return s.fail(err)
 	}
 
+	var removed uint64
 	obsolete := make([]string, 0, len(s.m.segments)-keep)
 	for _, old := range s.m.segments[keep:] {
 		if len(writes) == 0 || old.name() != writes[0].ref.name() {
 			obsolete = append(obsolete, old.name())
+			removed += uint64(old.size)
 		}
 	}
 	s.m = next
@@ -124,6 +131,8 @@ func (s *Store) Save(entries []raftpb.Entry, hard raftpb.HardState) error {
 	if err := s.removeFiles(obsolete); err != nil {
 		return s.fail(err)
 	}
+	s.lifetime.SegmentsRemoved += uint64(len(obsolete))
+	s.lifetime.ReclaimedBytes += removed
 	return nil
 }
 
@@ -274,7 +283,7 @@ func (s *Store) extend(w segmentWrite) error {
 		}
 	}
 	if err == nil {
-		err = s.sync(f)
+		err = s.sync(f, "wal")
 	}
 	return errors.Join(err, f.Close())
 }

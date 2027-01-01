@@ -111,3 +111,15 @@ requires explicit operator consent. Storage reclamation alone MUST NOT change
 read visibility. No commit-only sync exception is permitted. Readiness MUST
 distinguish a failed barrier from storage pressure. Recovery of missing voter
 media MUST NOT guess a term or vote.
+
+## Cycle 2 instrumentation
+
+Storage owns exact segment extents, removal counters and sync timing.
+INV-21 and INV-22 still require the manifest barrier before collection.
+Compact reads the suffix under the exclusive lock using the same validated
+segment reader as recovery. TestSnapshotFaultMatrix checks both visibility
+outcomes. Metrics are process-local and carry no recovery authority.
+TestLifecycleMeters checks units, restart and bounded dimensions.
+INV-20 and INV-24 require the simulator to verify an expired duplicate
+against its original witnessed entry and the independent history.
+The receipt-after-restart and retained-leader-loss scenarios exercise this.

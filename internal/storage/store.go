@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime/trace"
 	"slices"
 	"strings"
 	"sync"
@@ -26,7 +28,7 @@ var (
 
 type Options struct {
 	V2          bool // Create or require version 2. Never convert existing files.
-	ObserveSync func(time.Duration)
+	ObserveSync func(string, time.Duration)
 	FS          FS
 	Identity    config.Config
 	// SegmentBytes is zero for the default. An existing log retains its limit.
@@ -51,7 +53,8 @@ type Store struct {
 	m             manifest
 	locations     []location
 	failed        error
-	observeSync   func(time.Duration)
+	observeSync   func(string, time.Duration)
+	lifetime      Lifecycle
 }
 
 type Report struct {
@@ -264,6 +267,11 @@ func (s *Store) Term(index uint64) (uint64, error) {
 func (s *Store) Entries(lo, hi, maxBytes uint64) ([]raftpb.Entry, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	return s.entries(lo, hi, maxBytes)
+}
+
+// entries requires the caller to hold the store lock.
+func (s *Store) entries(lo, hi, maxBytes uint64) ([]raftpb.Entry, error) {
 	if s.failed != nil {
 		return nil, s.failed
 	}
@@ -333,13 +341,16 @@ func (s *Store) syncDirectory(path string) error {
 	if err != nil {
 		return fmt.Errorf("open directory for synchronization: %w", err)
 	}
-	if err := errors.Join(s.sync(f), f.Close()); err != nil {
+	if err := errors.Join(s.sync(f, "directory"), f.Close()); err != nil {
 		return fmt.Errorf("synchronize directory %s: %w", path, err)
 	}
 	return nil
 }
 
 func (s *Store) writeNew(name string, data []byte) error {
+	if trace.IsEnabled() {
+		defer trace.StartRegion(context.Background(), "write-new").End()
+	}
 	f, err := s.fs.OpenFile(s.path(name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return fmt.Errorf("create %s: %w", name, err)
@@ -357,7 +368,13 @@ func (s *Store) writeNew(name string, data []byte) error {
 		writeErr = io.ErrShortWrite
 	}
 	if writeErr == nil {
-		writeErr = s.sync(f)
+		target := "wal"
+		if name == stageName {
+			target = "manifest"
+		} else if strings.HasPrefix(name, "snap-") {
+			target = "snapshot"
+		}
+		writeErr = s.sync(f, target)
 	}
 	if err := errors.Join(writeErr, f.Close()); err != nil {
 		return fmt.Errorf("write or synchronize %s: %w", name, err)
@@ -398,7 +415,14 @@ func (s *Store) removeFiles(names []string) error {
 // WriteStats counts bytes accepted by Write since open. Filesystem
 // metadata, journaling and device-level amplification are excluded.
 type WriteStats struct{ WAL, Manifest, Snapshot uint64 }
+
+// Lifecycle counts completed publications and unlinks since this open.
+// Removed bytes are logical referenced lengths, not device allocation.
+type Lifecycle struct {
+	Compactions, Installs, SegmentsRemoved, ReclaimedBytes uint64
+}
 type Usage struct {
+	Lifecycle       Lifecycle
 	Written         WriteStats
 	SnapshotBytes   int
 	Bytes, Segments int
@@ -408,19 +432,22 @@ type Usage struct {
 func (s *Store) Usage() Usage {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	u := Usage{Written: s.written, SnapshotBytes: s.snapshotBytes, Segments: len(s.m.segments), Entries: s.m.last() - s.m.base}
+	u := Usage{Lifecycle: s.lifetime, Written: s.written, SnapshotBytes: s.snapshotBytes, Segments: len(s.m.segments), Entries: s.m.last() - s.m.base}
 	for _, segment := range s.m.segments {
 		u.Bytes += segment.size
 	}
 	return u
 }
 
-func (s *Store) sync(f File) error {
+func (s *Store) sync(f File, target string) error {
+	if trace.IsEnabled() {
+		defer trace.StartRegion(context.Background(), "sync."+target).End()
+	}
 	if s.observeSync == nil {
 		return f.Sync()
 	}
 	start := time.Now()
 	err := f.Sync()
-	s.observeSync(time.Since(start))
+	s.observeSync(target, time.Since(start))
 	return err
 }

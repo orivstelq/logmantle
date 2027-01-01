@@ -146,9 +146,11 @@ func (s *streamServer) LookupReceipt(ctx context.Context, req *wire.AppendReques
 	if err != nil {
 		return nil, err
 	}
+	started := time.Now()
 	r, err := s.host.do(ctx, readRequest, func(n *consensus.Node, d uint64) (consensus.Ticket, error) {
 		return n.LookupReceipt(actor, req.Producer, req.Sequence, req.Payload, d)
 	})
+	s.host.metrics.observe("receipt", false, started, r, err)
 	if err != nil {
 		return nil, s.classify(err, false)
 	}

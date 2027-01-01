@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"runtime"
+	"runtime/metrics"
 	"time"
 
 	"github.com/orivstelq/logmantle/internal/rpcbound"
@@ -82,6 +84,25 @@ func (s *operatorServer) start(h *Host) {
 		var m runtime.MemStats
 		runtime.ReadMemStats(&m)
 		v.GCPauseNS = m.PauseTotalNs
+		d := &v.Diagnostics
+		d.HeapLive, d.HeapInUse, d.HeapGoal, d.Goroutines = m.HeapAlloc, m.HeapInuse, m.NextGC, uint64(runtime.NumGoroutine())
+		samples := []metrics.Sample{{Name: "/cpu/classes/gc/mark/assist:cpu-seconds"}, {Name: "/sched/latencies:seconds"}}
+		metrics.Read(samples)
+		d.AssistNS = uint64(samples[0].Value.Float64() * 1e9)
+		hist := samples[1].Value.Float64Histogram()
+		var sum, total uint64
+		for _, count := range hist.Counts {
+			total += count
+		}
+		for i, count := range hist.Counts {
+			sum += count
+			if total > 0 && sum*100 >= 99*total {
+				if bound := hist.Buckets[i+1]; bound > 0 && !math.IsInf(bound, 1) {
+					d.SchedulerP99NS = uint64(bound * 1e9)
+				}
+				break
+			}
+		}
 		json.NewEncoder(w).Encode(v)
 	})
 	// Only the configured loopback authority may make these observations.

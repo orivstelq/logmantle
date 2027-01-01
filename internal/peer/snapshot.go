@@ -33,7 +33,10 @@ type Delivery struct {
 
 func (t *Transport) Installations() <-chan Installation { return t.installations }
 func (t *Transport) Reports() <-chan Delivery           { return t.reports }
-func (t *Transport) Installing() bool                   { return t.receiving.Load() }
+func (t *Transport) TransferStats() (uint64, uint64, uint64) {
+	return t.sent.Load(), t.received.Load(), t.failedTransfers.Load()
+}
+func (t *Transport) Installing() bool { return t.receiving.Load() }
 
 func (t *Transport) transfer(ctx context.Context, r *route) {
 	client := wire.NewPeerClient(r.conn)
@@ -47,6 +50,9 @@ func (t *Transport) transfer(ctx context.Context, r *route) {
 			cancel()
 			if err != nil {
 				t.drop(r)
+				t.failedTransfers.Add(1)
+			} else {
+				t.sent.Add(uint64(len(m.Snapshot.Data)))
 			}
 			select {
 			case <-ctx.Done():
@@ -115,6 +121,7 @@ func (t *Transport) Install(in wire.Peer_InstallServer) error {
 			return invalid
 		}
 		data = append(data, c.Data...)
+		t.received.Add(uint64(len(c.Data)))
 		c, err = in.Recv()
 		if errors.Is(err, io.EOF) {
 			break

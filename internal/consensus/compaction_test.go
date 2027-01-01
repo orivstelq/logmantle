@@ -138,9 +138,13 @@ func TestTurnoverCampaign(t *testing.T) {
 		}
 		seeds = v
 	}
+	steps := 128
+	if os.Getenv("LOGMANTLE_LONG_CAMPAIGN") == "1" {
+		steps = 5000
+	}
 	for seed := range seeds {
 		t.Run(strconv.Itoa(seed), func(t *testing.T) {
-			random := rand.New(rand.NewPCG(uint64(seed), 42))
+			random := rand.New(rand.NewPCG(uint64(seed), uint64(42+steps-128)))
 			c := &testNetwork{snapshotEntries: uint64(5 + random.IntN(8))}
 			for id := uint64(1); id <= 3; id++ {
 				c.disks[id] = faultfs.New()
@@ -165,7 +169,7 @@ func TestTurnoverCampaign(t *testing.T) {
 				}
 				return r
 			}
-			for i := range 128 {
+			for i := range steps {
 				n := c.nodes[leader]
 				if i%16 == 0 {
 					count, budget = 1+random.IntN(12), 1+random.IntN(64)
