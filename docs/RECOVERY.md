@@ -4,7 +4,7 @@ For v2 use the [upgrade, restore and rollback procedure](V2-ENGINE.md#backup-upg
 A voter with intact storage can rejoin its original group. A voter that
 lost its disk cannot be safely reinitialized under its former identity.
 Version 2 also supports a live leader backup. Check the
-[format matrix](V2-ENGINE.md#opting-into-packed-development-storage)
+[format matrix](V2-ENGINE.md#storage-formats)
 before restoring. Verify the backup against a separately trusted digest
 and use a new destination, credentials and cluster identity. Never use
 a v1 binary to read a v2 directory. The historical offline

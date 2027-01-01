@@ -1,8 +1,15 @@
 # Logmantle
 
-## Development branch
+## v2.0.0 qualification
 
-This checkout builds an unreleased v2 engine. Read the [engine contract](docs/V2-ENGINE.md)
+This branch builds v2.0.0 for review. Publication is on hold.
+[Qualification protocol](docs/CYCLE-5-PROTOCOL.md) · [Archive guide](docs/V2-USAGE.md)
+
+Fresh initialization uses packed storage and a 50 ms tick. An existing
+inline group stays inline with omitted settings. Explicit mode conflicts
+prevent startup. The 128 MiB option requires a fresh extended group.
+The append group limit defaults to one. Benchmarks with larger limits
+describe only those configurations. Read the [engine contract](docs/V2-ENGINE.md)
 before initializing voters or moving data. A v1 group needs a verified
 offline import into a new identity. Keep the original voters fenced.
 See [qualification](docs/V2-QUALIFICATION.md) for test coverage and open

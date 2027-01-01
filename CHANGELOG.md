@@ -2,6 +2,12 @@
 
 ## Unreleased v2.0.0
 
+* Initialize fresh voters with immutable packed ranges and a 32 MiB
+  retention ceiling. Recognize existing nonextended v2 storage.
+  Keep 128 MiB storage behind explicit matching configuration.
+* Use a 50 ms tick when omitted. Configure 100 ms to keep the previous
+  interval. Preserve synchronous publication and quorum reads.
+
 * Add quorum receipt lookup and separate read and mutation readiness.
 * Publish a compacted Raft prefix with retained events, producer state and
   checkpoints. Stream snapshots to lagging voters over peer mTLS.

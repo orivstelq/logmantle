@@ -1,13 +1,20 @@
 # Version 2 engine contract
 
-This document applies to the development branch. Keep the three original
+This document describes the v2.0.0 storage and wire contracts. Keep the three original
 voters together on a single version. Rolling the engine across the format
 boundary is unsupported. The public v1 append, fetch and checkpoint method
 names and field numbers remain stable.
 
 ## Operation and limits
 
-Default voter initialization writes LMM2. Normal startup refuses v1 manifests.
+Fresh voters initialize as LMM5. With no packed setting, startup follows
+the verified nonextended v2 manifest. Explicit mode conflicts, v1 startup
+and implicit extended startup fail. Opening an existing group never
+converts it to another mode. Omitted tick intervals select 50 ms.
+Set `tick_ms = 100` on every voter to retain the earlier cadence.
+The heartbeat and election settings remain one and ten ticks. Allow
+for randomized elections and scheduling or persistence delays. A
+500 ms minimum election interval is not an upper bound on recovery.
 One owner drives synchronous RawNode with quorum checking, pre-vote and
 safe ReadIndex. Each Ready MUST persist entries, vote, term, commit and any
 incoming image before sending dependent messages. Application follows the
@@ -166,17 +173,17 @@ Startup validates and replays storage before serving. A recovering voter
 has no live operator listener until startup completes. Installation while
 serving sets Installing. A probe is an instantaneous observation.
 
-## Opting into packed development storage
+## Storage formats
 
-The inline limits above describe the default. These development formats
-require all three voters to use the same build and settings. Use new
+All formats require the three voters to use the same build and matching
+storage settings. For a change of format, restore into new
 directories. A packed group keeps the same 32 MiB WAL limit per voter,
 32,768 entry ceiling, 64 KiB payload ceiling and quorum durability rules.
 
 | Runtime settings | Manifest on fresh data | Portable application image | Retained payload ceiling |
 | --- | --- | --- | --- |
-| Defaults | LMM2 | LMS2 | 32 MiB |
-| `packed_snapshots = true` | LMM5 | LMS2 | 32 MiB |
+| `packed_snapshots = false` | LMM2 | LMS2 | 32 MiB |
+| Omitted or `packed_snapshots = true` | LMM5 | LMS2 | 32 MiB |
 | Both `packed_snapshots = true` and `extended_window = true` | LMM6 | LMS3 | 128 MiB |
 
 LMM3 and LMM4 remain readable with their original packed and extended

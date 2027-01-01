@@ -2,6 +2,16 @@
 
 ## Version 2 operations
 
+Check the actual tick interval and storage mode in status diagnostics
+on every voter. Omission selects 50 ms and initializes packed storage.
+Existing inline directories still open inline. For a group previously
+running at 100 ms, configure that value explicitly before restart if you
+need to keep it. Never mix storage modes. Review tick delay, peer RTT,
+sync duration and leadership changes together. An extended admission
+pause ends after 750 ms even if the voter is still behind. Inspect
+`ExpiredFrom`, `ExpiredAt` and `ExpiredOverrunNS` for the last expiry.
+Watch for repeated installs and check retained bytes after convergence.
+
 Check [startup and probes](V2-ENGINE.md#transfer-and-operator-signals)
 before routing requests. A failed /readyz with successful /read-readyz
 permits receipt reconciliation while writes face pressure. Check retained

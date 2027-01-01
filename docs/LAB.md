@@ -1,6 +1,7 @@
 # Disposable voter lab
 
-Build the local development revision with Go 1.27.5. Run
+Run `./logmantle lab` from the extracted archive. To build from source
+with Go 1.27.5, run
 `go build -o bin/logmantle ./cmd/logmantle` and `bin/logmantle lab`.
 Use the private launcher on a trusted machine. Keep it private. The lab
 allocates fresh storage, ephemeral certificates, nine service addresses

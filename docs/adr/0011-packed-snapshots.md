@@ -1,5 +1,10 @@
 # 0011. Reuse immutable ranges of the applied image
 
+Cycle 5 update. The candidate now creates LMM5 by default. Existing
+LMM2 groups keep their inline format. Explicit format conflicts still
+stop startup. [Storage formats](../V2-ENGINE.md#storage-formats) governs
+the candidate. The results below predate that default change.
+
 Status experimental. The initial design and results below are historical. This option is for fresh development
 groups. The default stays inline. Never enable it on an existing directory.
 
