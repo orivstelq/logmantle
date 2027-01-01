@@ -21,10 +21,13 @@ import (
 )
 
 var (
-	trialMode    = flag.String("trial", "", "One fresh qualification group: short, paired, sustained, scheduled, steady-kill, turnover-kill, window, large, soak or rotation")
-	trialSize    = flag.Int("size", 1024, "Payload bytes per logical append")
-	trialWorkers = flag.Int("producers", 16, "Concurrent producers")
-	trialPhase   = flag.Int("phase", 0, "Kill phase or scheduled arrivals per second")
+	listenerSlots = flag.Int("listener-slots", 8, "Short diagnostics only: client connection ceiling (8 or 16)")
+	windowMiB     = flag.Int("window-mib", 32, "Retained MiB for the window trial (8, 16 or 32)")
+	dedicated     = flag.Bool("dedicated-channels", false, "Diagnostic only: one connection per worker")
+	trialMode     = flag.String("trial", "", "One fresh qualification group: short, paired, sustained, scheduled, steady-kill, turnover-kill, window, large, soak or rotation")
+	trialSize     = flag.Int("size", 1024, "Payload bytes per logical append")
+	trialWorkers  = flag.Int("producers", 16, "Concurrent producers")
+	trialPhase    = flag.Int("phase", 0, "Kill phase or scheduled arrivals per second")
 )
 
 type observation struct {
@@ -40,6 +43,16 @@ type failure struct {
 
 // No event data, credentials, addresses or storage paths enter the result.
 type trialResult struct {
+	ListenerSlots        int
+	Startup              startup
+	WindowMiB            int
+	DedicatedChannels    bool
+	WarmHistory, History []attempt
+	Accounting           accounting
+	VoterRSSKiB          [][3]uint64
+	VoterPIDs            [3]int
+	Foreground           observation
+
 	RSSSeries                                                      [][2]int64
 	InvalidOffsets                                                 bool
 	CapacityLimited                                                bool
@@ -90,26 +103,11 @@ func (g *trialGroup) observe(skip uint64) observation {
 	s.AtNS = time.Since(g.start).Nanoseconds()
 	return s
 }
-func (g *trialGroup) append(w, seq int, offsets *[]uint64) error {
-	ctx, cancel := context.WithTimeout(g.ctx, 3*time.Second)
-	defer cancel()
-	r, err := g.clients[w%len(g.clients)].Append(ctx, &wire.AppendRequest{Producer: fmt.Sprintf("producer-%d", w), Sequence: uint64(seq), Payload: g.payload})
-	if err != nil {
-		return streamclient.Outcome(err, true)
-	}
-	if r.Offset == 0 || r.Duplicate {
-		return errors.New("unexpected append receipt")
-	}
-	if offsets != nil {
-		*offsets = append(*offsets, r.Offset)
-	}
-	return nil
-}
-
 func (g *trialGroup) run(t *trialResult, cap int, duration time.Duration) {
 	type row struct {
 		lat, service []int64
 		offsets      []uint64
+		history      []attempt
 		fail         *failure
 		missed       int
 	}
@@ -120,6 +118,10 @@ func (g *trialGroup) run(t *trialResult, cap int, duration time.Duration) {
 		wg.Go(func() {
 			r := &rows[worker]
 			for seq, slot := 1, worker; ; slot += t.Producers {
+				if slot >= 1<<20 {
+					r.missed++
+					break
+				}
 				if (cap > 0 && slot >= cap) || (duration > 0 && time.Since(start) >= duration) || g.ctx.Err() != nil {
 					break
 				}
@@ -136,7 +138,11 @@ func (g *trialGroup) run(t *trialResult, cap int, duration time.Duration) {
 					time.Sleep(time.Until(intended))
 				}
 				sent := time.Now()
-				err := g.append(worker, seq, &r.offsets)
+				a, err := g.issue(worker, seq, start)
+				r.history = append(r.history, a)
+				if err == nil {
+					r.offsets = append(r.offsets, a.Offset)
+				}
 				elapsed := time.Since(intended).Nanoseconds()
 				if err != nil {
 					r.fail = &failure{Worker: worker, Sequence: seq, ElapsedNS: elapsed, Err: err.Error()}
@@ -156,6 +162,7 @@ func (g *trialGroup) run(t *trialResult, cap int, duration time.Duration) {
 	var offsets []uint64
 	for _, r := range rows {
 		t.LatencyNS = append(t.LatencyNS, r.lat...)
+		t.History = append(t.History, r.history...)
 		t.ServiceNS = append(t.ServiceNS, r.service...)
 		t.Missed += r.missed
 		offsets = append(offsets, r.offsets...)
@@ -287,6 +294,14 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 	if t.Size < 1 || t.Size > consensus.MaxStreamPayload || t.Producers < 1 || t.Producers > 64 || t.Phase < 0 || t.Phase > 1000 {
 		return t, errors.New("invalid trial bounds")
 	}
+	t.DedicatedChannels = *dedicated
+	t.ListenerSlots = *listenerSlots
+	if (t.ListenerSlots != 8 && t.ListenerSlots != 16) || ((t.ListenerSlots != 8 || t.DedicatedChannels) && t.Mode != "short") || (t.DedicatedChannels && t.Producers > t.ListenerSlots) {
+		return t, errors.New("short channel diagnostic requires one available client slot per dedicated channel and 8 or 16 listener slots")
+	}
+	if t.Mode != "window" && *windowMiB != 32 {
+		return t, errors.New("window-mib requires window trial")
+	}
 	cap, duration, threshold := 0, time.Duration(0), uint64(0)
 	var policy *wire.RetentionRequest
 	switch t.Mode {
@@ -319,9 +334,13 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 		cap = 2048
 		policy = &wire.RetentionRequest{MaxEvents: 512, MaxBytes: 8 << 20}
 	case "window":
+		t.WindowMiB = *windowMiB
+		if (t.WindowMiB != 8 && t.WindowMiB != 16 && t.WindowMiB != 32) || t.Size != 16384 {
+			return t, errors.New("window requires 16 KiB payloads and 8, 16 or 32 MiB retention")
+		}
 		threshold = 512
 		cap = 5120
-		policy = &wire.RetentionRequest{MaxEvents: 32768, MaxBytes: 32 << 20}
+		policy = &wire.RetentionRequest{MaxEvents: 32768, MaxBytes: uint64(t.WindowMiB) << 20}
 	default:
 		return t, errors.New("unknown trial")
 	}
@@ -336,7 +355,10 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 	if err != nil {
 		return t, err
 	}
-	nodes, err := launchCluster(ctx, binary, dir, ports, batch, threshold)
+	t.Startup.Stage = "launch"
+	launch := time.Now()
+	nodes, err := launchWithSlots(ctx, binary, dir, ports, batch, threshold, t.ListenerSlots)
+	t.Startup.LaunchNS = time.Since(launch).Nanoseconds()
 	if err != nil {
 		return t, err
 	}
@@ -355,23 +377,41 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 			}
 		}
 	}()
+	t.Startup.Stage = "operator-ready"
 	g.leader, err = ready(ctx, ports, 0)
+	t.Startup.ReadyNS = time.Since(g.start).Nanoseconds()
 	if err != nil {
 		return t, err
 	}
-	for range min(t.Producers, 8) {
+	t.Startup.Stage = "client-construction"
+	construction := time.Now()
+	channels := min(t.Producers, 8)
+	if *dedicated {
+		channels = t.Producers
+	}
+	for range channels {
 		c, e := streamclient.Dial(ports[g.leader+2], benchCluster, g.leader, demokit.TLSFiles(filepath.Join(dir, "client"), "stream"))
 		if e != nil {
 			return t, e
 		}
 		g.clients = append(g.clients, c)
 	}
+	t.Startup.ConstructNS = time.Since(construction).Nanoseconds()
+	if err = g.probe(&t.Startup); err != nil {
+		return t, err
+	}
+	var voters [][3]uint64
+	for i := range t.VoterPIDs {
+		t.VoterPIDs[i] = nodes[i+1].cmd.Process.Pid
+	}
 	var rss [][2]int64
-	_, endRSS := observeRSS(ctx, nodes, func(kib uint64) {
+	_, endRSS := observeRSS(ctx, nodes, func(kib uint64, perVoter [3]uint64) {
+		voters = append(voters, perVoter)
 		rss = append(rss, [2]int64{time.Since(g.start).Nanoseconds(), int64(kib)})
 	})
-	defer func() { t.RSSKiB, t.Samples = endRSS(); t.RSSSeries = rss }()
+	defer func() { t.RSSKiB, t.Samples = endRSS(); t.RSSSeries = rss; t.VoterRSSKiB = voters }()
 	if policy != nil {
+		t.Startup.Stage = "policy"
 		inner, stop := context.WithTimeout(ctx, 3*time.Second)
 		_, err = g.clients[0].SetRetention(inner, policy)
 		stop()
@@ -379,12 +419,12 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 			return t, err
 		}
 	}
+	t.Startup.Stage = "warmup"
 	start := time.Now()
 	for t.Warm < 8 || (t.Mode != "short" && t.Mode != "large" && t.Mode != "rotation" && time.Since(start) < 2*time.Second) {
-		if err = g.append(64+t.Warm%8, 1+t.Warm/8, nil); err != nil {
+		if err = g.warm(&t, 64+t.Warm%8, 1+t.Warm/8); err != nil {
 			return t, err
 		}
-		t.Warm++
 	}
 	if t.Mode == "turnover-kill" {
 		// Align the kill probe after the measured prefix, outside throughput accounting.
@@ -393,10 +433,9 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 		}
 		idx := g.observe(0).Status[g.leader-1].Applied
 		for i := 0; i < int(31-idx%32); i++ {
-			if err = g.append(72, i+1, nil); err != nil {
+			if err = g.warm(&t, 72, i+1); err != nil {
 				return t, err
 			}
-			t.Warm++
 		}
 	}
 	t.WarmNS = time.Since(start).Nanoseconds()
@@ -404,7 +443,16 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 	if err != nil {
 		return t, err
 	}
+	t.Startup.Stage = "ready"
 	t.Before = g.observe(0)
+	// Keep headroom for the bounded v1 WAL and the v2 event limit.
+	// A capacity stop never qualifies as a 30 second or 2048 call cell.
+	if t.Mode == "paired" && t.Size >= 16384 {
+		cap = (30<<20)/t.Size - t.Warm
+		if cap < 1 {
+			return t, errors.New("no common log capacity")
+		}
+	}
 	stop, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
@@ -423,18 +471,21 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 			}
 		}
 	}()
-	// Keep headroom for the bounded v1 WAL and the v2 event limit.
-	// A capacity stop never qualifies as a 30 second or 2048 call cell.
-	if t.Mode == "paired" && t.Size >= 16384 {
-		cap = (30<<20)/t.Size - t.Warm
-		if cap < 1 {
-			return t, errors.New("no common log capacity")
-		}
-	}
 	g.run(&t, cap, duration)
 	t.CapacityLimited = t.Mode == "paired" && t.Success == cap && cap < 2048 && t.DurationNS < int64(duration)
 	close(stop)
 	<-done
+	t.Foreground = g.observe(0)
+	t.Accounting, err = account(t.History, len(g.clients), t.DurationNS)
+	if err != nil {
+		return t, err
+	}
+	if t.Accounting.Issued != t.Attempts || t.Accounting.Pending != 0 {
+		return t, errors.New("incomplete attempt ledger")
+	}
+	if t.Mode != "scheduled" && t.Missed != 0 {
+		return t, errors.New("trial history limit reached")
+	}
 	if t.InvalidOffsets {
 		return t, errors.New("noncontiguous acknowledged offsets")
 	}
@@ -477,7 +528,7 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 			if t.Mode == "soak" && (d.Compactions < 10 || v.FirstReadableOffset <= 10*512 || t.DurationNS < int64(time.Hour)) {
 				return t, errors.New("short soak")
 			}
-			if t.Mode == "window" && v.RetainedBytes != 32<<20 {
+			if t.Mode == "window" && v.RetainedBytes != uint64(t.WindowMiB)<<20 {
 				return t, errors.New("window not filled")
 			}
 		}

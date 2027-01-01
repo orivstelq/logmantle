@@ -6,7 +6,8 @@ This checkout builds an unreleased v2 engine. Read the [engine contract](docs/V2
 before initializing voters or moving data. A v1 group needs a verified
 offline import into a new identity. Keep the original voters fenced.
 See [qualification](docs/V2-QUALIFICATION.md) for test coverage and open
-performance objectives.
+performance objectives. The [current measurements](docs/BENCHMARKS.md#immediate-group-submission)
+are preliminary.
 
 The [disposable lab](docs/LAB.md) provides isolated loopback faults,
 snapshot catch-up and receipt retry. See [candidate notes](docs/CANDIDATE.md)

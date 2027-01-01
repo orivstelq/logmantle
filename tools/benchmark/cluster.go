@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -111,7 +112,10 @@ func startCluster(ctx context.Context, binary, dir string, addresses [9]string, 
 	return launchCluster(ctx, binary, dir, addresses, batchSize, threshold)
 }
 
-func launchCluster(ctx context.Context, binary, dir string, addresses [9]string, batchSize int, threshold uint64) (workers [4]*child, err error) {
+func launchCluster(ctx context.Context, binary, dir string, addresses [9]string, batchSize int, threshold uint64) ([4]*child, error) {
+	return launchWithSlots(ctx, binary, dir, addresses, batchSize, threshold, 0)
+}
+func launchWithSlots(ctx context.Context, binary, dir string, addresses [9]string, batchSize int, threshold uint64, slots int) (workers [4]*child, err error) {
 	defer func() {
 		if err != nil {
 			for _, worker := range workers {
@@ -139,8 +143,8 @@ func launchCluster(ctx context.Context, binary, dir string, addresses [9]string,
 		}
 		tls := demokit.TLSFiles(sub, "stream")
 		cfg := config.Config{ClusterID: benchCluster, NodeID: id, Runtime: &config.Runtime{
-			AppendBatchSize: &batchSize,
-			DataDir:         filepath.Join(sub, "data"), PeerListen: addresses[id-1], ClientListen: addresses[id+2],
+			AppendBatchSize: &batchSize, ClientConnections: slots,
+			DataDir: filepath.Join(sub, "data"), PeerListen: addresses[id-1], ClientListen: addresses[id+2],
 			OperatorListen: addresses[id+5], Peers: peers, PeerTLS: demokit.TLSFiles(sub, "peer"), ClientTLS: &tls,
 		}}
 		if threshold > 0 {
@@ -207,7 +211,28 @@ func collectRSS(ctx context.Context, workers [4]*child) (chan struct{}, func() (
 	return observeRSS(ctx, workers, nil)
 }
 
-func observeRSS(ctx context.Context, workers [4]*child, sample func(uint64)) (chan struct{}, func() (uint64, int)) {
+// ps need not enumerate the requested PIDs in voter order. Reject an
+// incomplete sample, including the two-process interval after a kill.
+func voterSample(data string, ids []string) (uint64, [3]uint64, bool) {
+	fields := strings.Fields(data)
+	var values [3]uint64
+	if len(ids) != len(values) || len(fields) != 2*len(ids) {
+		return 0, values, false
+	}
+	var sum uint64
+	for i := 0; i < len(fields); i += 2 {
+		j := slices.Index(ids, fields[i])
+		rss, err := strconv.ParseUint(fields[i+1], 10, 64)
+		if err != nil || rss == 0 || j < 0 || values[j] != 0 {
+			return 0, values, false
+		}
+		values[j] = rss
+		sum += rss
+	}
+	return sum, values, true
+}
+
+func observeRSS(ctx context.Context, workers [4]*child, sample func(uint64, [3]uint64)) (chan struct{}, func() (uint64, int)) {
 	var lock sync.Mutex
 	var peak uint64
 	var samples int
@@ -220,25 +245,17 @@ func observeRSS(ctx context.Context, workers [4]*child, sample func(uint64)) (ch
 	measure := func() {
 		probe, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
-		data, err := exec.CommandContext(probe, "ps", "-o", "rss=", "-p", strings.Join(ids, ",")).Output()
+		data, err := exec.CommandContext(probe, "ps", "-o", "pid=,rss=", "-p", strings.Join(ids, ",")).Output()
 		if err != nil {
 			return
 		}
-		var sum uint64
-		fields := strings.Fields(string(data))
-		if len(fields) != len(ids) {
+		sum, current, valid := voterSample(string(data), ids)
+		if !valid {
 			return
-		}
-		for _, field := range fields {
-			value, err := strconv.ParseUint(field, 10, 64)
-			if err != nil {
-				return
-			}
-			sum += value
 		}
 		lock.Lock()
 		if sample != nil {
-			sample(sum)
+			sample(sum, current)
 		}
 		peak = max(peak, sum)
 		samples++
