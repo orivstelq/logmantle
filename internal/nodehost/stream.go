@@ -290,9 +290,20 @@ func (s *streamServer) Backup(_ *wire.BackupRequest, out wire.Stream_BackupServe
 	default:
 		return status.Error(codes.ResourceExhausted, "backup already running")
 	}
-	r, err := s.host.do(ctx, readRequest, func(n *consensus.Node, d uint64) (consensus.Ticket, error) { return n.Backup(d) })
+	var point consensus.BackupStream
+	defer point.Close()
+	r, err := s.host.do(ctx, readRequest, func(n *consensus.Node, d uint64) (consensus.Ticket, error) { return n.BeginBackup(&point, d) })
 	if err != nil {
 		return s.classify(err, false)
+	}
+	if len(r.Image) == 0 {
+		err := point.Send(func(off, total int, data []byte) error {
+			return out.Send(&wire.BackupChunk{Offset: uint64(off), Total: uint64(total), Data: data})
+		})
+		if err = errors.Join(err, point.Close()); err != nil {
+			return status.Error(codes.Internal, "backup stream failed")
+		}
+		return nil
 	}
 	for off := 0; off < len(r.Image); off += 128 << 10 {
 		if err = out.Send(&wire.BackupChunk{Offset: uint64(off), Total: uint64(len(r.Image)), Data: r.Image[off:min(off+(128<<10), len(r.Image))]}); err != nil {

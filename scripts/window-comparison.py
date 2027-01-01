@@ -41,6 +41,12 @@ def measure(root, window, packed, repeat):
         if (t["WindowMiB"] != window or t["PackedSnapshots"] != packed
                 or t["Mode"] != "window"):
             raise ValueError("wrong cell")
+        if window >= 64:
+            x = t["ExtendedCheck"]
+            row["extended"] = {k: x[k] for k in (
+                "Stage", "High", "Lagged", "Staged", "Installs", "Online",
+                "Offline", "Restored", "PeakKiB", "Samples", "Misses")}
+            row["extended"]["max_gap_ns"] = max(x["GapsNS"] or [0])
         # Keep observable failures even if the driver rejected reclamation.
         rows = []
         for a, b in zip(t["Before"]["Status"], t["After"]["Status"]):
@@ -53,6 +59,15 @@ def measure(root, window, packed, repeat):
         checker["rss"](t)
         metrics = checker["audit"](t, strict=False)
         row.update(metrics=metrics, failures=checker["gates"](metrics))
+        if window >= 64:
+            if (x["Stage"] != "complete" or x["High"] != t["Warm"]+t["Success"]+1056
+                    or x["Installs"] < 1 or x["Staged"] < window*1048576
+                    or x["Online"] != x["Offline"] or len(x["Online"]) != 64
+                    or len(x["Restored"]) != 64 or x["Restored"] == x["Online"]
+                    or x["Misses"] or x["Samples"] < 4):
+                row["failures"].append("rejoin or backup")
+            if x["PeakKiB"] > 256*1024:
+                row["failures"].append("restart RSS")
         if result.returncode == 0:
             row["state"] = "completed"
     except (KeyError, ValueError, TypeError, IndexError) as exc:

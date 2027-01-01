@@ -5,6 +5,7 @@ import math
 import os
 from pathlib import Path
 import runpy
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -101,16 +102,33 @@ def main():
         planned = list(plan())
         if len(set(planned)) != 55:
             raise ValueError("invalid schedule")
-        rows = [collect(root, cell, identity) for cell in planned]
-        invalid = [r["id"] for r in rows if r["state"] != "completed"]
+        rows, controls = [], []
+        for cell in planned:
+            ticks = (100, 50) if cell[2] % 2 == 0 else (50, 100)
+            for tick in (ticks if cell[0].endswith("kill") else (50,)):
+                row = collect(root, cell, identity, tick)
+                (controls if tick == 100 else rows).append(row)
+        all_rows = rows + controls
+        if len(all_rows) != 95 or len({r["id"] for r in all_rows}) != 95:
+            raise ValueError("incomplete tick pairs")
+        invalid = [r["id"] for r in all_rows if r["state"] != "completed"]
         print(json.dumps(dict(invalid=invalid, release_credit=False)), flush=True)
-        if invalid or len({r["raw"] for r in rows}) != len(planned):
+        if invalid or len({r["raw"] for r in all_rows}) != 95:
             return 1
+        controls_failed = False
+        for mode in ("steady-kill", "turnover-kill"):
+            control = [r["read_ms"] for r in controls if r["id"].startswith(mode)]
+            if len(control) != 20:
+                raise ValueError("missing control")
+            median = statistics.median(control)
+            print(json.dumps(dict(control_tick_ms=100, mode=mode, read_ms=control,
+                                  median=median, release_credit=False)))
+            controls_failed |= median > 900
         trials = [(dict(id=r["id"], states=["planned", "running", "completed"], **identity),
                    audit["load"](root/(r["id"]+".json"))) for r in rows]
         result = audit["series"](trials)
         print(json.dumps(result, allow_nan=False, sort_keys=True), flush=True)
-        return int(bool(result["failures"]))
+        return int(bool(result["failures"]) or controls_failed)
 
 if __name__ == "__main__":
     sys.exit(main())

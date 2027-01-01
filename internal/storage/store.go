@@ -170,6 +170,19 @@ func InspectLog(dir string, filesystem FS) (Report, []raftpb.Entry, error) {
 	return report, entries, err
 }
 
+// InspectExtended must run while the caller holds the stopped directory
+// lock. No recovery write, truncation or debris collection is performed.
+func InspectExtended(dir string, filesystem FS, visit func(*Store) error) error {
+	s, report, err := inspect(dir, filesystem)
+	if err != nil {
+		return err
+	}
+	if report.Version != 4 || report.IncompleteTailBytes != 0 || report.Commit != report.LastIndex {
+		return ErrRange
+	}
+	return visit(s)
+}
+
 func inspect(dir string, filesystem FS) (*Store, Report, error) {
 	s := newStore(dir, filesystem)
 	m, files, err := s.loadManifest()

@@ -115,6 +115,9 @@ func Backup(path string, dirs []string) (Report, error) {
 		if i == 0 {
 			version = r.Version
 		}
+		if i == 0 && version == 4 {
+			return backupExtended(parent, path, dirs)
+		}
 		if r.Version < 1 || r.Version > 3 {
 			return zero, errors.New("unknown storage version")
 		}
@@ -235,18 +238,29 @@ func read(path string) (Report, []byte, error) {
 }
 
 func Verify(path string) (Report, error) {
+	if r, ok, err := withExtended(path, "", nil); ok || err != nil {
+		return r, err
+	}
 	report, _, err := read(path)
 	return report, err
 }
 
-// Restore verifies the pinned image in memory once. Never reread an unchecked
-// path to supply the data used for creating the new group.
+// Restore verifies the source before publishing any voter. Extended
+// images stay on an open descriptor with individually verified ranges.
 func Restore(path, root, target, digest string) (Report, error) {
 	return restore(path, root, target, digest, storage.OSFS{})
 }
 
 func restore(path, root, target, digest string, fs storage.FS) (Report, error) {
 	var zero Report
+	if target == "" {
+		return zero, errors.New("restore requires a new cluster ID")
+	}
+	if r, ok, err := withExtended(path, target, func(r Report, source storage.ImageSource) error {
+		return restoreExtended(root, target, digest, r, source, fs)
+	}); ok || err != nil {
+		return r, err
+	}
 	r, data, err := read(path)
 	if err != nil {
 		return zero, err
@@ -324,8 +338,13 @@ func Online(ctx context.Context, c *streamclient.Client, cluster, path string) (
 	if err != nil {
 		return Report{}, err
 	}
-	var data []byte
-	var total uint64
+	tmp, err := os.CreateTemp(parent, ".logmantle-online-*")
+	if err != nil {
+		return Report{}, err
+	}
+	defer tmp.Close()
+	h := sha256.New()
+	var total, received uint64
 	for {
 		chunk, err := stream.Recv()
 		if errors.Is(err, io.EOF) {
@@ -334,24 +353,27 @@ func Online(ctx context.Context, c *streamclient.Client, cluster, path string) (
 		if err != nil {
 			return Report{}, err
 		}
-		if total == 0 && chunk.Total > 0 && chunk.Total <= limits.SnapshotBytes {
+		if total == 0 && chunk.Total > 0 && chunk.Total <= limits.ExtendedImage {
 			total = chunk.Total
-			data = make([]byte, 0, int(total))
 		}
-		if total == 0 || chunk.Total != total || chunk.Offset != uint64(len(data)) || len(chunk.Data) == 0 || len(chunk.Data) > 128<<10 || chunk.Offset+uint64(len(chunk.Data)) > total {
+		if total == 0 || chunk.Total != total || chunk.Offset != received || len(chunk.Data) == 0 || len(chunk.Data) > 128<<10 || uint64(len(chunk.Data)) > total-received {
 			return Report{}, errors.New("invalid backup chunk")
 		}
-		data = append(data, chunk.Data...)
+		if _, err := tmp.Write(chunk.Data); err != nil {
+			return Report{}, err
+		}
+		h.Write(chunk.Data)
+		received += uint64(len(chunk.Data))
 	}
-	if total != uint64(len(data)) {
+	if received == 0 || total != received {
 		return Report{}, io.ErrUnexpectedEOF
 	}
-	r, err := reportV2(data)
-	if err != nil {
+	if err := errors.Join(tmp.Sync(), tmp.Close()); err != nil {
 		return Report{}, err
 	}
-	if r.Source != cluster {
-		return Report{}, errors.New("wrong backup cluster")
+	r, err := Verify(tmp.Name())
+	if err != nil || r.Source != cluster || r.Version < 2 || r.SHA256 != fmt.Sprintf("%x", h.Sum(nil)) {
+		return Report{}, errors.Join(err, errors.New("backup verification failed"))
 	}
-	return writeImage(parent, path, data, r)
+	return r, finish(tmp.Name(), path)
 }

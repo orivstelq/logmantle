@@ -49,6 +49,8 @@ type failure struct {
 
 // No event data, credentials, addresses or storage paths enter the result.
 type trialResult struct {
+	ExtendedCheck windowCheck
+
 	KillUnixNS           int64
 	PackedSnapshots      bool
 	SamplePIDs           [][3]int
@@ -632,6 +634,10 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 				return t, errors.New("window not filled")
 			}
 		}
+	}
+	if *extendedTrial {
+		finishRSS()
+		err = g.checkExtended(binary, &t)
 	}
 	if t.Mode == "turnover-kill" || t.Mode == "steady-kill" {
 		finishRSS()

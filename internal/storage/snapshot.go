@@ -276,6 +276,15 @@ func InspectSnapshot(dir string, fs FS) (raftpb.Snapshot, error) {
 	return s.snapshot()
 }
 
+func (s *Store) PublishedMetadata() (raftpb.SnapshotMetadata, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.failed != nil {
+		return raftpb.SnapshotMetadata{}, s.failed
+	}
+	return raftpb.SnapshotMetadata{Index: s.m.base, Term: s.m.baseTerm, ConfState: raftpb.ConfState{Voters: []uint64{1, 2, 3}}}, nil
+}
+
 // PublishedView returns the metadata used by RawNode. Extended images
 // are streamed through a lease outside Raft state transitions.
 func (s *Store) PublishedView() (raftpb.Snapshot, bool, error) {
