@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -142,6 +143,9 @@ func (s *Store) pack(m manifest, source ImageSource) ([]byte, []partRef, error) 
 	order.PutUint64(desc[4:], m.snapshotGen)
 	order.PutUint64(desc[12:], m.base)
 	order.PutUint64(desc[20:], m.baseTerm)
+	// Only a read under this publication's exclusive lock can
+	// witness an immutable part. Never inherit an older cache hit.
+	s.cached = partRef{}
 	old := make(map[uint64]partRef, len(s.parts))
 	for _, r := range s.parts {
 		old[r.key] = r
@@ -161,15 +165,24 @@ func (s *Store) pack(m manifest, source ImageSource) ([]byte, []partRef, error) 
 			failed = ErrRange
 			return failed
 		}
-		r := partRef{m.snapshotGen, key, len(data), sha256.Sum256(data)}
-		if prior, ok := old[key]; ok && prior.size == r.size && prior.digest == r.digest {
-			if cap(scratch) < r.size {
-				scratch = make([]byte, r.size)
-			}
-			failed = prior.read(s, scratch[:r.size])
+		prior, found := old[key]
+		var r partRef
+		// readPacked sets cached only after reading and verifying the
+		// entire part from disk. Compare every byte, including metadata.
+		// A partial, evicted or unrelated range uses the normal path.
+		if found && s.cached == prior && bytes.Equal(data, s.cache) {
 			r = prior
 		} else {
-			failed = s.writeNew(r.name(), data)
+			r = partRef{m.snapshotGen, key, len(data), sha256.Sum256(data)}
+			if found && prior.size == r.size && prior.digest == r.digest {
+				if cap(scratch) < r.size {
+					scratch = make([]byte, r.size)
+				}
+				failed = prior.read(s, scratch[:r.size])
+				r = prior
+			} else {
+				failed = s.writeNew(r.name(), data)
+			}
 		}
 		if failed != nil {
 			return failed
@@ -183,8 +196,8 @@ func (s *Store) pack(m manifest, source ImageSource) ([]byte, []partRef, error) 
 		desc = append(desc, r.digest[:]...)
 		return nil
 	}
-	if err := source(s.readPacked, emit); err != nil || failed != nil {
-		return nil, nil, errors.Join(err, failed)
+	if err := source(s.readPacked, emit); err != nil || failed != nil || s.failed != nil {
+		return nil, nil, errors.Join(err, failed, s.failed)
 	}
 	if total == 0 {
 		return nil, nil, ErrRange

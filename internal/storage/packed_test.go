@@ -94,6 +94,78 @@ func TestPackedRetainsOnlyLiveRanges(t *testing.T) {
 	}
 }
 
+type rangeWitness struct {
+	storage.OSFS
+	opens int
+}
+
+func (w *rangeWitness) OpenFile(name string, flags int, mode os.FileMode) (storage.File, error) {
+	if flags == os.O_RDONLY {
+		if match, _ := filepath.Match("snap-part-*.lm", filepath.Base(name)); match {
+			w.opens++
+		}
+	}
+	return w.OSFS.OpenFile(name, flags, mode)
+}
+
+func TestPackedReuseRequiresFreshRead(t *testing.T) {
+	for _, action := range []string{"same", "changed", "damaged"} {
+		t.Run(action, func(t *testing.T) {
+			fs := &rangeWitness{}
+			dir := filepath.Join(t.TempDir(), "voter")
+			s, opts, snap, _ := startPacked(t, dir, fs)
+			mid := make([]byte, len(snap.Data)-32)
+			if err := s.ReadPacked(3, 16, mid); err != nil {
+				t.Fatal(err)
+			}
+			if action == "damaged" {
+				paths, err := filepath.Glob(filepath.Join(dir, "snap-part-*-00000000000000000001.lm"))
+				if err != nil || len(paths) != 1 {
+					t.Fatal(paths, err)
+				}
+				if err := os.WriteFile(paths[0], make([]byte, len(mid)), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fs.opens = 0
+			err := s.CompactStream(snap.Metadata, func(read storage.RangeReader, emit func(uint64, []byte) error) error {
+				if err := emit(0, snap.Data[:16]); err != nil {
+					return err
+				}
+				if err := read(3, 16, mid); err != nil {
+					return err
+				}
+				if action == "changed" {
+					mid[23]++
+					snap.Data[39]++
+				}
+				if err := emit(1, mid); err != nil {
+					return err
+				}
+				return emit(65, snap.Data[len(snap.Data)-16:])
+			})
+			if action == "damaged" {
+				if !errors.Is(err, storage.ErrCorrupt) || fs.opens != 1 {
+					t.Fatal("cached bytes hid storage damage", fs.opens, err)
+				}
+				return
+			}
+			if err != nil || fs.opens != 1 {
+				t.Fatal("unexpected part reads", fs.opens, err)
+			}
+			clear(mid)
+			disk, err := storage.OpenExisting(dir, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := disk.Snapshot()
+			if err != nil || !bytes.Equal(got.Data, snap.Data) {
+				t.Fatal("restart differs", err)
+			}
+		})
+	}
+}
+
 func TestPackedPublicationInterruptions(t *testing.T) {
 	for _, fault := range []faultfs.Fault{
 		{Operation: faultfs.Create, Prefix: "snap-part-"},

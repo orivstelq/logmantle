@@ -201,7 +201,7 @@ jobs:
             python3 -B scripts/window-comparison.py
           fi
   extended:
-    if: contains(github.event.head_commit.message, '[windows]')
+    if: contains(github.event.head_commit.message, '[windows]') || contains(github.event.head_commit.message, '[reuse]')
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:
@@ -225,7 +225,14 @@ jobs:
           go test -count=1 ./internal/storage ./internal/consensus ./tools/benchmark
           gofmt -d internal/peer internal/recovery internal/storage internal/consensus tools/benchmark internal/config internal/nodehost
       - name: Measure four complete windows at each capacity
-        run: python3 -B scripts/window-comparison.py --extended
+        env:
+          READ_STUDY: ${{ contains(github.event.head_commit.message, '[reuse]') }}
+        run: |
+          if [ "$READ_STUDY" = true ]; then
+            python3 -B scripts/window-comparison.py --reuse
+          else
+            python3 -B scripts/window-comparison.py --extended
+          fi
   timing:
     if: contains(github.event.head_commit.message, '[timings]') || contains(github.event.head_commit.message, '[baseline]')
     runs-on: ubuntu-24.04

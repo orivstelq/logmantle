@@ -16,10 +16,12 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def measure(root, window, packed, repeat, tick=0):
+def measure(root, window, packed, repeat, tick=0, variant="voter"):
     driver = root / "driver"
-    voter = root / "voter"
+    voter = root / variant
     label = f"window-{window}-{'packed' if packed else 'inline'}-{repeat}"
+    if variant != "voter":
+        label += "-reread"
     path = root / (label + ".json")
     command = [str(driver), "-binary", str(voter), "-trial", "window",
                "-producers", "64", "-size", "16384", "-append-batch-size", "64",
@@ -71,7 +73,8 @@ def measure(root, window, packed, repeat, tick=0):
         # Keep observable failures even if the driver rejected reclamation.
         rows = []
         for a, b in zip(t["Before"]["Status"], t["After"]["Status"]):
-            rows.append(dict(voter=b["ID"], publication=b.get("Publication"),
+            rows.append(dict(voter=b["ID"], build_ns=b["Diagnostics"]["SnapshotBuildNS"]-a["Diagnostics"]["SnapshotBuildNS"],
+                             publication=b.get("Publication"),
                              foreground={k: t["Foreground"]["Status"][b["ID"]-1]["Written"][k]-v
                                          for k, v in a["Written"].items()},
                              allocated=b["Diagnostics"]["UnlinkedAllocatedBytes"]-a["Diagnostics"]["UnlinkedAllocatedBytes"],
@@ -122,6 +125,21 @@ def main():
         cells.extend((32, p, r) for r in (1, 2) for p in ((True, False) if r == 1 else (False, True)))
         if sys.argv[1:] == ["--extended"]:
             cells = [(w, True, i) for i in range(2) for w in ((64, 128) if i == 0 else (128, 64))]
+        elif sys.argv[1:] == ["--reuse"]:
+            rev = "41620952656aed77888a0ae22bf2aa4fbe69b745"
+            path = "internal/storage/packed.go"
+            baseline = root/"previous.go"
+            baseline.write_bytes(subprocess.check_output(["git", "show", rev+":"+path]))
+            spec = root/"study.json"
+            spec.write_text(json.dumps({"Replace": {str(Path(path).resolve()): str(baseline)}}))
+            subprocess.run(["go", "build", "-trimpath", "-buildvcs=false", "-overlay", spec,
+                            "-o", root/"previous", "./cmd/logmantle"], check=True)
+            print(json.dumps(dict(control=rev, old=digest(baseline), new=digest(Path(path)),
+                                  control_binary=digest(root/"previous"), candidate=digest(root/"voter"))))
+            pairs = [(rep, arm) for rep in range(4)
+                     for arm in (("previous", "voter") if rep % 2 else ("voter", "previous"))]
+            results = [measure(root, 128, True, rep, variant=arm) for rep, arm in pairs]
+            return int(not all(results))
         elif sys.argv[1:] == ["--stall"]:
             pairs = [(rep, ms) for rep in range(6)
                      for ms in ((0, 60, 100), (60, 100, 0), (100, 0, 60),
