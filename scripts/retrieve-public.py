@@ -1,4 +1,6 @@
 """Recover only public diagnostic logs for matching builds in this repository."""
+import base64
+import gzip
 import hashlib
 from http.client import HTTPSConnection
 import json
@@ -11,7 +13,7 @@ import sys
 import tempfile
 from urllib.parse import urlsplit
 
-from trial_evidence import extract, unique
+from trial_evidence import approved, unique
 
 repo = "orivstelq/logmantle"
 prefix = "/repos/"+repo+"/actions/"
@@ -67,29 +69,74 @@ def expected(job):
 
 def recover(log, root, name, rev):
     plan = expected(name)
-    manifest = extract(log, root)
-    index = {v["evidence_id"]: k for k, v in manifest.items()}
-    require(set(index) == plan and len(manifest) == len(plan), "raw set")
-    record = {}
-    for line in log.read_text().splitlines():
-        line = re.sub(r"^\d{4}-\d\d-\d\dT\S+ ", "", line)
+    record, metadata, parts, index = {}, {}, {}, {}
+    withheld = []
+    malformed = 0
+    for line in log.read_text(encoding="utf-8-sig").splitlines():
+        line = re.sub(r"^\d{4}-\d\d-\d\dT\S+\s+", "", line)
+        if line.startswith("TRIAL5 "):
+            chunks = line.split()
+            if len(chunks) != 4 or not chunks[2].isdecimal():
+                malformed += 1
+                continue
+            _, sha, seq, data = chunks
+            values = parts.setdefault(sha, {})
+            if int(seq) in values:
+                malformed += 1
+            values[int(seq)] = data
+            continue
         if not line.startswith("{"):
             continue
         try:
             row = json.loads(line, object_pairs_hook=unique)
         except ValueError:
             continue
+        if "withheld" in row and row["withheld"] in plan:
+            withheld.append(row["withheld"])
+        if "evidence_id" in row:
+            label = row["evidence_id"]
+            if label not in plan or label in metadata:
+                malformed += 1
+                continue
+            metadata[label] = row
         label = row.get("id")
         if label in plan and ("exit" in row or label == "soak"):
-            require(label not in record, "duplicate result")
+            if label in record:
+                malformed += 1
             record[label] = row
-    require(set(record) == plan, "result set")
+    print(json.dumps(dict(planned=len(plan), metadata=len(metadata), logs=len(record),
+                          parts=len(parts), withheld=withheld, malformed=malformed,
+                          log_bytes=log.stat().st_size)), flush=True)
+    for label, meta in metadata.items():
+        sha = meta["sha256"]
+        try:
+            require(re.fullmatch("[a-f0-9]{64}", sha) and sha not in index.values(), "digest")
+            blocks = parts[sha]
+            require(set(blocks) == set(range(meta["chunks"])), "missing part")
+            wire = "".join(blocks[i] for i in range(len(blocks))).encode("ascii")
+            require(hashlib.sha256(wire).hexdigest() == meta["encoded_sha256"], "wire")
+            raw = gzip.decompress(base64.b64decode(wire, validate=True))
+            require(len(raw) == meta["size"] and hashlib.sha256(raw).hexdigest() == sha, "raw")
+            require(approved(json.loads(raw, object_pairs_hook=unique)), "unreviewed schema")
+            with (root/sha).open("xb") as f:
+                f.write(raw)
+            index[label] = sha
+        except Exception as exc:
+            print(json.dumps(dict(unverified=label, cause=type(exc).__name__,
+                                  line=exc.__traceback__.tb_lineno)))
     digest = hashlib.sha256("".join(sorted(k+" "+v+"\n" for k, v in index.items())).encode()).hexdigest()
-    print(json.dumps(dict(verified_raw=len(index), manifest=digest, source=rev,
-                          log_bytes=log.stat().st_size, release_credit=False)))
+    complete = (set(record) == plan == set(index) and not withheld and not malformed
+                and len(parts) == len(plan))
+    print(json.dumps(dict(verified_raw=len(index), manifest=digest, source=rev, complete=complete,
+                          release_credit=False)))
+    for label in sorted(plan-set(index)):
+        r = record.get(label, {})
+        summary = {k: r[k] for k in ("read_ms", "success", "attempts", "warm", "missed", "elapsed",
+                   "limited", "rate", "exit") if type(r.get(k)) in (int, float, bool)}
+        print(json.dumps(dict(unverified_summary=label, **summary)))
     invalid = []
     for label, sha in sorted(index.items()):
-        row = record[label]
+        row = record.get(label, {})
         t = audit["load"](root/sha)
         stats = dict(id=label, raw=sha, duration_ns=t["DurationNS"], success=t["Success"],
                      attempted=t["Attempts"], missed=t["Missed"], limited=t["CapacityLimited"],
@@ -136,7 +183,7 @@ def recover(log, root, name, rev):
             invalid.append(label)
         print(json.dumps(stats, allow_nan=False, sort_keys=True))
     print(json.dumps(dict(invalid=invalid, release_credit=False)))
-    return not invalid
+    return complete and not invalid
 
 
 def main():
@@ -173,7 +220,8 @@ def main():
                     ok = ok and passed and job["conclusion"] == "success"
             except Exception as exc:
                 print(json.dumps(dict(job_name=name, unavailable=type(exc).__name__,
-                                      line=exc.__traceback__.tb_lineno)))
+                                      line=exc.__traceback__.tb_lineno,
+                                      inner=exc.__traceback__.tb_next.tb_lineno if exc.__traceback__.tb_next else 0)))
                 ok = False
     return int(not ok)
 
