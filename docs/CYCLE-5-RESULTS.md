@@ -110,3 +110,30 @@ still cost leadership. Test all three settings across identical kill
 phases. Use each permutation in turn. Do not credit a fast failover
 if any receipt proof fails. Keep this setting provisional through the
 complete reference, stability and regression checks.
+
+## Early soak failure and stale receipt target
+
+The [60 ms soak](https://github.com/orivstelq/logmantle/actions/runs/53131052572/job/164527433040)
+stopped at 3.341 s after 162 warm writes, 17 measured confirmations
+and one unknown (worker 0, sequence 18). The old leader had last index
+185 and applied index 184. It agreed with one peer in term two while
+another voter had reached term three. All three receipt lookups returned
+code 9. The outcome remains unknown. The largest tick delays of 1.32 to
+1.38 s were already visible before measurement. The slowest sync bucket
+increased on all three voters, with no precise timing inside the bucket.
+
+The driver previously copied the effective packed setting only after
+successful convergence. Early return therefore produced a secondary
+format error despite packed status on all three voters. Capture the
+warm status and check every soak observation. Reject any incomplete
+work before interpreting the format. During post-failure reconciliation
+wait for a leader with a drained log in the highest visible term.
+Keep the deadline and the quorum receipt requirement. No timed mutation
+is retried and a later receipt cannot turn the run into a success.
+
+The next candidate records the duration and completion time of the
+last sync above 25 ms. Compare with the previous sample and election
+timestamps to distinguish old stalls from current ones. This bounded
+observation can miss intervening calls. It cannot attribute delay to
+a device. Preserve the 60 ms provisional setting, the full hour and
+all original comparison controls for this revision.

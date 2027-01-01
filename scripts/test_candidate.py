@@ -10,6 +10,22 @@ audit = gate["check"]
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_soak_settings(self):
+        verify = runpy.run_path("scripts/endurance-check.py")["verify_soak"]
+        point = dict(Status=[dict(ID=i, Diagnostics=dict(Packed=True, Extended=False, TickMS=60))
+                             for i in (1, 2, 3)])
+        t = dict(Mode="soak", Before=point, Series=[copy.deepcopy(point)],
+                 Foreground=point, After=point, PackedSnapshots=True,
+                 Failed=None, Attempts=10, Success=10, Missed=0)
+        verify(t)
+        for k, value in (("TickMS", 50), ("Packed", False), ("Extended", True)):
+            wrong = copy.deepcopy(t)
+            wrong["Series"][0]["Status"][1]["Diagnostics"][k] = value
+            with self.assertRaises(ValueError):
+                verify(wrong)
+        with self.assertRaisesRegex(ValueError, "incomplete soak writes"):
+            verify(dict(t, PackedSnapshots=False, Failed=[{}], Success=9))
+
     def test_planned_set(self):
         names = gate["ids"]()
         self.assertEqual(len(names), 1230)

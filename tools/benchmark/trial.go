@@ -456,8 +456,16 @@ func (g *trialGroup) reconcileFailures(t *trialResult) {
 }
 
 func lookupCandidate(obs observation) uint64 {
+	// An old leader and one stale follower can agree while the third
+	// voter is already in a higher term. Wait for a drained leader at
+	// the highest observed term. Only a quorum read can prove a receipt.
+	var highest uint64
 	for _, v := range obs.Status {
-		if v.ID == 0 || v.ID > 3 || v.Term == 0 || v.Stopped || !v.IsLeader || v.Leader != v.ID || v.Applied != v.Commit {
+		highest = max(highest, v.Term)
+	}
+	for _, v := range obs.Status {
+		if v.ID == 0 || v.ID > 3 || v.Term == 0 || v.Term != highest || v.Stopped ||
+			!v.IsLeader || v.Leader != v.ID || v.Last != v.Commit || v.Applied != v.Commit {
 			continue
 		}
 		for _, peer := range obs.Status {
@@ -691,6 +699,8 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 	if len(t.Before.Errors) > 0 {
 		return t, errors.New("missing warmup status")
 	}
+	// Record the observed format even on a failed foreground append.
+	t.PackedSnapshots = t.Before.Status[0].Diagnostics.Packed
 	// Keep headroom for the bounded v1 WAL and the v2 event limit.
 	// A capacity stop never qualifies as a 30 second or 2048 call cell.
 	if t.Mode == "paired" && t.Size >= 16384 {
@@ -765,7 +775,9 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 			return t, errors.New("missing periodic status")
 		}
 	}
-	t.PackedSnapshots = t.After.Status[0].Diagnostics.Packed || *packedTrial
+	if (*packedTrial && !t.PackedSnapshots) || t.PackedSnapshots != t.After.Status[0].Diagnostics.Packed {
+		return t, errors.New("unexpected storage mode")
+	}
 	for i, v := range t.After.Status {
 		if (*inlineMode && v.Diagnostics.Packed) || v.Diagnostics.Packed != t.After.Status[0].Diagnostics.Packed || v.Diagnostics.Extended != t.After.Status[0].Diagnostics.Extended {
 			return t, errors.New("inconsistent voter storage mode")

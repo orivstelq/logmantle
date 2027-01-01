@@ -45,6 +45,7 @@ func TestPostFailureObservation(t *testing.T) {
 	var obs observation
 	v, peer := &obs.Status[0], &obs.Status[1]
 	v.ID, v.Leader, v.Term, v.Commit, v.Applied, v.IsLeader = 1, 1, 4, 12, 12, true
+	v.Last = v.Commit
 	peer.ID, peer.Leader, peer.Term = 2, 1, 3
 	if lookupCandidate(obs) != 0 {
 		t.Fatal("stale term")
@@ -52,6 +53,20 @@ func TestPostFailureObservation(t *testing.T) {
 	peer.Term++
 	if lookupCandidate(obs) != 1 {
 		t.Fatal("no read target")
+	}
+	third := &obs.Status[2]
+	third.ID, third.Term = 3, 5
+	if lookupCandidate(obs) != 0 {
+		t.Fatal("two stale voters hid a newer election")
+	}
+	third.Term = v.Term
+	v.Last++
+	if lookupCandidate(obs) != 0 {
+		t.Fatal("uncommitted suffix")
+	}
+	v.Last--
+	if lookupCandidate(obs) != 1 {
+		t.Fatal("drained leader")
 	}
 	v.Applied--
 	if lookupCandidate(obs) != 0 {

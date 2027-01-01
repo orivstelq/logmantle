@@ -17,6 +17,7 @@ type nodeMetrics struct {
 	age, peak, groups, items, bytes atomic.Uint64
 	queuedBytes                     atomic.Int64
 	buckets                         [5]atomic.Uint64
+	slowSync                        atomic.Pointer[[2]uint64]
 
 	registry                              *prometheus.Registry
 	admission, operations, unknown, dedup *prometheus.CounterVec
@@ -160,6 +161,9 @@ func (m *nodeMetrics) observeSync(target string, elapsed time.Duration) {
 		i++
 	}
 	m.buckets[i].Add(1)
+	if i == len(m.buckets)-1 {
+		m.slowSync.Store(&[2]uint64{uint64(time.Now().UnixNano()), uint64(elapsed)})
+	}
 }
 func (m *nodeMetrics) notePeak(n int) {
 	for old := m.peak.Load(); old < uint64(n); old = m.peak.Load() {
@@ -180,6 +184,9 @@ func (m *nodeMetrics) fill(d *consensus.Diagnostics, n int) {
 	d.QueuePeak = m.peak.Load()
 	d.QueueWaitNS = m.age.Load()
 	d.Groups, d.GroupAppends, d.GroupBytes = m.groups.Load(), m.items.Load(), m.bytes.Load()
+	if slow := m.slowSync.Load(); slow != nil {
+		d.LastSlowSync = *slow
+	}
 	for i := range d.SyncBuckets {
 		d.SyncBuckets[i] = m.buckets[i].Load()
 	}

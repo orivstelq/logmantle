@@ -14,6 +14,27 @@ import (
 	"github.com/orivstelq/logmantle/internal/testkit"
 )
 
+func TestSlowSyncObservation(t *testing.T) {
+	m := newMetrics()
+	var d consensus.Diagnostics
+	m.observeSync("wal", 25*time.Millisecond)
+	m.fill(&d, 0)
+	if d.LastSlowSync != [2]uint64{} {
+		t.Fatal("boundary counted as slow")
+	}
+	m.observeSync("wal", 620*time.Millisecond)
+	m.fill(&d, 0)
+	stamp := d.LastSlowSync
+	if stamp[0] == 0 || stamp[1] != uint64(620*time.Millisecond) || d.SyncBuckets[4] != 1 {
+		t.Fatal(stamp, d.SyncBuckets)
+	}
+	m.observeSync("wal", time.Millisecond)
+	m.fill(&d, 0)
+	if d.LastSlowSync != stamp || d.SyncBuckets[0] != 1 {
+		t.Fatal("lost stall witness")
+	}
+}
+
 func wait(t *testing.T, condition func() bool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)

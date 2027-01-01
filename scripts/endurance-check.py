@@ -6,12 +6,32 @@ import sys
 check = runpy.run_path("scripts/audit-trials.py")
 
 
+def verify_soak(t):
+    if t["Mode"] != "soak":
+        raise ValueError("wrong experiment")
+    if t["Failed"] or t["Success"] != t["Attempts"] or t["Missed"]:
+        raise ValueError("incomplete soak writes")
+    if t["PackedSnapshots"] is not True:
+        raise ValueError("missing packed observation")
+    for group in (t["Before"], *(t["Series"] or []), t["Foreground"], t["After"]):
+        voters = group["Status"]
+        if [v["ID"] for v in voters] != [1, 2, 3]:
+            raise ValueError("incomplete voters")
+        for v in voters:
+            d = v["Diagnostics"]
+            if d["Packed"] is not True or d["Extended"] is not False or d["TickMS"] != 60:
+                raise ValueError("unexpected soak settings")
+
+
 def main():
     from trial_evidence import emit
     preserved = emit("soak", sys.argv[1])
     t = check["load"](sys.argv[1])
-    if t["Mode"] != "soak" or t["PackedSnapshots"] is not True:
-        raise ValueError("wrong experiment")
+    if t["Failed"] or t["Success"] != t["Attempts"] or t["Missed"]:
+        print(json.dumps(dict(id="soak", attempts=t["Attempts"], success=t["Success"],
+                              missed=t["Missed"], elapsed=t["DurationNS"], release_credit=False,
+                              public_raw=preserved, incomplete=True)), flush=True)
+    verify_soak(t)
     check["rss"](t)
     metrics = check["audit"](t, strict=False)
     rows = list(check["timeline"](t))

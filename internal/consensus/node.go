@@ -78,6 +78,10 @@ type Diagnostics struct {
 	PeerRTT             [5]uint64
 	Phases              ElectionPhases
 
+	// LastSlowSync holds the completion time (Unix ns) and elapsed ns
+	// of the most recent sync in the slowest histogram bucket.
+	LastSlowSync [2]uint64
+
 	storage.Ownership
 	storage.Lifecycle
 	StagingBytes                                                                        uint64
