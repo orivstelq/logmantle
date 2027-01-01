@@ -64,6 +64,7 @@ func (n *Node) LookupReceipt(actor, producer string, seq uint64, payload []byte,
 }
 
 type streamState struct {
+	extended                     bool
 	backing                      *payloadIndex
 	evictions                    uint64
 	expired, maxEvents, maxBytes uint64
@@ -89,14 +90,29 @@ func validIdentifier(s string, maxSize int) bool {
 	return true
 }
 
+func retentionLimit(extended bool) int {
+	if extended {
+		return limits.ExtendedRetention
+	}
+	return limits.StorageBytes
+}
+
 func encodeMutation(cmd *wire.MutationV1) ([]byte, error) {
-	if err := validateMutation(cmd); err != nil {
+	return encodeFor(cmd, false)
+}
+
+func encodeFor(cmd *wire.MutationV1, extended bool) ([]byte, error) {
+	if err := validateFor(cmd, extended); err != nil {
 		return nil, err
 	}
 	return proto.MarshalOptions{Deterministic: true}.MarshalAppend([]byte{0, 1}, cmd)
 }
 
 func decodeMutation(data []byte) (*wire.MutationV1, error) {
+	return decodeFor(data, false)
+}
+
+func decodeFor(data []byte, extended bool) (*wire.MutationV1, error) {
 	if len(data) < 3 || len(data) > limits.PayloadBytes || data[0] != 0 || data[1] != 1 {
 		return nil, errors.New("unsupported replicated command version")
 	}
@@ -105,7 +121,7 @@ func decodeMutation(data []byte) (*wire.MutationV1, error) {
 	if err := options.Unmarshal(data[2:], cmd); err != nil {
 		return nil, fmt.Errorf("decode stream command: %w", err)
 	}
-	encoded, err := encodeMutation(cmd)
+	encoded, err := encodeFor(cmd, extended)
 	if err != nil {
 		return nil, err
 	}
@@ -116,6 +132,10 @@ func decodeMutation(data []byte) (*wire.MutationV1, error) {
 }
 
 func validateMutation(cmd *wire.MutationV1) error {
+	return validateFor(cmd, false)
+}
+
+func validateFor(cmd *wire.MutationV1, extended bool) error {
 	if !voter(cmd.Voter) || cmd.Request == 0 || !ValidPrincipal(cmd.Principal) {
 		return ErrInvalid
 	}
@@ -125,7 +145,7 @@ func validateMutation(cmd *wire.MutationV1) error {
 			return nil
 		}
 	case *wire.MutationV1_Retention:
-		if p := op.Retention; p != nil && p.MaxEvents <= limits.Entries && p.MaxBytes <= limits.StorageBytes {
+		if p := op.Retention; p != nil && p.MaxEvents <= limits.Entries && p.MaxBytes <= uint64(retentionLimit(extended)) {
 			return nil
 		}
 	case *wire.MutationV1_Checkpoint:
@@ -151,14 +171,14 @@ func (s *streamState) canAppend(size int) bool {
 	// A single configured limit can evict enough data to fit the other
 	// hard ceiling. Check the prospective suffix before rejecting it.
 	count, total := len(s.events)+1, s.bytes+size
-	if count <= limits.Entries && total <= limits.StorageBytes {
+	if count <= limits.Entries && total <= retentionLimit(s.extended) {
 		return true
 	}
 	if s.maxBytes != 0 && uint64(total) > s.maxBytes {
 		return true
 	}
 	if s.maxEvents != 0 && uint64(count) > s.maxEvents && len(s.events) > 0 {
-		return total-s.payloadSize(s.events[0]) <= limits.StorageBytes
+		return total-s.payloadSize(s.events[0]) <= retentionLimit(s.extended)
 	}
 	return false
 }
@@ -249,7 +269,7 @@ func (s *streamState) applyData(e raftpb.Entry) (uint64, uint64, Result, error) 
 		}
 		return a.node, a.request, s.addEvent(e.Index, a.payload), nil
 	}
-	cmd, err := decodeMutation(e.Data)
+	cmd, err := decodeFor(e.Data, s.extended)
 	if err != nil {
 		return 0, 0, Result{}, err
 	}
@@ -294,7 +314,7 @@ func (n *Node) Produce(actor, producer string, sequence uint64, payload []byte, 
 }
 
 func (n *Node) SetRetention(actor string, events, bytes, deadline uint64) (Ticket, error) {
-	if !n.options.V2 || !ValidPrincipal(actor) || events > limits.Entries || bytes > limits.StorageBytes {
+	if !n.options.V2 || !ValidPrincipal(actor) || events > limits.Entries || bytes > uint64(retentionLimit(n.options.Extended)) {
 		return Ticket{}, ErrInvalid
 	}
 	return n.mutate(&wire.MutationV1{Principal: actor, Operation: &wire.MutationV1_Retention{Retention: &wire.RetentionPolicy{MaxEvents: events, MaxBytes: bytes}}}, deadline)
@@ -314,7 +334,7 @@ func (n *Node) mutate(cmd *wire.MutationV1, deadline uint64) (Ticket, error) {
 		return Ticket{}, err
 	}
 	cmd.Voter, cmd.Request = n.options.Identity.NodeID, n.sequence
-	data, err := encodeMutation(cmd)
+	data, err := encodeFor(cmd, n.options.Extended)
 	if err != nil {
 		return Ticket{}, err
 	}

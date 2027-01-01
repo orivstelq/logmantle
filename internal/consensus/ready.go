@@ -57,11 +57,21 @@ func (n *Node) handleReady(batch raft.Ready) error {
 		if !n.options.V2 {
 			return ErrSnapshot
 		}
-		state, err := validateStateSnapshot(batch.Snapshot, n.options.Identity.ClusterID)
-		if err != nil {
-			return err
+		var state streamState
+		var err error
+		if n.options.Extended {
+			if n.staged == nil || !n.staged.matches(batch.Snapshot) {
+				return ErrSnapshot
+			}
+			state = n.staged.im.state
+			err = n.disk.InstallStream(batch.Snapshot.Metadata, batch.Entries, batch.HardState, n.staged.source(n.staged.im.cluster))
+		} else {
+			state, err = validateStateSnapshot(batch.Snapshot, n.options.Identity.ClusterID)
+			if err == nil {
+				err = n.disk.Install(batch.Snapshot, batch.Entries, batch.HardState)
+			}
 		}
-		if err = n.disk.Install(batch.Snapshot, batch.Entries, batch.HardState); err != nil {
+		if err != nil {
 			return fmt.Errorf("install snapshot: %w", err)
 		}
 		published := batch.Snapshot

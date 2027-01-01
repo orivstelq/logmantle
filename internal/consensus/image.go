@@ -89,7 +89,11 @@ func (s *streamState) encodePortable(cluster string, index, term uint64) (raftpb
 func (s *streamState) emitImage(cluster string, index, term uint64, read storage.RangeReader, emit func(uint64, []byte) error) error {
 	h := sha256.New()
 	data := make([]byte, 0, 256)
-	data = append(data, stateMagic...)
+	if s.extended {
+		data = append(data, extendedMagic...)
+	} else {
+		data = append(data, stateMagic...)
+	}
 	put := func(n uint64) { data = binary.BigEndian.AppendUint64(data, n) }
 	str := func(v string) { put(uint64(len(v))); data = append(data, v...) }
 	str(cluster)
@@ -277,6 +281,9 @@ func validateStateSnapshot(snap raftpb.Snapshot, cluster string) (streamState, e
 }
 
 func (n *Node) capture() (raftpb.Snapshot, error) {
+	if n.options.Extended {
+		return raftpb.Snapshot{}, storage.ErrLimit
+	}
 	if trace.IsEnabled() {
 		defer trace.StartRegion(context.Background(), "image").End()
 	}

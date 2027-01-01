@@ -39,6 +39,8 @@ type route struct {
 }
 
 type Transport struct {
+	extended                        bool
+	staging                         atomic.Uint64
 	receiving                       atomic.Bool
 	sent, received, failedTransfers atomic.Uint64
 	reports                         chan Delivery
@@ -76,7 +78,7 @@ func New(identity config.Config, settings config.Runtime) (*Transport, error) {
 	if err != nil {
 		return nil, fmt.Errorf("bind peer listener: %w", err)
 	}
-	t := &Transport{reports: make(chan Delivery, 2), installations: make(chan Installation),
+	t := &Transport{extended: settings.Extended, reports: make(chan Delivery, 2), installations: make(chan Installation),
 		authority: material, identity: identity, listener: rpcbound.Limit(l, settings.Connections),
 		inbox: make(chan consensus.Packet, settings.Queue), timeout: settings.PeerTimeout(),
 		failure: make(chan error, 1),
@@ -177,7 +179,7 @@ func (t *Transport) send(packet consensus.Packet, attempt uint64, open func() (*
 	if err != nil {
 		return fmt.Errorf("marshal local Raft packet: %w", err)
 	}
-	message := &wire.PeerMessage{ClusterId: packet.ClusterID, SenderId: m.From, DestinationId: m.To, RaftMessage: data}
+	message := &wire.PeerMessage{ClusterId: t.wireCluster(), SenderId: m.From, DestinationId: m.To, RaftMessage: data}
 	select {
 	case frame.queue <- message:
 		return nil
@@ -220,7 +222,7 @@ func (t *Transport) Deliver(ctx context.Context, frame *wire.PeerMessage) (*wire
 	}
 	state, ok := rpcbound.TLSState(ctx)
 	id := frame.GetSenderId()
-	if !ok || frame.GetClusterId() != t.identity.ClusterID || id < 1 || id > 3 || id == t.identity.NodeID ||
+	if !ok || frame.GetClusterId() != t.wireCluster() || id < 1 || id > 3 || id == t.identity.NodeID ||
 		!secure.DNSIdentity(state.PeerCertificates[0], secure.PeerName(t.identity.ClusterID, id), x509.ExtKeyUsageClientAuth) {
 		return nil, status.Error(codes.PermissionDenied, "peer identity does not match the authenticated voter")
 	}
@@ -232,8 +234,8 @@ func (t *Transport) Deliver(ctx context.Context, frame *wire.PeerMessage) (*wire
 	if err := decodeMessage(data, &m); err != nil || m.From != id || m.To != frame.GetDestinationId() {
 		return nil, status.Error(codes.InvalidArgument, "invalid Raft message encoding")
 	}
-	packet := consensus.Packet{ClusterID: frame.GetClusterId(), Message: m}
-	if err := consensus.ValidatePacket(packet, t.identity); err != nil {
+	packet := consensus.Packet{ClusterID: t.identity.ClusterID, Message: m}
+	if err := consensus.ValidatePacketFor(packet, t.identity, t.extended); err != nil {
 		return nil, status.Error(codes.InvalidArgument, "invalid Raft message")
 	}
 	if t.stopped.Load() || ctx.Err() != nil {

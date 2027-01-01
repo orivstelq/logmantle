@@ -44,6 +44,7 @@ const (
 type Options struct {
 	V2              bool
 	Packed          bool
+	Extended        bool
 	SnapshotEntries uint64
 	ObserveSync     func(string, time.Duration)
 	Identity        config.Config
@@ -67,6 +68,7 @@ type FollowerProgress struct {
 // participates in elections, application decisions or durable recovery.
 type Diagnostics struct {
 	storage.Lifecycle
+	StagingBytes                                                                        uint64
 	ReceiptEvictions, SnapshotBuildNS, TransferSent, TransferReceived, TransferFailures uint64
 	Queued, QueueBytes, QueuePeak, QueueWaitNS, Groups, GroupAppends, GroupBytes        uint64
 	SyncBuckets                                                                         [5]uint64
@@ -101,6 +103,8 @@ type Event struct {
 // Node is single-owner. The host serializes Tick, Step, client calls and Drain.
 // Ticket channels are receive-only and may be waited on from other goroutines.
 type Node struct {
+	staged *stagedImage
+
 	transfers                  [3]transferState
 	publication                [3]CutProgress
 	raw                        *raft.RawNode
@@ -125,7 +129,7 @@ func Open(dir string, opts Options) (*Node, error) {
 	if opts.RequireExisting {
 		openStorage = storage.OpenExisting
 	}
-	disk, err := openStorage(dir, storage.Options{V2: opts.V2, Packed: opts.Packed, FS: opts.FS, Identity: opts.Identity, ObserveSync: opts.ObserveSync})
+	disk, err := openStorage(dir, storage.Options{V2: opts.V2, Packed: opts.Packed, Extended: opts.Extended, FS: opts.FS, Identity: opts.Identity, ObserveSync: opts.ObserveSync})
 	if err != nil {
 		return nil, err
 	}
@@ -134,18 +138,23 @@ func Open(dir string, opts Options) (*Node, error) {
 		return nil, fmt.Errorf("recover consensus: %w", err)
 	}
 	n := &Node{disk: disk, view: view, options: opts, operations: make(map[uint64]*operation)}
+	n.stream.extended = opts.Extended
 	snap, err := view.MemoryStorage.Snapshot()
 	if err != nil {
 		return nil, err
 	}
 	if !raft.IsEmptySnap(snap) {
-		n.stream, err = validateStateSnapshot(snap, opts.Identity.ClusterID)
+		if opts.Extended {
+			n.stream, err = openExtended(disk, snap.Metadata, opts.Identity.ClusterID)
+		} else {
+			n.stream, err = validateStateSnapshot(snap, opts.Identity.ClusterID)
+		}
 		if err != nil {
 			return nil, err
 		}
 		n.applied = snap.Metadata.Index
 		n.movePayloads(n.applied)
-		if opts.Packed {
+		if opts.Packed && !opts.Extended {
 			// Rebuild the metadata-only view before constructing RawNode.
 			last, err := view.LastIndex()
 			if err != nil {
@@ -234,7 +243,7 @@ func (n *Node) Step(packet Packet) error {
 	if err := n.health(); err != nil {
 		return err
 	}
-	if err := ValidatePacket(packet, n.options.Identity); err != nil {
+	if err := ValidatePacketFor(packet, n.options.Identity, n.options.Extended); err != nil {
 		if errors.Is(err, ErrSnapshot) {
 			return n.stop(err)
 		}
@@ -251,7 +260,11 @@ func (n *Node) Step(packet Packet) error {
 		if m.Term < basic.Term {
 			return ErrPeer
 		}
-		if _, err := validateStateSnapshot(*m.Snapshot, packet.ClusterID); err != nil {
+		if n.options.Extended {
+			if n.staged == nil || !n.staged.matches(*m.Snapshot) {
+				return ErrPeer
+			}
+		} else if _, err := validateStateSnapshot(*m.Snapshot, packet.ClusterID); err != nil {
 			return ErrPeer
 		}
 	}
@@ -348,6 +361,10 @@ func (n *Node) health() error {
 
 // ValidatePacket checks the static wire contract before the owner steps Raft.
 func ValidatePacket(packet Packet, identity config.Config) error {
+	return ValidatePacketFor(packet, identity, false)
+}
+
+func ValidatePacketFor(packet Packet, identity config.Config, extended bool) error {
 	m := packet.Message
 	id := identity.NodeID
 	if packet.ClusterID != identity.ClusterID || m.To != id || !voter(m.From) || m.From == id {
@@ -385,7 +402,7 @@ func ValidatePacket(packet Packet, identity config.Config) error {
 				return fmt.Errorf("%w: invalid append entry", ErrPeer)
 			}
 			prior = e.Term
-			if err := validateEntry(e, identity.ClusterID); err != nil {
+			if err := validateEntryFor(e, identity.ClusterID, extended); err != nil {
 				return fmt.Errorf("%w: %w", ErrPeer, err)
 			}
 		}

@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"io"
+	"os"
 	"time"
 
 	"github.com/orivstelq/logmantle/internal/consensus"
@@ -24,6 +25,8 @@ const chunkBytes = 128 << 10
 const snapshotTimeout = 15 * time.Second
 
 type Installation struct {
+	File    io.ReaderAt
+	Size    int
 	Packet  consensus.Packet
 	Done    chan bool
 	Context context.Context
@@ -55,7 +58,7 @@ func (t *Transport) transfer(ctx context.Context, r *route) {
 		case attempt := <-r.snapshots:
 			m := attempt.message
 			call, cancel := context.WithTimeout(ctx, snapshotTimeout)
-			size, err := attempt.send(call, client, t.identity.ClusterID)
+			size, err := attempt.send(call, client, t.wireCluster())
 			cancel()
 			if err != nil {
 				t.drop(r)
@@ -118,6 +121,17 @@ func sendChunks(ctx context.Context, client wire.PeerClient, cluster string, m r
 
 // Receive exactly one bounded image. The RPC waits for the owner to finish
 // its Ready and publication barriers. It cannot grant replication credit.
+func (t *Transport) StagingBytes() uint64 { return t.staging.Load() }
+
+// A slash cannot occur in a cluster name. A mixed-mode peer is rejected
+// even on the first heartbeat, before a retention change can commit.
+func (t *Transport) wireCluster() string {
+	if t.extended {
+		return "LMS3/" + t.identity.ClusterID
+	}
+	return t.identity.ClusterID
+}
+
 func (t *Transport) Install(in wire.Peer_InstallServer) error {
 	ctx := in.Context()
 	deadline, ok := ctx.Deadline()
@@ -134,24 +148,55 @@ func (t *Transport) Install(in wire.Peer_InstallServer) error {
 	}
 	state, ok := rpcbound.TLSState(ctx)
 	id := first.SenderId
-	if !ok || first.ClusterId != t.identity.ClusterID || id < 1 || id > 3 || id == t.identity.NodeID || first.DestinationId != t.identity.NodeID ||
+	if !ok || first.ClusterId != t.wireCluster() || id < 1 || id > 3 || id == t.identity.NodeID || first.DestinationId != t.identity.NodeID ||
 		!secure.DNSIdentity(state.PeerCertificates[0], secure.PeerName(t.identity.ClusterID, id), x509.ExtKeyUsageClientAuth) {
 		return status.Error(codes.PermissionDenied, "invalid snapshot identity")
 	}
 	invalid := status.Error(codes.InvalidArgument, "invalid snapshot frame")
-	if first.Total == 0 || first.Total > limits.SnapshotBytes || len(first.Digest) != 32 {
+	limit := limits.SnapshotBytes
+	if t.extended {
+		limit = limits.ExtendedImage
+	}
+	if first.Total == 0 || first.Total > uint64(limit) || len(first.Digest) != 32 {
 		return invalid
 	}
-	data := make([]byte, 0, int(first.Total))
+	var file *os.File
+	var data []byte
+	if t.extended {
+		file, err = os.CreateTemp("", "logmantle-incoming-*")
+		if err != nil {
+			return status.Error(codes.ResourceExhausted, "snapshot staging unavailable")
+		}
+		defer file.Close()
+		// Only the open descriptor owns this scratch file. Neither a
+		// crash nor a timed out peer leaves a named staging generation.
+		if err = os.Remove(file.Name()); err != nil {
+			return status.Error(codes.Internal, "cannot isolate staging")
+		}
+	} else {
+		data = make([]byte, 0, int(first.Total))
+	}
+	h := sha256.New()
+	received := 0
 	c := first
 	for {
-		if c.Offset != uint64(len(data)) || len(c.Data) != min(chunkBytes, int(first.Total)-len(data)) || len(c.ProtoReflect().GetUnknown()) != 0 {
+		if c.Offset != uint64(received) || len(c.Data) != min(chunkBytes, int(first.Total)-received) || len(c.ProtoReflect().GetUnknown()) != 0 {
 			return invalid
 		}
 		if c != first && (c.SenderId != 0 || c.DestinationId != 0 || c.ClusterId != "" || c.Total != 0 || c.LeaderTerm != 0 || c.Term != 0 || c.Index != 0 || len(c.Digest) != 0) {
 			return invalid
 		}
-		data = append(data, c.Data...)
+		if file != nil {
+			count, err := file.Write(c.Data)
+			t.staging.Add(uint64(count))
+			if err != nil || count != len(c.Data) {
+				return status.Error(codes.ResourceExhausted, "cannot stage snapshot")
+			}
+		} else {
+			data = append(data, c.Data...)
+		}
+		h.Write(c.Data)
+		received += len(c.Data)
 		t.received.Add(uint64(len(c.Data)))
 		c, err = in.Recv()
 		if errors.Is(err, io.EOF) {
@@ -160,26 +205,38 @@ func (t *Transport) Install(in wire.Peer_InstallServer) error {
 		if err != nil {
 			return err
 		}
-		if len(data) == int(first.Total) {
+		if received == int(first.Total) {
 			return invalid
 		}
 	}
-	if len(data) != int(first.Total) || sha256.Sum256(data) != [32]byte(first.Digest) {
+	if received != int(first.Total) || [32]byte(h.Sum(nil)) != [32]byte(first.Digest) {
 		return invalid
 	}
+	if file != nil {
+		data = h.Sum(nil)
+	}
 	snap := &raftpb.Snapshot{Data: data, Metadata: raftpb.SnapshotMetadata{Index: first.Index, Term: first.Term, ConfState: raftpb.ConfState{Voters: []uint64{1, 2, 3}}}}
-	packet := consensus.Packet{ClusterID: first.ClusterId, Message: raftpb.Message{From: id, To: first.DestinationId, Term: first.LeaderTerm, Type: raftpb.MsgSnap, Snapshot: snap}}
+	packet := consensus.Packet{ClusterID: t.identity.ClusterID, Message: raftpb.Message{From: id, To: first.DestinationId, Term: first.LeaderTerm, Type: raftpb.MsgSnap, Snapshot: snap}}
 	if consensus.ValidatePacket(packet, t.identity) != nil {
 		return invalid
 	}
 	ticket := Installation{Packet: packet, Context: ctx, Done: make(chan bool, 1)}
+	if file != nil {
+		ticket.File, ticket.Size = file, received
+	}
 	select {
 	case t.installations <- ticket:
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+	// The unbuffered handoff transferred a borrow to the owner.
+	// Cancellation cannot close a file under InstallStaged.
+	done := ctx.Done()
+	if file != nil {
+		done = nil
+	}
 	select {
-	case <-ctx.Done():
+	case <-done:
 		return ctx.Err()
 	case ok := <-ticket.Done:
 		if !ok {

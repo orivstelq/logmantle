@@ -50,7 +50,7 @@ func loadView(disk *storage.Store, clusterID string) (*raftStorage, []raftpb.Ent
 	if hard.Commit < 3 || hard.Commit > last || hard.Term == math.MaxUint64 {
 		return nil, nil, fmt.Errorf("invalid committed bootstrap boundary or term")
 	}
-	snap, err := disk.Snapshot()
+	snap, extended, err := disk.PublishedView()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -67,7 +67,7 @@ func loadView(disk *storage.Store, clusterID string) (*raftStorage, []raftpb.Ent
 		return nil, nil, fmt.Errorf("log term exceeds HardState term")
 	}
 	for _, e := range entries {
-		if err := validateEntry(e, clusterID); err != nil {
+		if err := validateEntryFor(e, clusterID, extended); err != nil {
 			return nil, nil, fmt.Errorf("validate persisted index %d: %w", e.Index, err)
 		}
 	}

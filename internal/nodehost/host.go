@@ -51,7 +51,7 @@ func Initialize(cfg config.Config) error {
 	if err != nil && !errors.Is(err, io.EOF) {
 		return err
 	}
-	n, err := consensus.Open(r.DataDir, consensus.Options{V2: true, Packed: r.PackedSnapshots, Identity: cfg.Identity(), Transport: initTransport{}, Logger: logger()})
+	n, err := consensus.Open(r.DataDir, consensus.Options{V2: true, Packed: r.PackedSnapshots, Extended: r.Extended, Identity: cfg.Identity(), Transport: initTransport{}, Logger: logger()})
 	if err != nil {
 		return err
 	}
@@ -133,7 +133,7 @@ func StartLogged(ctx context.Context, cfg config.Config, events *slog.Logger) (*
 	}
 	metrics := newMetrics()
 	n, err := consensus.Open(r.DataDir, consensus.Options{
-		V2: true, Packed: r.PackedSnapshots, SnapshotEntries: r.SnapshotEntries, ObserveSync: metrics.observeSync,
+		V2: true, Packed: r.PackedSnapshots, Extended: r.Extended, SnapshotEntries: r.SnapshotEntries, ObserveSync: metrics.observeSync,
 		Identity: cfg.Identity(), Transport: transport, RequireExisting: true, Logger: logger(),
 	})
 	if err != nil {
@@ -230,17 +230,24 @@ func (h *Host) run(ctx context.Context, n *consensus.Node, interval time.Duratio
 				in.Done <- false
 				continue
 			}
-			previous := n.Status().Commit
-			err = n.Step(in.Packet)
+			previous := n.Status()
+			if in.File != nil {
+				err = n.InstallStaged(in.Packet, in.File, in.Size)
+				if err == nil {
+					h.publish(n)
+				}
+			} else {
+				err = n.Step(in.Packet)
+			}
 			if errors.Is(err, consensus.ErrPeer) {
 				in.Done <- false
 				continue
 			}
-			if err == nil {
+			if err == nil && in.File == nil {
 				err = h.drain(n)
 			}
 			state := n.Status()
-			in.Done <- err == nil && previous < in.Packet.Message.Snapshot.Metadata.Index && state.Commit >= in.Packet.Message.Snapshot.Metadata.Index && state.Term == in.Packet.Message.Term
+			in.Done <- err == nil && state.Diagnostics.Installs > previous.Diagnostics.Installs && previous.Commit < in.Packet.Message.Snapshot.Metadata.Index && state.Commit >= in.Packet.Message.Snapshot.Metadata.Index && state.Term == in.Packet.Message.Term
 			if err != nil {
 				return err
 			}
@@ -359,6 +366,8 @@ func (h *Host) Status() consensus.Status {
 	v := *h.view.Load()
 	v.Installing = h.transport != nil && h.transport.Installing()
 	if h.transport != nil {
+		v.Diagnostics.StagingBytes = h.transport.StagingBytes()
+		v.Written.Snapshot += v.Diagnostics.StagingBytes
 		v.Diagnostics.TransferSent, v.Diagnostics.TransferReceived, v.Diagnostics.TransferFailures = h.transport.TransferStats()
 	}
 	if h.metrics != nil {

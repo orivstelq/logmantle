@@ -11,6 +11,7 @@ const MaxAppendBatchSize = 64
 
 // Runtime configures the process without changing its persisted identity.
 type Runtime struct {
+	Extended          bool   `toml:"extended_window,omitempty"`
 	PackedSnapshots   bool   `toml:"packed_snapshots,omitempty"`
 	SnapshotEntries   uint64 `toml:"snapshot_entries,omitempty"`
 	OperatorPrincipal string `toml:"operator_principal,omitempty"`
@@ -60,6 +61,9 @@ func (c Config) Node() (Runtime, error) {
 		return Runtime{}, errors.New("node commands require [runtime] configuration")
 	}
 	r := *c.Runtime
+	if r.Extended && !r.PackedSnapshots {
+		return Runtime{}, errors.New("extended_window requires packed_snapshots")
+	}
 	if r.SnapshotEntries > 16384 {
 		return Runtime{}, errors.New("snapshot_entries must be zero (default) or at most 16384")
 	}
