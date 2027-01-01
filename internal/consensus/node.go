@@ -43,6 +43,7 @@ const (
 
 type Options struct {
 	V2              bool
+	Packed          bool
 	SnapshotEntries uint64
 	ObserveSync     func(string, time.Duration)
 	Identity        config.Config
@@ -121,7 +122,7 @@ func Open(dir string, opts Options) (*Node, error) {
 	if opts.RequireExisting {
 		openStorage = storage.OpenExisting
 	}
-	disk, err := openStorage(dir, storage.Options{V2: opts.V2, FS: opts.FS, Identity: opts.Identity, ObserveSync: opts.ObserveSync})
+	disk, err := openStorage(dir, storage.Options{V2: opts.V2, Packed: opts.Packed, FS: opts.FS, Identity: opts.Identity, ObserveSync: opts.ObserveSync})
 	if err != nil {
 		return nil, err
 	}

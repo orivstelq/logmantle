@@ -1,0 +1,73 @@
+"""Run isolated inline/packed pairs. Hosted timings are diagnostic only."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import tempfile
+
+checker = runpy.run_path("scripts/audit-trials.py")
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def measure(root, window, packed):
+    driver = root / "driver"
+    voter = root / "voter"
+    label = f"window-{window}-{'packed' if packed else 'inline'}"
+    path = root / (label + ".json")
+    command = [str(driver), "-binary", str(voter), "-trial", "window",
+               "-producers", "64", "-size", "16384", "-append-batch-size", "64",
+               "-window-mib", str(window)]
+    if packed:
+        command.append("-packed-snapshots")
+    row = dict(id=label, sha=os.environ["GITHUB_SHA"], driver=digest(driver),
+               binary=digest(voter), release_credit=False, state="running")
+    print(json.dumps(row), flush=True)
+    with path.open("xb") as output:
+        result = subprocess.run(command, stdout=output)
+    row.update(exit=result.returncode, evidence=digest(path), state="invalidated")
+    try:
+        t = checker["load"](path)
+        row.update(success=t["Success"], samples=t["Samples"],
+                   missing=len(t["SampleFailures"] or []), peak_kib=t["RSSKiB"])
+        if (t["WindowMiB"] != window or t["PackedSnapshots"] != packed
+                or t["Mode"] != "window"):
+            raise ValueError("wrong cell")
+        # Keep observable failures even if the driver rejected reclamation.
+        rows = []
+        for a, b in zip(t["Before"]["Status"], t["After"]["Status"]):
+            rows.append(dict(voter=b["ID"],
+                             delta={k: b["Written"][k]-v for k, v in a["Written"].items()},
+                             local=b["Diagnostics"]["Compactions"]-a["Diagnostics"]["Compactions"],
+                             installs=b["Diagnostics"]["Installs"]-a["Diagnostics"]["Installs"]))
+        row.update(voters=rows)
+        checker["rss"](t)
+        metrics = checker["audit"](t, strict=False)
+        row.update(metrics=metrics, failures=checker["gates"](metrics))
+        if result.returncode == 0:
+            row["state"] = "completed"
+    except (KeyError, ValueError, TypeError, IndexError) as exc:
+        row["observation_error"] = type(exc).__name__
+    print(json.dumps(row, sort_keys=True, allow_nan=False), flush=True)
+    return row["state"] == "completed" and not row["failures"]
+
+
+def main():
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        for output, pkg in [("driver", "./tools/benchmark"), ("voter", "./cmd/logmantle")]:
+            subprocess.run(["go", "build", "-o", str(root/output), pkg], check=True)
+        cells = [(w, p) for w in (8, 16, 32)
+                 for p in ((True, False) if w == 16 else (False, True))]
+        passed = [measure(root, w, p) for w, p in cells]
+        return int(not all(passed))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

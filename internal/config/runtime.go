@@ -11,6 +11,7 @@ const MaxAppendBatchSize = 64
 
 // Runtime configures the process without changing its persisted identity.
 type Runtime struct {
+	PackedSnapshots   bool   `toml:"packed_snapshots,omitempty"`
 	SnapshotEntries   uint64 `toml:"snapshot_entries,omitempty"`
 	OperatorPrincipal string `toml:"operator_principal,omitempty"`
 	// A pointer distinguishes omission from an explicit zero.

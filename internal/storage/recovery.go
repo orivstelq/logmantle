@@ -18,6 +18,9 @@ func (s *Store) recover(m manifest, files []fs.DirEntry, trimTail bool) (Report,
 	}
 	if m.v2 {
 		report.Version = 2
+		if m.packed {
+			report.Version = 3
+		}
 	}
 	referenced := make(map[string]bool, len(m.segments))
 	for _, seg := range m.segments {
@@ -25,17 +28,26 @@ func (s *Store) recover(m manifest, files []fs.DirEntry, trimTail bool) (Report,
 	}
 	s.m = m
 	if m.base > 0 {
-		snap, err := s.snapshot()
+		snap, parts, err := s.readSnapshot()
 		if err != nil {
 			return report, err
 		}
 		s.snapshotBytes = len(snap.Data)
+		s.parts = parts
+		for _, r := range parts {
+			referenced[r.name()] = true
+		}
 		referenced[snapshotName(m.snapshotGen)] = true
 	}
 	var debris []string
 	for _, file := range files {
 		name := file.Name()
 		if name == manifestName || referenced[name] {
+			continue
+		}
+		var part partRef
+		if _, err := fmt.Sscanf(name, "snap-part-%d-%d.lm", &part.gen, &part.key); m.packed && err == nil && name == part.name() && file.Type().IsRegular() {
+			debris = append(debris, name)
 			continue
 		}
 		var gen uint64

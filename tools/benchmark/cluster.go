@@ -143,7 +143,7 @@ func launchWithSlots(ctx context.Context, binary, dir string, addresses [9]strin
 		}
 		tls := demokit.TLSFiles(sub, "stream")
 		cfg := config.Config{ClusterID: benchCluster, NodeID: id, Runtime: &config.Runtime{
-			AppendBatchSize: &batchSize, ClientConnections: slots,
+			PackedSnapshots: *packedTrial, AppendBatchSize: &batchSize, ClientConnections: slots,
 			DataDir: filepath.Join(sub, "data"), PeerListen: addresses[id-1], ClientListen: addresses[id+2],
 			OperatorListen: addresses[id+5], Peers: peers, PeerTLS: demokit.TLSFiles(sub, "peer"), ClientTLS: &tls,
 		}}

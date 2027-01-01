@@ -13,6 +13,7 @@ import (
 
 	"github.com/orivstelq/logmantle/internal/config"
 	"github.com/orivstelq/logmantle/internal/limits"
+	"github.com/orivstelq/logmantle/internal/storage"
 	"go.etcd.io/raft/v3/raftpb"
 )
 
@@ -202,7 +203,11 @@ func (n *Node) maybeCompact() error {
 	if err != nil {
 		return err
 	}
-	if err = n.disk.Compact(snap); err != nil {
+	var parts []storage.SnapshotPart
+	if n.options.Packed {
+		parts = n.stream.snapshotParts(n.options.Identity.ClusterID, len(snap.Data))
+	}
+	if err = n.disk.CompactParts(snap, parts); err != nil {
 		return err
 	}
 	// Durable publication precedes exposing the snapshot to Raft and
@@ -310,4 +315,22 @@ func OfflineImage(cluster string, snap raftpb.Snapshot, entries []raftpb.Entry) 
 		index, term = e.Index, e.Term
 	}
 	return s.encodeState(cluster, index, term).Data, nil
+}
+
+// Anchor ranges to absolute stream offsets. A moving retention boundary
+// changes the first range without shifting every subsequent group.
+func (s *streamState) snapshotParts(cluster string, total int) []storage.SnapshotPart {
+	// The LMS2 prefix contains the cluster length and nine uint64 fields.
+	end := len(stateMagic) + 8 + len(cluster) + 9*8
+	parts := []storage.SnapshotPart{{Key: 0, End: end}}
+	start := s.first()
+	for i, e := range s.events {
+		end += 16 + len(e.Payload)
+		offset := s.first() + uint64(i)
+		if offset%64 == 0 || i+1 == len(s.events) {
+			parts = append(parts, storage.SnapshotPart{Key: start, End: end})
+			start = offset + 1
+		}
+	}
+	return append(parts, storage.SnapshotPart{Key: start, End: total})
 }

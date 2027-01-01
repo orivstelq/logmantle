@@ -32,10 +32,11 @@ func (s segment) name() string {
 	return fmt.Sprintf("seg-%020d-%020d.lm", s.generation, s.first)
 }
 
+var magicPacked = []byte{'L', 'M', 'M', '3', 0, 3}
 var magicV2 = []byte{'L', 'M', 'M', '2', 0, 2}
 
 type manifest struct {
-	v2                          bool
+	v2, packed                  bool
 	base, baseTerm, snapshotGen uint64
 	digest                      [32]byte
 	identity                    config.Config
@@ -56,6 +57,9 @@ func (m manifest) encode() []byte {
 	header, magic := manifestHeader, manifestMagic
 	if m.v2 {
 		header, magic = v2Header, magicV2
+		if m.packed {
+			magic = magicPacked
+		}
 	}
 	buf := make([]byte, header+segmentRefBytes*len(m.segments)+4)
 	copy(buf, magic)
@@ -88,7 +92,8 @@ func (m manifest) encode() []byte {
 func decodeManifest(buf []byte) (manifest, error) {
 	var m manifest
 	header := manifestHeader
-	if len(buf) >= v2Header+4 && bytes.Equal(buf[:6], magicV2) {
+	if len(buf) >= v2Header+4 && (bytes.Equal(buf[:6], magicV2) || bytes.Equal(buf[:6], magicPacked)) {
+		m.packed = bytes.Equal(buf[:6], magicPacked)
 		m.v2, header = true, v2Header
 		m.base = order.Uint64(buf[120:])
 		m.baseTerm = order.Uint64(buf[128:])

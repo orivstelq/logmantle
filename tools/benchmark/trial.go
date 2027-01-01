@@ -22,6 +22,7 @@ import (
 )
 
 var (
+	packedTrial   = flag.Bool("packed-snapshots", false, "Use fresh packed snapshot storage on all three voters")
 	listenerSlots = flag.Int("listener-slots", 8, "Short diagnostics only: client connection ceiling (8 or 16)")
 	windowMiB     = flag.Int("window-mib", 32, "Retained MiB for the window trial (8, 16 or 32)")
 	dedicated     = flag.Bool("dedicated-channels", false, "Diagnostic only: one connection per worker")
@@ -46,6 +47,7 @@ type failure struct {
 
 // No event data, credentials, addresses or storage paths enter the result.
 type trialResult struct {
+	PackedSnapshots      bool
 	SamplePIDs           [][3]int
 	SampleFailures       []int64
 	FirstSampleError     string
@@ -338,6 +340,7 @@ func (g *trialGroup) kill(t *trialResult) error {
 }
 
 func qualification(binary string, batch int) (t trialResult, err error) {
+	t.PackedSnapshots = *packedTrial
 	t.Mode, t.Size, t.Producers, t.Batch, t.Phase = *trialMode, *trialSize, *trialWorkers, batch, *trialPhase
 	if t.Size < 1 || t.Size > consensus.MaxStreamPayload || t.Producers < 1 || t.Producers > 64 || t.Phase < 0 || t.Phase > 1000 {
 		return t, errors.New("invalid trial bounds")

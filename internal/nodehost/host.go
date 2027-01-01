@@ -51,7 +51,7 @@ func Initialize(cfg config.Config) error {
 	if err != nil && !errors.Is(err, io.EOF) {
 		return err
 	}
-	n, err := consensus.Open(r.DataDir, consensus.Options{V2: true, Identity: cfg.Identity(), Transport: initTransport{}, Logger: logger()})
+	n, err := consensus.Open(r.DataDir, consensus.Options{V2: true, Packed: r.PackedSnapshots, Identity: cfg.Identity(), Transport: initTransport{}, Logger: logger()})
 	if err != nil {
 		return err
 	}
@@ -133,7 +133,7 @@ func StartLogged(ctx context.Context, cfg config.Config, events *slog.Logger) (*
 	}
 	metrics := newMetrics()
 	n, err := consensus.Open(r.DataDir, consensus.Options{
-		V2: true, SnapshotEntries: r.SnapshotEntries, ObserveSync: metrics.observeSync,
+		V2: true, Packed: r.PackedSnapshots, SnapshotEntries: r.SnapshotEntries, ObserveSync: metrics.observeSync,
 		Identity: cfg.Identity(), Transport: transport, RequireExisting: true, Logger: logger(),
 	})
 	if err != nil {

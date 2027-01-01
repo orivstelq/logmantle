@@ -1,0 +1,146 @@
+package storage_test
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/orivstelq/logmantle/internal/config"
+	"github.com/orivstelq/logmantle/internal/storage"
+	"github.com/orivstelq/logmantle/internal/storage/faultfs"
+	"go.etcd.io/raft/v3/raftpb"
+)
+
+func startPacked(t *testing.T, dir string, fs storage.FS) (*storage.Store, storage.Options, raftpb.Snapshot, []storage.SnapshotPart) {
+	t.Helper()
+	opts := storage.Options{FS: fs, V2: true, Packed: true, Identity: config.Config{ClusterID: "test", NodeID: 1}}
+	s, err := storage.Open(dir, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := make([]byte, 8192)
+	for j := range data {
+		data[j] = byte(j*17 + j/251)
+	}
+	snap := raftpb.Snapshot{Data: data, Metadata: raftpb.SnapshotMetadata{Index: 3, Term: 2, ConfState: raftpb.ConfState{Voters: []uint64{1, 2, 3}}}}
+	parts := []storage.SnapshotPart{{Key: 0, End: 16}, {Key: 1, End: len(data) - 16}, {Key: 65, End: len(data)}}
+	hard := raftpb.HardState{Term: 2, Commit: 3}
+	if err := s.Save([]raftpb.Entry{{Index: 1, Term: 1}, {Index: 2, Term: 1}, {Index: 3, Term: 2}}, hard); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CompactParts(snap, parts); err != nil {
+		t.Fatal(err)
+	}
+	hard.Commit++
+	if err := s.Save([]raftpb.Entry{{Index: 4, Term: 2}}, hard); err != nil {
+		t.Fatal(err)
+	}
+	snap.Metadata.Index++
+	snap.Data[0]++
+	snap.Data[len(data)-1]++
+	return s, opts, snap, parts
+}
+
+func TestPackedRetainsOnlyLiveRanges(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "voter")
+	s, opts, snap, parts := startPacked(t, dir, nil)
+	first, err := s.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := s.Usage()
+	if err := s.CompactParts(snap, parts); err != nil {
+		t.Fatal(err)
+	}
+	after := s.Usage()
+	if n := after.Written.Snapshot - before.Written.Snapshot; n != 32+68+3*56 {
+		t.Fatal("unexpected descriptor or payload charge", n)
+	}
+	if first.Data[0]+1 != snap.Data[0] || after.ReclaimedBytes-before.ReclaimedBytes >= 8192 {
+		t.Fatal("pinned data changed or shared range counted as reclaimed")
+	}
+	legacy := opts
+	legacy.Packed = false
+	if _, err := storage.OpenExisting(dir, legacy); err == nil {
+		t.Fatal("opened packed generation as inline")
+	}
+	reopened, err := storage.OpenExisting(dir, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := reopened.Snapshot()
+	if err != nil || !bytes.Equal(got.Data, snap.Data) || got.Metadata.Index != 4 {
+		t.Fatal(err)
+	}
+	names, err := filepath.Glob(filepath.Join(dir, "snap-part-*.lm"))
+	if err != nil || len(names) != 3 {
+		t.Fatal(names, err)
+	}
+	for _, name := range names {
+		info, err := os.Stat(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Size() > 16 {
+			if err := os.WriteFile(name, make([]byte, info.Size()), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := storage.OpenExisting(dir, opts); !errors.Is(err, storage.ErrCorrupt) {
+		t.Fatal("accepted corrupt shared range", err)
+	}
+}
+
+func TestPackedPublicationInterruptions(t *testing.T) {
+	for _, fault := range []faultfs.Fault{
+		{Operation: faultfs.Create, Prefix: "snap-part-"},
+		{Operation: faultfs.Write, Prefix: "snap-part-", Partial: 1},
+		{Operation: faultfs.FileSync, Prefix: "snap-part-"},
+		{Operation: faultfs.Write, Prefix: "snap-0", Partial: 4},
+		{Operation: faultfs.FileSync, Prefix: "snap-0"},
+		{Operation: faultfs.DirectorySync},
+		{Operation: faultfs.Write, Prefix: "manifest", Partial: 12},
+		{Operation: faultfs.FileSync, Prefix: "manifest"},
+		{Operation: faultfs.Rename},
+		{Operation: faultfs.DirectorySync, Skip: 1},
+		{Operation: faultfs.Remove, Prefix: "snap-part-"},
+		{Operation: faultfs.DirectorySync, Skip: 2},
+	} {
+		for _, power := range []bool{false, true} {
+			fs := faultfs.New()
+			s, opts, next, parts := startPacked(t, "/node", fs)
+			old, err := s.Snapshot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			fs.Arm(fault)
+			if err := s.CompactParts(next, parts); !errors.Is(err, storage.ErrFailed) || fs.Armed() {
+				t.Fatalf("fault %+v not exercised: %v", fault, err)
+			}
+			if power {
+				fs.PowerLoss()
+			}
+			for range 2 {
+				disk, err := storage.OpenExisting("/node", opts)
+				if err != nil {
+					t.Fatalf("%+v power=%t: %v", fault, power, err)
+				}
+				snap, err := disk.Snapshot()
+				if err != nil || disk.HardState().Commit != 4 {
+					t.Fatal(err)
+				}
+				want := old
+				if fault.Operation == faultfs.Remove || fault.Operation == faultfs.DirectorySync && (fault.Skip == 2 || fault.Skip == 1 && !power) {
+					want = next
+				}
+				if snap.Metadata.Index != want.Metadata.Index || !bytes.Equal(snap.Data, want.Data) {
+					t.Fatalf("wrong generation after %+v power=%t", fault, power)
+				}
+				fs.PowerLoss()
+			}
+		}
+	}
+}

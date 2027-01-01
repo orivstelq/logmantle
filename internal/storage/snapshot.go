@@ -20,20 +20,41 @@ func (s *Store) Snapshot() (raftpb.Snapshot, error) {
 	return s.snapshot()
 }
 func (s *Store) snapshot() (raftpb.Snapshot, error) {
+	snap, _, err := s.readSnapshot()
+	return snap, err
+}
+
+func (s *Store) readSnapshot() (raftpb.Snapshot, []partRef, error) {
 	m := s.m
 	if m.base == 0 {
-		return raftpb.Snapshot{}, nil
+		return raftpb.Snapshot{}, nil, nil
 	}
-	data, err := s.readFile(snapshotName(m.snapshotGen), limits.SnapshotBytes)
+	limit := limits.SnapshotBytes
+	if m.packed {
+		limit = maxPackBytes
+	}
+	data, err := s.readFile(snapshotName(m.snapshotGen), limit)
 	if err != nil || sha256.Sum256(data) != m.digest {
-		return raftpb.Snapshot{}, errors.Join(ErrCorrupt, err)
+		return raftpb.Snapshot{}, nil, errors.Join(ErrCorrupt, err)
 	}
-	return raftpb.Snapshot{Data: data, Metadata: raftpb.SnapshotMetadata{Index: m.base, Term: m.baseTerm, ConfState: raftpb.ConfState{Voters: []uint64{1, 2, 3}}}}, nil
+	var parts []partRef
+	if m.packed {
+		data, parts, err = s.unpack(data)
+		if err != nil {
+			return raftpb.Snapshot{}, nil, err
+		}
+	}
+	return raftpb.Snapshot{Data: data, Metadata: raftpb.SnapshotMetadata{Index: m.base, Term: m.baseTerm, ConfState: raftpb.ConfState{Voters: []uint64{1, 2, 3}}}}, parts, nil
 }
 
 // Compact publishes an applied image while preserving every unstable suffix
 // entry already on disk. No other writer can change the point during capture.
 func (s *Store) Compact(snap raftpb.Snapshot) error {
+	return s.CompactParts(snap, nil)
+}
+
+// CompactParts preserves complete event ranges across local publications.
+func (s *Store) CompactParts(snap raftpb.Snapshot, parts []SnapshotPart) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failed != nil {
@@ -57,7 +78,7 @@ func (s *Store) Compact(snap raftpb.Snapshot) error {
 	if err != nil {
 		return s.fail(err)
 	}
-	if err = s.replace(snap, suffix, s.m.hard, retire); err != nil {
+	if err = s.replace(snap, suffix, s.m.hard, retire, parts); err != nil {
 		return err
 	}
 	s.lifetime.Compactions++
@@ -75,7 +96,7 @@ func (s *Store) Install(snap raftpb.Snapshot, entries []raftpb.Entry, hard raftp
 	if snap.Metadata.Index <= s.m.hard.Commit {
 		return ErrCommitted
 	}
-	if err := s.replace(snap, entries, hard, -1); err != nil {
+	if err := s.replace(snap, entries, hard, -1, nil); err != nil {
 		return err
 	}
 	s.lifetime.Installs++
@@ -84,7 +105,7 @@ func (s *Store) Install(snap raftpb.Snapshot, entries []raftpb.Entry, hard raftp
 
 // retire is the number of old segments to remove after local publication.
 // Install passes -1 to force an independent replacement of every extent.
-func (s *Store) replace(snap raftpb.Snapshot, entries []raftpb.Entry, hard raftpb.HardState, retire int) error {
+func (s *Store) replace(snap raftpb.Snapshot, entries []raftpb.Entry, hard raftpb.HardState, retire int, parts []SnapshotPart) error {
 	meta := snap.Metadata
 	fixed := raftpb.ConfState{Voters: []uint64{1, 2, 3}}
 	if !s.m.v2 || meta.Index < 3 || meta.Index > limits.MaxIndex || meta.Term == 0 || meta.Term > hard.Term ||
@@ -103,7 +124,6 @@ func (s *Store) replace(snap raftpb.Snapshot, entries []raftpb.Entry, hard raftp
 	next := s.m
 	next.generation++
 	next.base, next.baseTerm, next.snapshotGen = meta.Index, meta.Term, next.generation
-	next.digest = sha256.Sum256(snap.Data)
 	next.segments = nil
 	// Plan against an empty suffix with the old voting constraints.
 	shadow := Store{m: next}
@@ -144,7 +164,17 @@ func (s *Store) replace(snap raftpb.Snapshot, entries []raftpb.Entry, hard raftp
 		}
 		next.segments = append(next.segments, s.m.segments[retire:]...)
 	}
-	if err := s.writeNew(snapshotName(next.snapshotGen), snap.Data); err != nil {
+	data := snap.Data
+	var packed []partRef
+	if next.packed {
+		var err error
+		data, packed, err = s.pack(next, data, parts)
+		if err != nil {
+			return s.fail(err)
+		}
+	}
+	next.digest = sha256.Sum256(data)
+	if err := s.writeNew(snapshotName(next.snapshotGen), data); err != nil {
 		return s.fail(err)
 	}
 	for _, w := range writes {
@@ -163,12 +193,26 @@ func (s *Store) replace(snap raftpb.Snapshot, entries []raftpb.Entry, hard raftp
 	var old []string
 	if s.m.base != 0 {
 		old = append(old, snapshotName(s.m.snapshotGen))
+		if next.packed {
+			// Charge only unlinked files. Referenced parts may survive many cuts.
+			removed = uint64(packHeader + len(s.parts)*partBytes)
+			live := make(map[partRef]bool, len(packed))
+			for _, r := range packed {
+				live[r] = true
+			}
+			for _, r := range s.parts {
+				if !live[r] {
+					old = append(old, r.name())
+					removed += uint64(r.size)
+				}
+			}
+		}
 	}
 	for _, seg := range s.m.segments[:retire] {
 		old = append(old, seg.name())
 		removed += uint64(seg.size)
 	}
-	s.m, s.locations = next, refs
+	s.m, s.locations, s.parts = next, refs, packed
 	s.snapshotBytes = len(snap.Data)
 	if err := s.removeFiles(old); err != nil {
 		return s.fail(err)
