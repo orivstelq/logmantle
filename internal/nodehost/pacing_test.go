@@ -17,7 +17,7 @@ func TestLagPacerCannotPinQuorum(t *testing.T) {
 			t.Fatal("renewed or incorrect delay", elapsed, got)
 		}
 	}
-	if p.starts != 1 || p.expired != 1 {
+	if p.starts != 1 || p.expired != 1 || p.expiredFrom != 128 || p.expiredAt != 128 || p.expiredOverrunNS != 0 {
 		t.Fatal("episode accounting", p)
 	}
 	s.Followers[0].Lag = 64

@@ -27,7 +27,7 @@ func networkRestore(t *testing.T, packed, extended bool) {
 	cfg, auth, other := testkit.StreamConfigs(t, "online")
 	var nodes [4]*nodehost.Host
 	for _, c := range cfg[1:] {
-		c.Runtime.PackedSnapshots, c.Runtime.Extended = packed, extended
+		c.Runtime.PackedSnapshots, c.Runtime.Extended = &packed, extended
 		c.Runtime.OperatorPrincipal = "operator"
 		c.Runtime.SnapshotEntries = 5
 		c.Runtime.TickMS = 100

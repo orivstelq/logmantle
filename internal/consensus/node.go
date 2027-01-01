@@ -44,6 +44,7 @@ const (
 type Options struct {
 	V2              bool
 	Packed          bool
+	FollowPacked    bool
 	Extended        bool
 	SnapshotEntries uint64
 	ObserveSync     func(string, time.Duration)
@@ -67,6 +68,10 @@ type FollowerProgress struct {
 // Diagnostics contains bounded process-local observations only. It never
 // participates in elections, application decisions or durable recovery.
 type Diagnostics struct {
+	Packed, Extended bool
+
+	ExpiredFrom, ExpiredAt, ExpiredOverrunNS uint64
+
 	LagWaits, LagExpirations uint64
 
 	TickMS, TickDelayNS uint64
@@ -137,10 +142,11 @@ func Open(dir string, opts Options) (*Node, error) {
 	if opts.RequireExisting {
 		openStorage = storage.OpenExisting
 	}
-	disk, err := openStorage(dir, storage.Options{V2: opts.V2, Packed: opts.Packed, Extended: opts.Extended, FS: opts.FS, Identity: opts.Identity, ObserveSync: opts.ObserveSync})
+	disk, err := openStorage(dir, storage.Options{V2: opts.V2, Packed: opts.Packed, FollowPacked: opts.FollowPacked, Extended: opts.Extended, FS: opts.FS, Identity: opts.Identity, ObserveSync: opts.ObserveSync})
 	if err != nil {
 		return nil, err
 	}
+	opts.Packed = disk.Packed()
 	view, committed, err := loadView(disk, opts.Identity.ClusterID)
 	if err != nil {
 		return nil, fmt.Errorf("recover consensus: %w", err)
@@ -307,7 +313,7 @@ func (n *Node) Status() Status {
 	usage := n.disk.Usage()
 	first, _ := n.disk.FirstIndex()
 	replicationFirst, _ := n.view.FirstIndex()
-	status := Status{Publication: n.publication, ReplicationFirst: replicationFirst, Diagnostics: Diagnostics{Phases: n.phases, Ownership: usage.Ownership, Lifecycle: usage.Lifecycle, ReceiptEvictions: n.stream.evictions, SnapshotBuildNS: n.buildNS}, Written: usage.Written, SnapshotBytes: usage.SnapshotBytes, SnapshotIndex: first - 1, FirstReadableOffset: n.stream.first(), RetainedBytes: uint64(n.stream.bytes),
+	status := Status{Publication: n.publication, ReplicationFirst: replicationFirst, Diagnostics: Diagnostics{Packed: n.options.Packed, Extended: n.options.Extended, Phases: n.phases, Ownership: usage.Ownership, Lifecycle: usage.Lifecycle, ReceiptEvictions: n.stream.evictions, SnapshotBuildNS: n.buildNS}, Written: usage.Written, SnapshotBytes: usage.SnapshotBytes, SnapshotIndex: first - 1, FirstReadableOffset: n.stream.first(), RetainedBytes: uint64(n.stream.bytes),
 		MutationCapacity: n.stream.canAppend(MaxStreamPayload) && n.hasMutationCapacity(limits.PayloadBytes+32), ID: basic.ID, Term: basic.Term, Leader: basic.Lead, IsLeader: basic.RaftState == raft.StateLeader && n.stopped == nil,
 		Last: last, StorageBytes: usage.Bytes, StorageSegments: usage.Segments, Commit: hard.Commit, Applied: n.applied, Events: n.stream.high(),
 		Pending: len(n.operations), Stopped: n.stopped != nil,

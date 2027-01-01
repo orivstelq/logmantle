@@ -27,6 +27,10 @@ var (
 )
 
 type Options struct {
+	// Only an omitted configuration may follow the existing manifest.
+	// Extended storage always needs an explicit opt-in.
+	FollowPacked bool
+
 	Extended    bool // Separate large-window contract. Never change in place.
 	Packed      bool // Create or require the packed snapshot format.
 	V2          bool // Create or require version 2. Never convert existing files.
@@ -136,6 +140,9 @@ func open(dir string, options Options, existing bool) (*Store, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	if options.FollowPacked && options.V2 && existing && !options.Extended {
+		options.Packed = m.packed
 	}
 	if options.Packed != m.packed || options.Extended != m.extended {
 		return nil, errors.New("packed snapshot option differs from persisted format, restore into fresh storage")
@@ -278,6 +285,13 @@ func (s *Store) readRange(name string, maxBytes, required, start, end int, scrat
 		}
 	}
 	return data, nil
+}
+
+// Packed reports the selected manifest format, including on an old store.
+func (s *Store) Packed() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.m.packed
 }
 
 func (s *Store) HardState() raftpb.HardState {

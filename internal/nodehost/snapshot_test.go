@@ -36,7 +36,7 @@ func networkSnapshotCatchup(t *testing.T, packed bool) {
 	for _, cfg := range cfgs[1:] {
 		cfg.Runtime.TickMS = 100
 		cfg.Runtime.SnapshotEntries = 6
-		cfg.Runtime.PackedSnapshots = packed
+		cfg.Runtime.PackedSnapshots = &packed
 		if err := Initialize(cfg); err != nil {
 			t.Fatal(err)
 		}

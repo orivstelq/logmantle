@@ -213,7 +213,18 @@ func TestMissingStorageAndDirectoryOwnership(t *testing.T) {
 }
 
 func TestNetworkPartitions(t *testing.T) {
+	for _, tick := range []int{30, 50, 100} {
+		t.Run(strconv.Itoa(tick), func(t *testing.T) {
+			partitionAtTick(t, tick)
+		})
+	}
+}
+
+func partitionAtTick(t *testing.T, tick int) {
 	cfgs, _ := testkit.Configs(t, "network-partition")
+	for _, cfg := range cfgs[1:] {
+		cfg.Runtime.TickMS = tick
+	}
 	partition := testkit.Partition(t, cfgs)
 	var nodes [4]*Host
 	for id := 1; id <= 3; id++ {
@@ -243,6 +254,13 @@ func TestNetworkPartitions(t *testing.T) {
 		}
 		return false
 	})
+	term := nodes[leader].Status().Term
+	for range 24 {
+		time.Sleep(time.Duration(tick) * time.Millisecond)
+		if s := nodes[leader].Status(); !s.IsLeader || s.Term != term {
+			t.Fatal("idle leadership changed", tick, term, s.Term)
+		}
+	}
 	old := leader
 	isolated := leader%3 + 1
 	var groups [4]uint8
