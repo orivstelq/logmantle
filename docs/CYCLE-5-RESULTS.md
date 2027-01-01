@@ -1,0 +1,49 @@
+# Cycle 5 engineering results before the version freeze
+
+Each row describes an earlier hosted diagnostic. Do not carry a pass
+across builds, processors or runners. Source and tree are recorded in
+the job logs. [Protocol](CYCLE-5-PROTOCOL.md) and [resume procedure](CYCLE-5-RESUME.md).
+
+| Trial | Change and measurement | Disposition |
+| --- | --- | --- |
+| [4b75964](https://github.com/orivstelq/logmantle/actions/runs/53125303914/job/164509494320) | Pinned engine. The original 16 KiB pairs exhausted the budget at 261 warm + 1,659 measured and 299 warm + 1,621 measured. Only 12.39 and 2.46 seconds elapsed. | Both incomplete. Both 512-call supplements completed. |
+| [4b75964 calibration](https://github.com/orivstelq/logmantle/actions/runs/53125303914/job/164509494320) | Without RPC work, timers missed 603 of 10,000 deadlines. At 400/s under load all 37 misses involved an occupied worker. At 1,000/s, 4,008 workers were busy at their slot deadline and 252 missed after wakeup. | The generator and service path both contributed. |
+| [cf24716](https://github.com/orivstelq/logmantle/actions/runs/53125933862/job/164511458166) | Cooperative yielding in the final 400 microseconds at 1,000/s. Zero service missed no slots. Under load, 16 misses at 400/s and 2,248 at 1,000/s. | Cross-host comparison. Owner preference changed too. |
+| [cfe8eef windows](https://github.com/orivstelq/logmantle/actions/runs/53126488057/job/164513141395) | Three 32 MiB pairs. Inline peaked at 829.22 MiB and 4.817 times payload. Omitted settings selected LMM5 and a 50 ms tick. Peaked at 227.42 MiB and 2.221 times payload. | All three packed trials had 11 publications and at least 91 removals per voter. Legacy inline controls failed. |
+| [cfe8eef extended](https://github.com/orivstelq/logmantle/actions/runs/53126488057/job/164513141529) | Two full runs each at 64 and 128 MiB. Maximum foreground RSS 238.19 MiB. Worst combined ratio below 2.402. No expiry across 205 pauses. | Prior lag expiry remains unresolved. Device-level release cannot be inferred from these counts. |
+
+At [0859ced](https://github.com/orivstelq/logmantle/actions/runs/53125589566)
+the capacity fixture tried to reopen a packed group as inline. The fix
+opens the actual v2 format. The receipt checks and limits are unchanged.
+A [Linux startup failure](https://github.com/orivstelq/logmantle/actions/runs/53125939468/job/164511475050)
+reported a stream address in use. The test now holds each voter's
+listeners until launch. A release-to-bind interval remains. The
+[macOS ambiguous checkpoint](https://github.com/orivstelq/logmantle/actions/runs/53125310044/job/164509513074)
+preceded deliberate partition. Its root cause and the earlier restart
+timeout remain open. Repetitions check recurrence only.
+
+## Owner scheduling
+
+[Four alternating pairs per rate](https://github.com/orivstelq/logmantle/actions/runs/53126488057/job/164513141145)
+compared a regular owner select with at most one preferred peer packet
+before returning to the regular select. The owner still drains each
+Ready separately. Only enabled batching can prefer a packet. The group
+bound, queue sizes, durable sync and response path remain unchanged.
+
+| Slots/s | Ordinary misses | Preferred misses | Ordinary p95 ms | Preferred p95 ms |
+| --- | --- | --- | --- | --- |
+| 400 | 33, 56, 44, 41 | 73, 40, 47, 43 | 32.1, 33.9, 34.5, 31.9 | 25.9, 26.1, 24.6, 24.2 |
+| 1,000 | 4,158, 4,143, 4,322, 4,219 | 3,222, 3,000, 3,166, 2,970 | 26.1, 25.4, 28.1, 25.6 | 23.0, 21.9, 22.8, 21.6 |
+
+Retain the bounded preference for lower p95 in every pair and lower
+misses at 1,000/s. Median misses at 400/s increased from 42.5 to 44.
+The worst 400/s repetition also grew the peak queue to 15. Do not claim
+zero misses. In the subsequent five-rate series, 40 of 40 missed slots at
+400/s and 3,170 of 3,194 at 1,000/s were already overdue when the owner
+worker became available. The other 24 missed after wakeup. The isolated
+calibration missed none.
+
+The public schema withheld all four phase-zero records containing
+ambiguous RPC details. Keep those earlier records incomplete. The next
+driver records only the classification, numeric status and digest of
+a probe error, preserving the independent receipt and retry proof.

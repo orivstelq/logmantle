@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -19,6 +21,7 @@ import (
 	"github.com/orivstelq/logmantle/internal/demokit"
 	"github.com/orivstelq/logmantle/internal/streamclient"
 	"github.com/orivstelq/logmantle/internal/wire"
+	"google.golang.org/grpc/status"
 )
 
 var (
@@ -53,6 +56,9 @@ type failure struct {
 
 // No event data, credentials, addresses or storage paths enter the result.
 type trialResult struct {
+	ProbeCode       uint32
+	ProbeDetailHash [32]byte
+
 	Supplement bool
 	SlotMisses []missedSlot
 
@@ -343,7 +349,13 @@ func (g *trialGroup) kill(t *trialResult) error {
 			t.ProbeOffset = probeOffset
 			t.ProbeOutcome = "acknowledged"
 			if probeErr != nil {
-				t.ProbeOutcome = streamclient.Outcome(probeErr, true).Error()
+				// Transport error strings may contain ephemeral addresses.
+				// Keep the original classified outcome and a commitment
+				// to its detail without publishing endpoint identifiers.
+				detail := streamclient.Outcome(probeErr, true).Error()
+				t.ProbeOutcome, _, _ = strings.Cut(detail, ":")
+				t.ProbeCode = uint32(status.Code(probeErr))
+				t.ProbeDetailHash = sha256.Sum256([]byte(detail))
 			} else if probeOffset != prev.Events+1 || page.HighWater != probeOffset {
 				return errors.New("lost acknowledged probe")
 			}
