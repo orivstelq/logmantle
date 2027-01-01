@@ -115,3 +115,17 @@ func TestFrameEvidence(t *testing.T) {
 		t.Fatal("lost response evidence incomplete")
 	}
 }
+
+func TestReorderedFinalCommit(t *testing.T) {
+	for _, seed := range []uint64{11629316690298021066, 8290448660617985893} {
+		r := mustRun(t, Options{Scenario: "concurrent-history", Seed: seed, MaxSteps: DefaultSteps})
+		if len(r.History) != 10 {
+			t.Fatal("missing operation")
+		}
+		for _, n := range r.Nodes {
+			if n.Events != 5 || n.DurableCommit != n.DurableLast || n.Applied != n.DurableCommit {
+				t.Fatalf("seed %d: follower did not converge %+v", seed, n)
+			}
+		}
+	}
+}

@@ -376,6 +376,10 @@ func concurrentHistory(s *simulation) {
 	for _, op := range s.result.History {
 		s.require(op, success)
 	}
+	// Draining the calendar does not tick Raft. A reordered append may
+	// leave a follower with a durable entry and an older commit watermark.
+	// Give the leader one ordinary heartbeat to propagate the commit.
+	s.heartbeat(1, 1)
 	s.requireReplicated(5)
 }
 
