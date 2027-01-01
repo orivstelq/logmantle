@@ -22,6 +22,7 @@ import (
 )
 
 var (
+	controlBytes  = flag.Bool("varied-payload", false, "Diagnostic deterministic payloads, ineligible for scoring")
 	trialTick     = flag.Int("trial-tick-ms", 0, "Runtime tick on each voter, zero for production default")
 	extendedTrial = flag.Bool("extended-window", false, "Require LMS3 packed storage and 64 or 128 MiB retention")
 	packedTrial   = flag.Bool("packed-snapshots", false, "Use fresh packed snapshot storage on all three voters")
@@ -50,6 +51,7 @@ type failure struct {
 // No event data, credentials, addresses or storage paths enter the result.
 type trialResult struct {
 	ExtendedCheck windowCheck
+	VariedPayload bool
 
 	KillUnixNS           int64
 	PackedSnapshots      bool
@@ -346,6 +348,10 @@ func (g *trialGroup) kill(t *trialResult) error {
 }
 
 func qualification(binary string, batch int) (t trialResult, err error) {
+	if *controlBytes && (*trialMode != "large" && *trialMode != "window" || *extendedTrial) {
+		return t, errors.New("payload control requires the large or original window workload")
+	}
+	t.VariedPayload = *controlBytes
 	if *extendedTrial && (!*packedTrial || *trialMode != "window" || (*windowMiB != 64 && *windowMiB != 128) || *trialSize != 16384 || *trialWorkers != 64 || batch != 64) {
 		return t, errors.New("extended windows require packed storage, 64 or 128 MiB, 16 KiB events, 64 producers and batch 64")
 	}
@@ -586,7 +592,7 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 	if len(t.Failed) > 0 {
 		for i, f := range t.Failed {
 			inner, end := context.WithTimeout(ctx, time.Second)
-			rec, e := g.clients[0].LookupReceipt(inner, &wire.AppendRequest{Producer: fmt.Sprintf("producer-%d", f.Worker), Sequence: uint64(f.Sequence), Payload: g.payload})
+			rec, e := g.clients[0].LookupReceipt(inner, &wire.AppendRequest{Producer: fmt.Sprintf("producer-%d", f.Worker), Sequence: uint64(f.Sequence), Payload: g.trialPayload(f.Worker, f.Sequence)})
 			end()
 			if e == nil {
 				t.Failed[i].ResolvedOffset = rec.Offset

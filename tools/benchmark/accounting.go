@@ -3,6 +3,8 @@ package main
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"slices"
@@ -74,10 +76,28 @@ func classify(err error) string {
 	return "unknown"
 }
 
+// Only the separate control workload pays to generate varying bytes.
+func (g *trialGroup) trialPayload(worker, seq int) []byte {
+	if !*controlBytes {
+		return g.payload
+	}
+	out := make([]byte, len(g.payload))
+	var input [32]byte
+	binary.BigEndian.PutUint64(input[:], 42)
+	binary.BigEndian.PutUint64(input[8:], uint64(worker))
+	binary.BigEndian.PutUint64(input[16:], uint64(seq))
+	for i := 0; i < len(out); i += sha256.Size {
+		binary.BigEndian.PutUint64(input[24:], uint64(i/sha256.Size))
+		digest := sha256.Sum256(input[:])
+		copy(out[i:], digest[:])
+	}
+	return out
+}
+
 func (g *trialGroup) issue(w, seq int, origin time.Time) (attempt, error) {
 	ctx, cancel := context.WithTimeout(g.ctx, 3*time.Second)
 	defer cancel()
-	req := &wire.AppendRequest{Producer: fmt.Sprintf("producer-%d", w), Sequence: uint64(seq), Payload: g.payload}
+	req := &wire.AppendRequest{Producer: fmt.Sprintf("producer-%d", w), Sequence: uint64(seq), Payload: g.trialPayload(w, seq)}
 	a := attempt{Worker: w, Sequence: seq, Channel: w % len(g.clients), StartNS: time.Since(origin).Nanoseconds()}
 	r, err := g.clients[a.Channel].Append(ctx, req)
 	a.EndNS = time.Since(origin).Nanoseconds()

@@ -171,6 +171,37 @@ jobs:
         run: go test -count=1 ./tools/benchmark
       - name: Compare matched groups on the same runner
         run: python3 -B scripts/hosted-matrix.py
+  diagnostics:
+    if: contains(github.event.head_commit.message, '[diagnostics]')
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        suite: [profile, transport, batch]
+    env:
+      SUITE: ${{ matrix.suite }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - name: Admit checkout and pinned toolchain
+        shell: bash
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          echo "$ImageOS $ImageVersion"
+          uname -sm
+          python3 -B -c 'import os,shutil; paths=[".",os.environ["RUNNER_TEMP"],os.environ["RUNNER_TOOL_CACHE"]]; free=[shutil.disk_usage(p).free for p in paths]; print(free); raise SystemExit(int(min(free)<10000000000))'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Check the measured driver and run diagnostic controls in isolation
+        run: |
+          go test -count=1 ./tools/benchmark ./internal/peer
+          python3 -B scripts/hosted-diagnostics.py "$SUITE"
   compatibility:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -201,6 +232,7 @@ jobs:
           java -Xmx1g -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 -metadir "$RUNNER_TEMP/states" -config Publication.cfg Publication.tla | tee "$RUNNER_TEMP/publication.txt"
           grep -E '22102 distinct states found|22,102 distinct states found' "$RUNNER_TEMP/publication.txt"
           java -Xmx1g -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 -metadir "$RUNNER_TEMP/parts" -config Parts.cfg Parts.tla | tee "$RUNNER_TEMP/parts.txt"
+          grep -E '2616 distinct states found|2,616 distinct states found' "$RUNNER_TEMP/parts.txt"
           sha256sum Publication.cfg Publication.tla Parts.cfg Parts.tla
       - name: Execute released client and verify its full matrix
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
@@ -255,7 +287,7 @@ jobs:
           exit "$status"
   disposition:
     if: always()
-    needs: [verify, windows, extended, timing, compatibility, endurance, comparisons]
+    needs: [verify, windows, extended, timing, compatibility, endurance, comparisons, diagnostics]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

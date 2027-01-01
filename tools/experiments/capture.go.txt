@@ -1,0 +1,57 @@
+// Runner-local overlay. The distributed program has no profiling flag,
+// listener, environment check or initialization hook.
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"runtime/pprof"
+	"runtime/trace"
+)
+
+func capture() func() {
+	name := os.Getenv("LOGMANTLE_CAPTURE")
+	if len(os.Args) < 3 || os.Args[1] != "node" || os.Args[2] != "run" || name == "" {
+		return func() {}
+	}
+	dir := os.Getenv("LOGMANTLE_SCRATCH")
+	if !filepath.IsAbs(dir) {
+		panic("missing experiment directory")
+	}
+	f, err := os.CreateTemp(dir, "voter-*")
+	if err != nil {
+		panic(err)
+	}
+	switch name {
+	case "cpu":
+		err = pprof.StartCPUProfile(f)
+	case "trace":
+		err = trace.Start(f)
+	case "mutex":
+		runtime.SetMutexProfileFraction(10)
+	case "block":
+		runtime.SetBlockProfileRate(100000)
+	case "heap", "allocs", "goroutine":
+	default:
+		panic("unknown experiment")
+	}
+	if err != nil {
+		panic(err)
+	}
+	return func() {
+		switch name {
+		case "cpu":
+			pprof.StopCPUProfile()
+		case "trace":
+			trace.Stop()
+		default:
+			if err := pprof.Lookup(name).WriteTo(f, 0); err != nil {
+				panic(err)
+			}
+		}
+		if err := f.Close(); err != nil {
+			panic(err)
+		}
+	}
+}
