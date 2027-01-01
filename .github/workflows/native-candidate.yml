@@ -18,7 +18,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - run: python3 scripts/test_qualification_guard.py -v
+      - run: python3 -B scripts/test_qualification_guard.py -v
       - run: npm install --prefix bin/browser --no-fund --ignore-scripts playwright@1.66.1 axe-core@4.14.1
       - name: Test the selected native revision
         run: |
