@@ -26,7 +26,9 @@ def measure(root, window, packed, repeat):
                "-window-mib", str(window)]
     if window in (64, 128):
         command.append("-extended-window")
-    if packed:
+    if not packed:
+        command.append("-inline-snapshots")
+    elif window >= 64:
         command.append("-packed-snapshots")
     row = dict(id=label, sha=os.environ["GITHUB_SHA"], driver=digest(driver),
                binary=digest(voter), release_credit=False, state="running")
@@ -39,6 +41,10 @@ def measure(root, window, packed, repeat):
         row.update(success=t["Success"], samples=t["Samples"], elapsed=t["DurationNS"],
                    attempts=t["Attempts"], warm=t["Warm"], syncs=t["Syncs"], cpu=t["CPUSeconds"],
                    missing=len(t["SampleFailures"] or []), peak_kib=t["RSSKiB"])
+        if any(v["Diagnostics"]["Packed"] is not packed or
+               v["Diagnostics"]["Extended"] is not (window >= 64)
+               for v in t["After"]["Status"]):
+            raise ValueError("unexpected persisted format")
         if (t["WindowMiB"] != window or t["PackedSnapshots"] != packed
                 or t["Mode"] != "window"):
             raise ValueError("wrong cell")
@@ -59,6 +65,7 @@ def measure(root, window, packed, repeat):
                              unmeasured=b["Diagnostics"]["UnmeasuredUnlinks"]-a["Diagnostics"]["UnmeasuredUnlinks"],
                              delta={k: b["Written"][k]-v for k, v in a["Written"].items()},
                              waits=b["Diagnostics"]["LagWaits"]-a["Diagnostics"]["LagWaits"],
+                             expiry=[b["Diagnostics"][key] for key in ("ExpiredFrom", "ExpiredAt", "ExpiredOverrunNS")],
                              expired=b["Diagnostics"]["LagExpirations"]-a["Diagnostics"]["LagExpirations"],
                              staged=b["Diagnostics"].get("StagingBytes", 0)-a["Diagnostics"].get("StagingBytes", 0),
                              local=b["Diagnostics"]["Compactions"]-a["Diagnostics"]["Compactions"],

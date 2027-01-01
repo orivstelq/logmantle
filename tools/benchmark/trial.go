@@ -22,6 +22,7 @@ import (
 )
 
 var (
+	inlineMode = flag.Bool("inline-snapshots", false, "Explicit legacy inline storage control")
 	supplement = flag.Bool("supplement-512", false, "Unscored 512-call 16 KiB capacity comparison")
 
 	controlBytes  = flag.Bool("varied-payload", false, "Diagnostic deterministic payloads, ineligible for scoring")
@@ -383,6 +384,9 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 	if *extendedTrial && (!*packedTrial || *trialMode != "window" || (*windowMiB != 64 && *windowMiB != 128) || *trialSize != 16384 || *trialWorkers != 64 || batch != 64) {
 		return t, errors.New("extended windows require packed storage, 64 or 128 MiB, 16 KiB events, 64 producers and batch 64")
 	}
+	if *inlineMode && *packedTrial {
+		return t, errors.New("conflicting storage modes")
+	}
 	t.PackedSnapshots = *packedTrial
 	t.Mode, t.Size, t.Producers, t.Batch, t.Phase = *trialMode, *trialSize, *trialWorkers, batch, *trialPhase
 	if t.Size < 1 || t.Size > consensus.MaxStreamPayload || t.Producers < 1 || t.Producers > 64 || t.Phase < 0 || t.Phase > 1000 {
@@ -658,7 +662,11 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 			return t, errors.New("missing periodic status")
 		}
 	}
+	t.PackedSnapshots = t.After.Status[0].Diagnostics.Packed || *packedTrial
 	for i, v := range t.After.Status {
+		if (*inlineMode && v.Diagnostics.Packed) || v.Diagnostics.Packed != t.After.Status[0].Diagnostics.Packed || v.Diagnostics.Extended != t.After.Status[0].Diagnostics.Extended {
+			return t, errors.New("inconsistent voter storage mode")
+		}
 		if v.ID != uint64(i+1) || v.Events != uint64(t.Warm+t.Success) || v.Applied < v.Commit || t.Before.Status[i].ID != v.ID {
 			return t, errors.New("missing or unconverged status")
 		}
