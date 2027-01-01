@@ -213,7 +213,7 @@ func TestMissingStorageAndDirectoryOwnership(t *testing.T) {
 }
 
 func TestNetworkPartitions(t *testing.T) {
-	for _, tick := range []int{30, 50, 100} {
+	for _, tick := range []int{30, 50, 60, 100} {
 		t.Run(strconv.Itoa(tick), func(t *testing.T) {
 			partitionAtTick(t, tick)
 		})

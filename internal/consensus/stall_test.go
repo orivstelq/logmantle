@@ -9,7 +9,7 @@ import (
 // followers tick. No local persistence or quorum ack may be inferred
 // from elapsed time. Resume the owner before the election floor.
 func TestHeartbeatStallBudget(t *testing.T) {
-	for _, ms := range []int{50, 100} {
+	for _, ms := range []int{50, 60, 100} {
 		c := newNetwork(t)
 		c.elect(t, 1)
 		leader := c.nodes[1]
@@ -19,7 +19,7 @@ func TestHeartbeatStallBudget(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for range (350 + ms - 1) / ms {
+			for range (450 + ms - 1) / ms {
 				for _, peer := range c.nodes[2:] {
 					if err := peer.Tick(); err != nil {
 						t.Fatal(err)

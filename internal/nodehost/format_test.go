@@ -22,7 +22,7 @@ func TestNetworkPersistedFormat(t *testing.T) {
 			h.Wait()
 			t.Fatal("explicit mismatch accepted")
 		}
-		for _, tick := range []int{0, 100} {
+		for _, tick := range []int{0, 50, 100} {
 			cfg.Runtime.PackedSnapshots = nil
 			cfg.Runtime.TickMS = tick
 			h, err := Start(t.Context(), cfg)
@@ -35,7 +35,7 @@ func TestNetworkPersistedFormat(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tick == 0 {
-				tick = 50
+				tick = 60
 			}
 			if got.Packed != want || got.Extended || got.TickMS != uint64(tick) {
 				t.Fatalf("wrong persisted mode %t or tick %d", got.Packed, got.TickMS)
