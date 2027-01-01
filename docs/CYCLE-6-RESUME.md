@@ -1,0 +1,24 @@
+# Resuming the hosted campaign
+
+Read the live head and tree for release/v2.0.0 and PR 3. Review Actions
+runs and attempts before resuming. Confirm public standard runner pricing,
+available labels, job limits, permissions and zero-cost retention. Use
+only the existing guarded workflows. Do not run the project on a personal
+machine. Preserve earlier evidence before any new attempt.
+
+On standard hosted jobs use these commands from the exact checkout.
+
+```sh
+python3 -B scripts/test_cycle6.py -v
+python3 -B scripts/plan6.py
+python3 -B scripts/run6.py check
+```
+
+The check shard is unscored. For a reviewed material change, use a normal
+push with [check6] to exercise retrieval or [cycle6] [native] [reuse6] for
+the entire matrix. The workflow supplies the expected system and shard,
+the read-only replay credential and storage supervision. Never supply a
+pass flag. Match the run attempt, hashes and planned IDs in both native
+replay reports. Keep raw evidence and a durable external index keyed by
+the tested source. Recheck real PR policies and check runs before merge.
+Do not advance a failed or partial set. Rebuild after a changed tree.

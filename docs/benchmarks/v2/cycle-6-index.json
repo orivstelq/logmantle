@@ -1,0 +1,34 @@
+{
+  "schema": 6,
+  "base": "142196d48e8f20883bcf94161dcdffc00de48b7b",
+  "source": "tested push SHA and tree from ENV6",
+  "key": [
+    "source",
+    "run",
+    "attempt",
+    "system",
+    "shard",
+    "label"
+  ],
+  "plan": "docs/cycle-6-plan.json",
+  "extract": "scripts/decision6.py",
+  "publications": [],
+  "controls": [
+    {
+      "commit": "cdb0ef5275a8aea440fe698b0e05d047d771a19d",
+      "run": 53184215033
+    },
+    {
+      "commit": "611f989f64b0a18369670eef86b4915094ff1f75",
+      "run": 53184623248
+    },
+    {
+      "commit": "df2ec2bc743706ff610b4cf4fccf968b0d22951d",
+      "run": 53185396196
+    },
+    {
+      "commit": "d96bdeb0b53053be60a32a55f5f50cdab9100807",
+      "run": 53185650396
+    }
+  ]
+}

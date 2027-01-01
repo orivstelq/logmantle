@@ -55,7 +55,7 @@ def rss(t, strict=True):
     return peak, gap
 
 
-def history(t):
+def history(t, paired6=False):
     workers, warm, duration = map(number, (t["Producers"], t["Warm"], t["DurationNS"]))
     count, setup = len(t["History"]), t["Startup"]
     require(1 <= workers <= 64 and duration and count and setup["Stage"] == "ready"
@@ -66,7 +66,10 @@ def history(t):
     require(not t["Failed"] and not t["InvalidOffsets"] and not t["CapacityLimited"]
             and count == t["Success"] == t["Attempts"] == len(t["LatencyNS"])
             == len(t["ServiceNS"]), "partial result")
-    if t["Mode"] not in ("short", "large"):
+    if paired6:
+        require(t["CyclePair"] and warm == 1024 and count == 512 and t["Mode"] == "paired"
+                and t["Size"] == 16384, "revised pair")
+    elif t["Mode"] not in ("short", "large"):
         require(t["WarmNS"] >= 2*SECOND, "warm duration")
     sequences, ends, offsets = {}, {}, set()
     for start, rows in [(True, t["WarmHistory"]), (False, t["History"])]:
@@ -200,14 +203,14 @@ def advances(samples, capacity, size, strict=True):
     return turns
 
 
-def arrivals(t):
+def arrivals(t, seconds=10):
     rate = number(t["Phase"])
-    require(number(t["DurationNS"]) >= 10*SECOND and rate in (10, 50, 100, 400, 1000)
+    require(number(t["DurationNS"]) >= seconds*SECOND and rate in (10, 50, 100, 400, 1000)
             and number(t["Producers"]) == 16, "scheduled interval")
     slots = t["ScheduledSlots"]
     require(len(slots) == len(set(slots)) == len(t["History"]) == t["Success"]
             == len(t["LatencyNS"]) == len(t["ServiceNS"])
-            and len(slots)+number(t["Missed"]) == 10*rate, "scheduled slots")
+            and len(slots)+number(t["Missed"]) == seconds*rate, "scheduled slots")
     if "SlotMisses" in t:
         misses = t["SlotMisses"] or []
         skipped = set()
@@ -215,7 +218,7 @@ def arrivals(t):
             k = number(m["Slot"])
             end = (k+1)*SECOND//rate
             ready, wake, prepared = map(number, (m["AvailableNS"], m["WakeNS"], m.get("PreparedNS", 0)))
-            require(k < 10*rate and k not in skipped and ready <= wake <= t["DurationNS"]
+            require(k < seconds*rate and k not in skipped and ready <= wake <= t["DurationNS"]
                     and (wake > end if not prepared else wake <= end < prepared <= t["DurationNS"]),
                     "invalid skipped slot")
             skipped.add(k)
@@ -224,7 +227,7 @@ def arrivals(t):
     lag, previous = [], {}
     for i, (slot, a) in enumerate(zip(slots, t["History"])):
         w = number(a["Worker"])
-        require(w < 16 and previous.get(w, -1) < number(slot) < 10*rate
+        require(w < 16 and previous.get(w, -1) < number(slot) < seconds*rate
                 and slot % 16 == w, "arrival ownership")
         previous[w] = slot
         intended = slot*SECOND//rate
@@ -265,9 +268,10 @@ def recovery(t):
             "probe result")
 
 
-def audit(t, strict=True):
+def audit(t, strict=True, cycle6=False):
     mode, size, workers = t["Mode"], t["Size"], t["Producers"]
-    count, active = history(t)
+    pair = cycle6 and t["Mode"] == "paired" and size == 16384
+    count, active = history(t, pair)
     peak, gap = rss(t, strict)
     rows = list(timeline(t))
     before, after = rows[0], rows[-1]
@@ -277,13 +281,13 @@ def audit(t, strict=True):
     duration = t["DurationNS"]
     require(t["Foreground"]["AtNS"]-t["Before"]["AtNS"] >= duration, "elapsed")
     require(not t["Missed"] or mode == "scheduled", "missed")
-    require(t["Batch"] == (64 if mode in ("large", "window") else 8), "batch")
+    require(t["Batch"] == (64 if mode in ("large", "window") and not (cycle6 and t["DefaultBatch"]) else 8), "batch")
     if mode in ("sustained", "scheduled", "steady-kill", "turnover-kill", "soak"):
         require(size == 1024, "payload")
     if mode == "sustained":
         require(workers in (1, 16) and duration >= 60*SECOND, "short interval")
     elif mode == "scheduled":
-        arrivals(t)
+        arrivals(t, 60 if cycle6 and t["LongLoad"] else 10)
     elif mode in ("steady-kill", "turnover-kill"):
         require(workers == 16 and count == 128 and 0 <= t["Phase"] < 20 and
                 0 < t["ElectionNS"] <= t["NewCommitNS"] <= t["ReadNS"]
@@ -303,7 +307,7 @@ def audit(t, strict=True):
         if mode == "short":
             require(count == 128 and t["Warm"] == 8, "short count")
         else:
-            require(count <= 2048 and (count == 2048 or duration >= 30*SECOND)
+            require(count <= 2048 and (pair or count == 2048 or duration >= 30*SECOND)
                     and (size < 16384 or (count+t["Warm"])*size <= 30*MIB), "paired")
     else:
         raise ValueError("unsupported mode")

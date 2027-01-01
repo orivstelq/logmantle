@@ -1,0 +1,88 @@
+# Logmantle v2.0.0 hosted qualification, revision 6
+
+The owner approved the prospective changes in CYCLE-6-DECISIONS.md.
+The normative matrix is cycle-6.json. The exact input set is the ordered
+expansion of cycle-6-plan.json by scripts/plan6.py. Preserve all previous
+attempts. Only a full push campaign on the reviewed release branch can
+qualify. A check, pilot, fixture, incomplete job or old score cannot.
+
+## Identity and validity
+
+Use separate standard public GitHub-hosted ubuntu-24.04 amd64 and macos-15
+arm64 VMs. Linux is primary. Apply the same safety and quantitative tests
+on Darwin and investigate differences separately. No pooled results.
+Use the pinned native toolchain, GOMAXPROCS=3, three fresh durable voters,
+loopback mTLS, eight listener slots, 3 s RPC deadline and no automatic
+request retry. Omit the cap, tick and storage settings on production trials.
+Verify the observed cap 8, 60 ms tick, ten election ticks and packed format.
+Explicit alternatives are identified in each command. Use the release
+link flags and zero CGO for the current voter. Build comparators from
+their recorded Git trees. Use the historical C2 driver only on its
+compatible original and matched short cells. The sequence transport
+overlay is a separate experimental C6 control. Older servers have no such
+supported selector. Do not convert a historical store for comparison.
+
+Run serially inside each VM. No timing-based exclusions, winsorization or
+selecting best attempts. Stale source, wrong architecture, capacity stop,
+missing raw record, observation failure, malformed counter, process change
+within a lifetime, aborted interval, guard intervention or invalid schedule
+makes the affected set incomplete. A supported job may be repeated after
+diagnosis. Preserve the failed set. Report sampling gaps. Recompute receipt
+ranges, attempt counts, syncs, digest, warmup and terminal status. Report
+all latencies in ms using nearest-rank p50/p95/p99/max per interval,
+then medians and inclusive quartiles between like trials. Use elapsed
+monotonic time including drain. Retain slow and failed results.
+
+## Workloads
+
+* Run 12 size and concurrency combinations. Each has two A/A trials, five
+  rotated rounds of original v1/C1 and matched v1/C1/C2, then five rounds
+  each of short and paired on v1 through C6 plus sequence. Start short with
+  8 warm and issue 128 measured calls. For pairs use >=2 seconds warm and
+  2048 calls or 30 seconds of actual work except C6-16. For C6-16 rotate
+  each of four independent stores per round, warm with 1024 receipts, then
+  require exactly 512. Report first and last quarters separately. There
+  are 107 rows per smaller cell and 227 per large cell. Compare within the
+  same VM, mode, driver, load and transport. No personal-machine speedups.
+* Use 0x6a payloads with a deterministic varied-byte control. Run five
+  full minutes each at 1 and 16 producers alternating order, 1024 bytes,
+  4096 events, 8 MiB, snapshot trigger 1024. Run the five scheduled rates
+  for ten seconds and 400/s for a minute. Preserve slot modulo 16, no
+  catch-up, distinguish owner unavailable, late wake and dispatch setup.
+  Calibrate separately with zero service. Do not substitute closed-loop
+  capacity. Any unexpected RPC failure blocks qualification.
+* For steady and turnover loss rotate all three tick settings across 20
+  phases, 128 prior successes and (7 x phase) mod 83 ms. Verify tail,
+  watermark, read barrier, successor append and idempotent probe recovery
+  before accepting convergence. Report read, election, commit and append
+  separately. An ambiguous probe must be reconciled.
+* Use 64 producers, trigger 512 and 16 KiB for large and retained windows.
+  Test default and explicit 64. Require the exact window and counts in
+  the matrix. Use explicit extended storage above 32 MiB. Require staged
+  installation, rejoin, cold restart, online/offline backup agreement and
+  independent restore. Measure the 512-event, 512 KiB, threshold 512 hour
+  with one producer, 1 KiB and 80 ms think time continuously. Shared turns
+  require simultaneous full windows with first readable above the prior
+  common high, another complete window, snapshot and removal advances.
+* Use synchronized three-voter resident KiB, current PIDs and same-lifetime
+  deltas of all file writes through convergence. Divide each voter's bytes
+  by confirmed measured payload bytes. Include staged and restart traffic
+  with the additional 1056 writes in the lifecycle denominator. Report
+  cluster totals separately. Cross-check unlink allocation against the
+  independent four-cycle filesystem witness. No flash erasure claim.
+
+## Decision
+
+The guarded executor emits only generated public-schema records and
+identities. The read-only native verifier retrieves authenticated logs,
+rebuilds the binaries independently and checks the ordered plan, SHA-256,
+counts and metrics. Keep old evaluators for their original protocols.
+Check workflow completion, independent replay, safety, compatibility,
+resource and numerical gates separately. Missing required jobs block.
+Review actual raw retention and integrity, PR checks, protections and
+the proposed merge diff again before normal merge. Independent automated
+evaluation does not imply a human review. A source change requires a new
+campaign. Record evidence outside the tested source tree. After merge
+verify tree identity and CI, rebuild and compare before tagging. Verify
+draft assets before publication. Anonymous downloads and live Pages
+are subsequent checks and must pass before reporting a verified release.

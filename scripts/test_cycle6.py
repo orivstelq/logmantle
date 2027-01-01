@@ -1,0 +1,118 @@
+"""Generated in memory. No token, job export, release verdict or artifact."""
+import copy
+import unittest
+
+from assess6 import evaluate, quantiles, series, verify_recovery
+from decision6 import bound, check_env, inventory
+from plan6 import cell, plan, rows
+
+
+def fixture():
+    def attempt(worker, seq, i):
+        return dict(Worker=worker, Sequence=seq, Offset=i+1, Channel=0,
+                    StartNS=i*10, EndNS=i*10+5, Outcome="receipt")
+
+    def obs(at, high):
+        def status(i):
+            return dict(ID=i, Applied=high, Commit=high, Last=high, Stopped=False,
+                        Events=high, FirstReadableOffset=1, RetainedBytes=high*1024,
+                        Written=dict(WAL=high*1050, Snapshot=0, Manifest=high),
+                        Diagnostics=dict(Packed=True, Extended=False, TickMS=60, QueuePeak=1,
+                                         AppendLimit=8, Compactions=0, Installs=0,
+                                         SegmentsRemoved=0, ReclaimedBytes=0,
+                                         UnmeasuredUnlinks=0, UnlinkedAllocatedBytes=0))
+        return dict(AtNS=at, Status=[status(i) for i in (1, 2, 3)], Errors=[])
+
+    return dict(synthetic=True, Mode="sustained", Size=1024, Producers=1, Batch=8,
+                DefaultBatch=True, LongLoad=False, CyclePair=False, Phase=0,
+                WindowMiB=0, PackedSnapshots=True, VariedPayload=False, Supplement=False,
+                Warm=8, DurationNS=60*10**9, WarmNS=2*10**9, Syncs=128, Missed=0,
+                History=[attempt(0, i+1, i+8) for i in range(128)],
+                WarmHistory=[attempt(i+64, 1, i) for i in range(8)],
+                Startup=dict(Stage="ready", WarmIssued=8, BarrierNS=[10]),
+                ListenerSlots=8, DedicatedChannels=False, Failed=[], InvalidOffsets=False,
+                CapacityLimited=False, Success=128, Attempts=128, LatencyNS=[5]*128,
+                ServiceNS=[5]*128, Accounting=dict(Issued=128, Receipts=128, Rejected=0,
+                    Pending=0, Unknown=0, Outstanding=640/(60*10**9)),
+                VoterPIDs=[1, 2, 3], SamplePIDs=[[1, 2, 3]]*601, SampleFailures=[],
+                RSSSeries=[[1+i*10**8, 300] for i in range(601)], VoterRSSKiB=[[100]*3]*601,
+                Samples=601, RSSKiB=300, Before=obs(2, 8), Series=[],
+                Foreground=obs(60*10**9+2, 136), After=obs(60*10**9+3, 136))
+
+
+class Contract(unittest.TestCase):
+    def test_complete(self):
+        t = fixture()
+        c = cell("sustained", 1)
+        r = evaluate(c, t)
+        self.assertEqual(r["failures"], [])
+        self.assertEqual(r["writes"], [1051/1024]*3)
+        for patch in (dict(DurationNS=t["DurationNS"]-1), dict(Missed=1),
+                      dict(Samples=600), dict(Attempts=127), dict(Batch=64),
+                      dict(History=t["History"][:-1]), dict(SampleFailures=[3]),
+                      dict(DefaultBatch=False), dict(LatencyNS=[0]*128),
+                      dict(VoterPIDs=[1, 1, 3]), dict(RSSKiB=299),
+                      dict(Accounting=dict(t["Accounting"], Pending=1))):
+            with self.assertRaises(ValueError):
+                evaluate(c, dict(t, **patch))
+        for key in ("WAL", "Manifest"):
+            changed = copy.deepcopy(t)
+            changed["After"]["Status"][0]["Written"][key] = 0
+            with self.assertRaises(ValueError):
+                evaluate(c, changed)
+        t["After"]["Status"].pop()
+        with self.assertRaises(ValueError):
+            evaluate(c, t)
+        with self.assertRaises((ValueError, KeyError)):
+            verify_recovery(t)
+
+    def test_set(self):
+        for shard in plan["shards"]:
+            cells = rows(shard)
+            starts = [dict(label=k, cell=c) for k, c in cells.items()]
+            ends = [dict(label=k, sha=str(i)) for i, k in enumerate(cells)]
+            raw = {e["sha"]: dict(evidence_id=e["label"]) for e in ends}
+            inventory(cells, starts, ends, raw)
+            for a, b in ((starts[:-1], ends), (starts*2, ends), (starts, ends[:-1]),
+                         (starts, ends*2), (starts, [dict(ends[0], sha="x"), *ends[1:]])):
+                with self.assertRaises(ValueError):
+                    inventory(cells, a, b, raw)
+        self.assertEqual(len(rows("compare-16384-64")), 227)
+        self.assertEqual(len(rows("compare-128-1")), 107)
+
+    def test_identity(self):
+        identity = dict(source="a"*40, tree="b"*40, protocol="c"*64,
+                        run="1", attempt="1", shard="check", version=6)
+        binaries = dict(voter="f"*64, driver="e"*64)
+        env = dict(identity, binaries=binaries,
+                   host=dict(platform="linux/amd64", go="go1.27.5", procs=3, ram=1,
+                             free=10**10, kernel="test", cpu="test", image="test"))
+        label = "ubuntu-24.04"
+        check_env(env, identity, label, binaries)
+        for patch in [dict(source="x"), dict(tree="x"), dict(version=5), dict(attempt="2"),
+                      dict(protocol="x"), dict(binaries=dict(binaries, driver="b"*64)),
+                      dict(host=dict(env["host"], platform="darwin/arm64"))]:
+            with self.assertRaises(ValueError):
+                check_env(dict(env, **patch), identity, label, binaries)
+        job = dict(head_sha=identity["source"], run_id=1, run_attempt=1, labels=[label],
+                   status="completed", conclusion="success")
+        bound(job, identity, label)
+        for state in ("cancelled", "failure", "skipped", None):
+            with self.assertRaises(ValueError):
+                bound(dict(job, conclusion=state), identity, label)
+
+    def test_numerical(self):
+        self.assertEqual(quantiles(list(range(1, 101))), [50, 95, 99, 100])
+        with self.assertRaises(ValueError):
+            quantiles([1, float("nan")])
+        pairs = [(c, dict(ms=[10, 30, 35, 40], rate=400)) for c in rows("sustain").values()]
+        self.assertEqual(series("sustain", pairs)[1], [])
+        with self.assertRaises(ValueError):
+            series("sustain", pairs[:-1])
+        for _, row in pairs:
+            row["rate"] = 399
+        self.assertEqual(series("sustain", pairs)[1], ["rate"])
+
+
+if __name__ == "__main__":
+    unittest.main()

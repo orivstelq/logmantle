@@ -101,6 +101,7 @@ jobs:
           LOGMANTLE_CALIBRATE=1 go test -count=1 -v -run TestGeneratorCalibration ./tools/benchmark
           python3 -B scripts/pilot6.py
   verify:
+    if: contains(github.event.head_commit.message, '[cycle6]') || contains(github.event.head_commit.message, '[native]')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -198,6 +199,20 @@ jobs:
           LOGMANTLE_CAMPAIGN_SEEDS=50 LOGMANTLE_LONG_CAMPAIGN=1 go test -count=1 -run '^TestTurnoverCampaign$' ./internal/consensus
           git diff --exit-code
       - run: npm install --prefix bin/browser --no-fund --ignore-scripts playwright@1.66.1 axe-core@4.14.1
+      - name: Exercise unchanged legacy client natively
+        run: |
+          src=7e02f0631735a3c1bcaae8a411c2b11cc9026fcd
+          test "$(git rev-parse "$src^{tree}")" = a51b9c60be4ef51fd22a39bdec82274bb8849544
+          test "$(git rev-parse 'v1.0.0^{commit}')" = "$src"
+          work="$(mktemp -d)"
+          mkdir "$work/legacy"
+          git archive "$src" | tar -xf - -C "$work/legacy"
+          (cd "$work/legacy" && go build -o "$work/client" ./tools/benchmark)
+          go build -o "$work/voter" ./cmd/logmantle
+          shasum -a 256 "$work/client" "$work/voter"
+          "$work/client" -binary "$work/voter" -workload full > "$work/raw.json"
+          shasum -a 256 "$work/raw.json"
+          python3 -B scripts/legacy-check.py "$work/raw.json"
       - name: Rebuild and exercise the packaged console and lab
         run: |
           export NODE_PATH="$PWD/bin/browser/node_modules"
@@ -205,7 +220,11 @@ jobs:
           sh scripts/hosted-archive.sh darwin/arm64
   formats:
     if: contains(github.event.head_commit.message, '[native]')
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.system }}
     timeout-minutes: 45
     steps:
       - name: Admit checkout and pinned toolchain
@@ -236,7 +255,7 @@ jobs:
                 grep -E 'FAIL|panic:|_test.go:' "$log" | tail -40
                 exit 1
               }
-              sha256sum "$log"
+              shasum -a 256 "$log"
               grep "turnover packed=true .*seeds=$count " "$log"
             done
           done
@@ -433,6 +452,7 @@ jobs:
           go test -count=1 ./tools/benchmark ./internal/peer
           python3 -B scripts/hosted-diagnostics.py "$SUITE"
   compatibility:
+    if: contains(github.event.head_commit.message, '[cycle6]') || contains(github.event.head_commit.message, '[native]')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -615,11 +635,10 @@ jobs:
         env:
           LOG_READER: ${{ github.token }}
         run: python3 -B scripts/retrieve-public.py --archive
-  disposition:
-    if: always()
-    needs: [log_audit, investigation, verify, darwin, formats, windows, extended, timing, compatibility, endurance, comparisons, diagnostics]
+  contract:
+    if: contains(github.event.head_commit.message, '[cycle6]') || contains(github.event.head_commit.message, '[check6]')
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Admit checkout and pinned toolchain
         shell: bash
@@ -636,7 +655,163 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Check hosted dependencies and enforce the independent release hold
+      - name: Validate contract and negative controls
+        run: |
+          python3 -B scripts/test_qualification_guard.py -v
+          python3 -B scripts/test_candidate.py -v
+          python3 -B scripts/test_cycle6.py -v
+          python3 -B scripts/plan6.py | sha256sum
+  study_linux:
+    name: measure ubuntu-24.04 ${{ matrix.shard }}
+    needs: contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 175
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        shard: ${{ fromJSON(contains(github.event.head_commit.message, '[cycle6]') && '["sustain","arrival","election","retention","extended64","extended128","hour","compare-128-1","compare-128-4","compare-128-16","compare-128-64","compare-1024-1","compare-1024-4","compare-1024-16","compare-1024-64","compare-16384-1","compare-16384-4","compare-16384-16","compare-16384-64"]' || '["check"]') }}
+    steps:
+      - name: Admit checkout and pinned toolchain
+        shell: bash
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          echo "$ImageOS $ImageVersion"
+          uname -sm
+          python3 -B -c 'import os,shutil; paths=[".",os.environ["RUNNER_TEMP"],os.environ["RUNNER_TOOL_CACHE"]]; free=[shutil.disk_usage(p).free for p in paths]; print(free); raise SystemExit(int(min(free)<10000000000))'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Run serialized shard
         env:
-          JOB_RESULTS: ${{ toJSON(needs) }}
-        run: python3 -B scripts/evaluate-candidate.py --hosted
+          SHARD: ${{ matrix.shard }}
+        run: |
+          if [ "$SHARD" = arrival ]; then
+            LOGMANTLE_CALIBRATE=1 go test -count=1 -v -run TestGeneratorCalibration ./tools/benchmark
+          fi
+          python3 -B scripts/run6.py "$SHARD"
+  replay_linux:
+    needs: [study_linux, capacity, verify]
+    if: always() && (contains(github.event.head_commit.message, '[cycle6]') || contains(github.event.head_commit.message, '[check6]'))
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Admit checkout and pinned toolchain
+        shell: bash
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          echo "$ImageOS $ImageVersion"
+          uname -sm
+          python3 -B -c 'import os,shutil; paths=[".",os.environ["RUNNER_TEMP"],os.environ["RUNNER_TOOL_CACHE"]]; free=[shutil.disk_usage(p).free for p in paths]; print(free); raise SystemExit(int(min(free)<10000000000))'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Retrieve generated records and independently replay
+        env:
+          LOG_READER: ${{ github.token }}
+          MODE: ${{ contains(github.event.head_commit.message, '[cycle6]') && 'full' || 'check' }}
+        run: python3 -B scripts/decision6.py ubuntu-24.04 "$MODE"
+  study_mac:
+    name: measure macos-15 ${{ matrix.shard }}
+    needs: contract
+    runs-on: macos-15
+    timeout-minutes: 175
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        shard: ${{ fromJSON(contains(github.event.head_commit.message, '[cycle6]') && '["sustain","arrival","election","retention","extended64","extended128","hour","compare-128-1","compare-128-4","compare-128-16","compare-128-64","compare-1024-1","compare-1024-4","compare-1024-16","compare-1024-64","compare-16384-1","compare-16384-4","compare-16384-16","compare-16384-64"]' || '["check"]') }}
+    steps:
+      - name: Admit checkout and pinned toolchain
+        shell: bash
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          echo "$ImageOS $ImageVersion"
+          uname -sm
+          python3 -B -c 'import os,shutil; paths=[".",os.environ["RUNNER_TEMP"],os.environ["RUNNER_TOOL_CACHE"]]; free=[shutil.disk_usage(p).free for p in paths]; print(free); raise SystemExit(int(min(free)<10000000000))'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Run serialized shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          if [ "$SHARD" = arrival ]; then
+            LOGMANTLE_CALIBRATE=1 go test -count=1 -v -run TestGeneratorCalibration ./tools/benchmark
+          fi
+          python3 -B scripts/run6.py "$SHARD"
+  replay_mac:
+    needs: [study_mac, capacity, darwin]
+    if: always() && (contains(github.event.head_commit.message, '[cycle6]') || contains(github.event.head_commit.message, '[check6]'))
+    permissions:
+      actions: read
+      contents: read
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Admit checkout and pinned toolchain
+        shell: bash
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          echo "$ImageOS $ImageVersion"
+          uname -sm
+          python3 -B -c 'import os,shutil; paths=[".",os.environ["RUNNER_TEMP"],os.environ["RUNNER_TOOL_CACHE"]]; free=[shutil.disk_usage(p).free for p in paths]; print(free); raise SystemExit(int(min(free)<10000000000))'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Retrieve generated records and independently replay
+        env:
+          LOG_READER: ${{ github.token }}
+          MODE: ${{ contains(github.event.head_commit.message, '[cycle6]') && 'full' || 'check' }}
+        run: python3 -B scripts/decision6.py macos-15 "$MODE"
+  disposition:
+    if: always() && contains(github.event.head_commit.message, '[cycle6]')
+    needs: [contract, study_linux, study_mac, replay_linux, replay_mac, capacity, verify, darwin, formats, compatibility]
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Admit checkout and pinned toolchain
+        shell: bash
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          echo "$ImageOS $ImageVersion"
+          uname -sm
+          python3 -B -c 'import os,shutil; paths=[".",os.environ["RUNNER_TEMP"],os.environ["RUNNER_TOOL_CACHE"]]; free=[shutil.disk_usage(p).free for p in paths]; print(free); raise SystemExit(int(min(free)<10000000000))'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Require all current native dependencies and exact evidence sets
+        env:
+          LOG_READER: ${{ github.token }}
+        run: python3 -B scripts/join6.py
