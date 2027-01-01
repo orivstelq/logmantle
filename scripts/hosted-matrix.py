@@ -106,7 +106,7 @@ def run(root, size, workers, cell):
         supplemental = label.startswith("supplement-")
         if driver == "c5":
             if arm == "c5":
-                require(all(v["Diagnostics"]["Packed"] and v["Diagnostics"]["TickMS"] == 50
+                require(all(v["Diagnostics"]["Packed"] and v["Diagnostics"]["TickMS"] == 60
                             and not v["Diagnostics"]["Extended"] for v in t["After"]["Status"]),
                         "unexpected defaults")
             require(t["PackedSnapshots"] is (arm in ("c4", "c5"))

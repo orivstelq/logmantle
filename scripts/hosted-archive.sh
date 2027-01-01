@@ -65,7 +65,7 @@ from trial_evidence import emit
 t = json.loads(Path(sys.argv[1]).read_bytes())
 if (t["Success"] != 128 or t["Failed"] or t["InvalidOffsets"] or t["Batch"] != 1
         or len(t["After"]["Status"]) != 3 or any(
-            v["Diagnostics"]["TickMS"] != 50 or not v["Diagnostics"]["Packed"]
+            v["Diagnostics"]["TickMS"] != 60 or not v["Diagnostics"]["Packed"]
             or v["Diagnostics"]["Extended"] for v in t["After"]["Status"])):
     raise ValueError("extracted production defaults")
 if not emit("extracted", sys.argv[1]):

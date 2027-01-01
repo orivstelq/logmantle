@@ -54,13 +54,13 @@ def request(path, key, binary=False):
         download.close()
 
 
-def expected(job):
+def expected(job, historical):
     if job == "extended":
         return {f"window-128-packed-{rep}{suffix}" for rep in range(4)
                 for suffix in ("", "-reread")}
     if job == "timing":
         return ({f"{mode}-16-{phase}-0{suffix}" for mode in modes for phase in range(20)
-                 for suffix in ("", "-tick100")} |
+                 for suffix in (("", "-tick100") if historical else ("", "-tick50", "-tick100"))} |
                 {f"scheduled-16-{rate}-0" for rate in (10, 50, 100, 400, 1000)} |
                 {f"sustained-{n}-0-{i}" for n in (1, 16) for i in range(5)})
     if job == "diagnostics (pairs)":
@@ -71,13 +71,17 @@ def expected(job):
 
 
 def recover(log, root, name, rev):
-    plan = expected(name)
+    historical = rev != os.environ["GITHUB_SHA"]
+    plan = expected(name, historical)
     record, metadata, parts, index = {}, {}, {}, {}
     withheld = []
     malformed = 0
-    for line in log.read_text(encoding="utf-8-sig").splitlines():
+    content = log.read_text()
+    print(json.dumps(dict(log_markers=content.count("\ufeff"))))
+    for line in content.replace("\ufeff", "").splitlines():
         line = re.sub(r"^\d{4}-\d\d-\d\dT\S+\s+", "", line)
-        if line.startswith("TRIAL5 "):
+        if "TRIAL5 " in line:
+            line = line[line.index("TRIAL5 "):]
             chunks = line.strip().split()
             if len(chunks) != 4 or not chunks[2].isdecimal():
                 malformed += 1
@@ -170,11 +174,12 @@ def recover(log, root, name, rev):
                 require(row["raw"] == sha and row["exit"] == 0 and row["state"] == "completed",
                         "unfinished")
             if name == "timing":
-                stamp = "-tick100" if label.endswith("-tick100") else ""
+                stamp = next((s for s in ("-tick50", "-tick100") if label.endswith(s)), "")
+                tick = int(stamp[5:]) if stamp else (50 if historical else 60)
                 mode, num, phase, rep = label.removesuffix(stamp).rsplit("-", 3)
                 require(row["source"] == rev and (t["Mode"], t["Size"], t["Producers"], t["Phase"]) ==
                         (mode, 1024, int(num), int(phase)), "timing identity")
-                require(all(v["Diagnostics"]["TickMS"] == (100 if stamp else 50)
+                require(all(v["Diagnostics"]["TickMS"] == tick
                             for v in t["After"]["Status"]), "tick")
                 if mode in modes:
                     stats.update(read_ms=t["ReadNS"]/1e6, append_ms=t["NextAppendNS"]/1e6,
@@ -219,7 +224,8 @@ def main():
         sources = [("53129415847", "1", "a6d766d0099415831039bbe4249e2c66aecdad4d"),
                    ("53128684911", "1", "41620952656aed77888a0ae22bf2aa4fbe69b745")]
     elif sys.argv[1:] == ["--archive"]:
-        sources = [("53127507648", "1", "053e7b4012a3bb9f1149d201e64cf9916bf3fad4"),
+        sources = [("53129415847", "1", "a6d766d0099415831039bbe4249e2c66aecdad4d"),
+                   ("53127507648", "1", "053e7b4012a3bb9f1149d201e64cf9916bf3fad4"),
                    ("53128684911", "1", "41620952656aed77888a0ae22bf2aa4fbe69b745")]
     else:
         require(not sys.argv[1:], "unsupported study")

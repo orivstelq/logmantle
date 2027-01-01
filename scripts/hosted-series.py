@@ -12,6 +12,11 @@ import tempfile
 
 audit = runpy.run_path("scripts/audit-trials.py")
 
+def intervals(phase):
+    return ((0, 50, 100), (100, 50, 0), (50, 0, 100),
+            (100, 0, 50), (0, 100, 50), (50, 100, 0))[phase % 6]
+
+
 def plan():
     for mode in ("steady-kill", "turnover-kill"):
         for phase in range(20):
@@ -54,7 +59,7 @@ def collect(folder, cell, identity, tick=0):
             raise ValueError("wrong trial")
         def observation(a, b):
             d = b["Diagnostics"]
-            if not d["Packed"] or d["Extended"] or d["TickMS"] != (tick or 50) or b["ID"] != a["ID"]:
+            if not d["Packed"] or d["Extended"] or d["TickMS"] != (tick or 60) or b["ID"] != a["ID"]:
                 raise ValueError("runtime mismatch")
             return dict(tick=d["TickMS"], id=b["ID"], sync=d["SyncBuckets"],
                         rtt=d["PeerRTT"], queue_peak=d["QueuePeak"], wait_ns=d["QueueWaitNS"],
@@ -113,7 +118,7 @@ def main():
             cells = [(mode, 16, p, 0) for mode in ("steady-kill", "turnover-kill")
                      for p in (0, 6, 11, 19)]
             rows = [collect(root, c, identity, tick) for c in cells
-                    for tick in ((100, 0) if c[2]%2 == 0 else (0, 100))]
+                    for tick in intervals(c[2])]
             rows += [collect(root, ("scheduled", 16, rate, 0), identity)
                      for rate in (10, 50, 100, 400, 1000)]
             return int(any(r["state"] != "completed" or r["failures"]
@@ -135,26 +140,28 @@ def main():
             raise ValueError("invalid schedule")
         rows, controls = [], []
         for cell in planned:
-            ticks = (100, 0) if cell[2] % 2 == 0 else (0, 100)
+            ticks = intervals(cell[2])
             for tick in (ticks if cell[0].endswith("kill") else (0,)):
                 row = collect(root, cell, identity, tick)
-                (controls if tick == 100 else rows).append(row)
+                (controls if tick else rows).append(row)
         all_rows = rows + controls
-        if len(all_rows) != 95 or len({r["id"] for r in all_rows}) != 95:
-            raise ValueError("incomplete tick pairs")
+        if len(all_rows) != 135 or len({r["id"] for r in all_rows}) != 135:
+            raise ValueError("incomplete tick groups")
         invalid = [r["id"] for r in all_rows if r["state"] != "completed"]
         print(json.dumps(dict(invalid=invalid, release_credit=False)), flush=True)
-        if invalid or len({r["raw"] for r in all_rows}) != 95:
+        if invalid or len({r["raw"] for r in all_rows}) != 135:
             return 1
         controls_failed = False
         for mode in ("steady-kill", "turnover-kill"):
-            control = [r["read_ms"] for r in controls if r["id"].startswith(mode)]
-            if len(control) != 20:
-                raise ValueError("missing control")
-            median = statistics.median(control)
-            print(json.dumps(dict(control_tick_ms=100, mode=mode, read_ms=control,
-                                  median=median, release_credit=False)))
-            controls_failed |= median > 900
+            for tick in (50, 100):
+                control = [r["read_ms"] for r in controls if r["id"].startswith(mode)
+                           and r["id"].endswith(f"-tick{tick}")]
+                if len(control) != 20:
+                    raise ValueError("missing control")
+                median = statistics.median(control)
+                print(json.dumps(dict(control_tick_ms=tick, mode=mode, read_ms=control,
+                                      median=median, release_credit=False)))
+                controls_failed |= median > 900
         trials = [(dict(id=r["id"], states=["planned", "running", "completed"], **identity),
                    audit["load"](root/(r["id"]+".json"))) for r in rows]
         result = audit["series"](trials)

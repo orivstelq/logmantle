@@ -92,6 +92,11 @@ class EvidenceTests(unittest.TestCase):
             log.write_text(output.getvalue())
             key, = extract(log, temp)
             self.assertEqual((Path(temp)/key).read_bytes(), path.read_bytes())
+            data = output.getvalue().replace("TRIAL5 ", "\ufeffTRIAL5 ")
+            log.write_text(data)
+            other = Path(temp)/"fresh"
+            other.mkdir()
+            self.assertEqual(set(extract(log, other)), {key})
             log.write_text(output.getvalue().splitlines()[0])
             with self.assertRaises(ValueError):
                 extract(log, temp)
@@ -119,6 +124,18 @@ class EvidenceTests(unittest.TestCase):
         for key in ("turnover-kill-16-3-0", "steady-kill-16-2-0", "window-64"):
             with self.assertRaises(ValueError):
                 gate["verify_cell"](key, t, row, row["source"], row["tree"])
+
+    def test_control_schedule(self):
+        report = runpy.run_path("scripts/retrieve-public.py")
+        driver = runpy.run_path("scripts/hosted-series.py")
+        names = set()
+        for mode, workers, phase, i in driver["plan"]():
+            for ms in (driver["intervals"](phase) if mode.endswith("kill") else (0,)):
+                suffix = f"-tick{ms}" if ms else ""
+                names.add(f"{mode}-{workers}-{phase}-{i}{suffix}")
+        self.assertEqual(len(names), 135)
+        self.assertEqual(names, report["expected"]("timing", False))
+        self.assertEqual(len(report["expected"]("timing", True)), 95)
 
     def test_schedule_clock(self):
         t = dict(DurationNS=10**10, Phase=10, Producers=16, Success=2, Missed=98,

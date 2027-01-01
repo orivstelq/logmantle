@@ -195,7 +195,7 @@ def evaluate(root, freeze):
                 require(len(point["Status"]) == 3 and all(
                     s["Diagnostics"]["Packed"] is True and
                     s["Diagnostics"]["Extended"] is (spec["WindowMiB"] >= 64) and
-                    number(s["Diagnostics"]["TickMS"]) == 50
+                    number(s["Diagnostics"]["TickMS"]) == 60
                     for s in point["Status"]), "candidate settings")
             if t["Mode"] == "scheduled":
                 require("SlotMisses" in t, "missing slot coverage")

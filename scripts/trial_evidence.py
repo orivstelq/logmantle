@@ -71,7 +71,7 @@ def emit(label, path):
 
 def extract(log, dest):
     manifest, parts = {}, {}
-    for line in Path(log).read_text().splitlines():
+    for line in Path(log).read_text().replace("\ufeff", "").splitlines():
         line = re.sub(r"^\d{4}-\d\d-\d\dT\S+ ", "", line)
         if line.startswith('{"evidence_id":'):
             record = json.loads(line, object_pairs_hook=unique)

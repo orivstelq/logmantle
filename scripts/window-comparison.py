@@ -57,7 +57,7 @@ def measure(root, window, packed, repeat, tick=0, variant="voter"):
                                    commit=v.get("Commit"), applied=v.get("Applied"),
                                    tick_delay=v.get("Diagnostics", {}).get("TickDelayNS"))
                               for v in p["Status"]] for p in (t["Before"], t["Foreground"], t["After"])])
-        if any(v["Diagnostics"]["TickMS"] != (tick or 50) or v["Diagnostics"]["Packed"] is not packed or
+        if any(v["Diagnostics"]["TickMS"] != (tick or 60) or v["Diagnostics"]["Packed"] is not packed or
                v["Diagnostics"]["Extended"] is not (window >= 64)
                for v in t["After"]["Status"]):
             raise ValueError("unexpected persisted format")
@@ -142,8 +142,8 @@ def main():
             return int(not all(results))
         elif sys.argv[1:] == ["--stall"]:
             pairs = [(rep, ms) for rep in range(6)
-                     for ms in ((0, 60, 100), (60, 100, 0), (100, 0, 60),
-                                (100, 60, 0), (60, 0, 100), (0, 100, 60))[rep]]
+                     for ms in ((0, 50, 100), (50, 100, 0), (100, 0, 50),
+                                (100, 50, 0), (50, 0, 100), (0, 100, 50))[rep]]
             results = [measure(root, 32, True, rep, ms) for rep, ms in pairs]
             return int(not all(results))
         elif sys.argv[1:]:
