@@ -12,9 +12,12 @@ import (
 )
 
 func (s *Store) recover(m manifest, files []fs.DirEntry, trimTail bool) (Report, error) {
-	report := Report{
+	report := Report{Version: 1, Base: m.base,
 		ClusterID: m.identity.ClusterID, NodeID: m.identity.NodeID, Segments: len(m.segments),
 		LastIndex: m.last(), Commit: m.hard.Commit, Term: m.hard.Term, Vote: m.hard.Vote,
+	}
+	if m.v2 {
+		report.Version = 2
 	}
 	referenced := make(map[string]bool, len(m.segments))
 	for _, seg := range m.segments {
@@ -35,8 +38,8 @@ func (s *Store) recover(m manifest, files []fs.DirEntry, trimTail bool) (Report,
 	}
 
 	s.m = m
-	s.locations = make([]location, 0, m.last())
-	var lastTerm uint64
+	s.locations = make([]location, 0, m.last()-m.base)
+	lastTerm := m.baseTerm
 	for i, seg := range m.segments {
 		data, err := s.readFile(seg.name(), m.segmentBytes)
 		if err != nil {
@@ -62,8 +65,10 @@ func (s *Store) recover(m manifest, files []fs.DirEntry, trimTail bool) (Report,
 			return report, fmt.Errorf("%w: extra bytes in published extent of %s", ErrCorrupt, seg.name())
 		}
 		if tail := data[pos:]; len(tail) > 0 {
-			if err := validateTail(tail, seg.last+1, lastTerm, m.segmentBytes-pos); err != nil {
-				return report, fmt.Errorf("%w: active segment %s tail: %w", ErrCorrupt, seg.name(), err)
+			if !m.v2 {
+				if err := validateTail(tail, seg.last+1, lastTerm, m.segmentBytes-pos); err != nil {
+					return report, fmt.Errorf("%w: active segment %s tail: %w", ErrCorrupt, seg.name(), err)
+				}
 			}
 			report.IncompleteTailBytes = len(tail)
 			if trimTail {

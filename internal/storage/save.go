@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"math"
+	"os"
 	"slices"
 
 	"github.com/orivstelq/logmantle/internal/limits"
@@ -12,8 +14,9 @@ import (
 )
 
 type segmentWrite struct {
-	ref  segment
-	data []byte
+	extend int
+	ref    segment
+	data   []byte
 }
 
 // Save replaces the suffix beginning at entries[0].Index and optionally
@@ -33,7 +36,7 @@ func (s *Store) Save(entries []raftpb.Entry, hard raftpb.HardState) error {
 		}
 	}
 	if len(entries) != 0 {
-		if entries[0].Index == 0 || entries[0].Index > s.m.last()+1 {
+		if entries[0].Index <= s.m.base || entries[0].Index > s.m.last()+1 {
 			return ErrRange
 		}
 		for len(entries) != 0 && entries[0].Index <= s.m.hard.Commit {
@@ -56,7 +59,7 @@ func (s *Store) Save(entries []raftpb.Entry, hard raftpb.HardState) error {
 	if len(entries) != 0 {
 		last = entries[len(entries)-1].Index
 	}
-	if last > limits.Entries || s.m.generation >= math.MaxUint64-1 {
+	if last > limits.MaxIndex || last-s.m.base > limits.Entries || s.m.generation >= math.MaxUint64-1 {
 		return ErrLimit
 	}
 	if err := s.validateState(entries, hard, last); err != nil {
@@ -88,12 +91,20 @@ func (s *Store) Save(entries []raftpb.Entry, hard raftpb.HardState) error {
 		}
 	}
 
+	newNames := false
 	for _, w := range writes {
+		if w.extend > 0 {
+			if err := s.extend(w); err != nil {
+				return s.fail(err)
+			}
+			continue
+		}
+		newNames = true
 		if err := s.writeNew(w.ref.name(), w.data); err != nil {
 			return s.fail(err)
 		}
 	}
-	if len(writes) != 0 {
+	if newNames {
 		if err := s.syncDirectory(s.dir); err != nil {
 			return s.fail(err)
 		}
@@ -104,7 +115,9 @@ func (s *Store) Save(entries []raftpb.Entry, hard raftpb.HardState) error {
 
 	obsolete := make([]string, 0, len(s.m.segments)-keep)
 	for _, old := range s.m.segments[keep:] {
-		obsolete = append(obsolete, old.name())
+		if len(writes) == 0 || old.name() != writes[0].ref.name() {
+			obsolete = append(obsolete, old.name())
+		}
 	}
 	s.m = next
 	s.locations = append(s.locations[:prefix], refs...)
@@ -126,9 +139,9 @@ func (s *Store) validateState(entries []raftpb.Entry, hard raftpb.HardState, las
 	if len(entries) != 0 {
 		offset = entries[0].Index
 	}
-	var term uint64
-	if offset > 1 {
-		term = s.locations[offset-2].term
+	term := s.m.baseTerm
+	if offset > s.m.base+1 {
+		term = s.locations[offset-s.m.base-2].term
 	}
 	for _, e := range entries {
 		if len(e.Data) > limits.PayloadBytes || recordHeader+len(e.Data) > s.m.segmentBytes {
@@ -141,8 +154,10 @@ func (s *Store) validateState(entries []raftpb.Entry, hard raftpb.HardState, las
 	}
 	if hard.Commit != 0 {
 		var commitTerm uint64
-		if hard.Commit < offset {
-			commitTerm = s.locations[hard.Commit-1].term
+		if hard.Commit == s.m.base {
+			commitTerm = s.m.baseTerm
+		} else if hard.Commit < offset {
+			commitTerm = s.locations[hard.Commit-s.m.base-1].term
 		} else {
 			commitTerm = entries[hard.Commit-offset].Term
 		}
@@ -169,7 +184,7 @@ func (s *Store) rotate(count, used, frame int) bool {
 }
 
 func (s *Store) plan(entries []raftpb.Entry, generation uint64) (int, int, []segmentWrite, []location, error) {
-	prefix := int(entries[0].Index - 1)
+	prefix := int(entries[0].Index - s.m.base - 1)
 	keep := len(s.m.segments)
 	var carry int
 	if prefix < len(s.locations) {
@@ -207,7 +222,9 @@ func (s *Store) plan(entries []raftpb.Entry, generation uint64) (int, int, []seg
 
 	writes := make([]segmentWrite, 0, segments-keep)
 	refs := make([]location, 0, len(entries))
-	if carry != 0 {
+	if carry != 0 && s.m.v2 && prefix == len(s.locations) {
+		writes = append(writes, segmentWrite{ref: s.m.segments[keep], extend: carry})
+	} else if carry != 0 {
 		old := s.m.segments[keep]
 		data, err := s.readFile(old.name(), s.m.segmentBytes)
 		if err != nil {
@@ -220,21 +237,45 @@ func (s *Store) plan(entries []raftpb.Entry, generation uint64) (int, int, []seg
 			return 0, 0, nil, nil, err
 		}
 		writes = append(writes, segmentWrite{
-			ref:  segment{first: old.first, last: uint64(prefix), generation: generation, size: carry},
+			ref:  segment{first: old.first, last: s.m.base + uint64(prefix), generation: generation, size: carry},
 			data: data[:carry:carry],
 		})
 	}
 	for _, e := range entries {
 		frameSize := recordHeader + len(e.Data)
-		if len(writes) == 0 || s.rotate(keep+len(writes), len(writes[len(writes)-1].data), frameSize) {
+		if len(writes) == 0 || s.rotate(keep+len(writes), writes[len(writes)-1].ref.size, frameSize) {
 			writes = append(writes, segmentWrite{ref: segment{first: e.Index, generation: generation}})
 		}
 		w := &writes[len(writes)-1]
-		refs = append(refs, location{segment: keep + len(writes) - 1, offset: len(w.data), size: frameSize, term: e.Term})
+		refs = append(refs, location{segment: keep + len(writes) - 1, offset: w.ref.size, size: frameSize, term: e.Term})
 		w.data = appendRecord(w.data, e)
-		w.ref.last, w.ref.size = e.Index, len(w.data)
+		w.ref.last, w.ref.size = e.Index, w.extend+len(w.data)
 	}
 	return keep, prefix, writes, refs, nil
+}
+
+// Only the active file may grow in place. A failed or unpublished extension
+// leaves the prior manifest authoritative, even for complete frames.
+func (s *Store) extend(w segmentWrite) error {
+	f, err := s.fs.OpenFile(s.path(w.ref.name()), os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		return err
+	}
+	info, err := f.Stat()
+	if err == nil && info.Size() != int64(w.extend) {
+		err = ErrCorrupt
+	}
+	if err == nil {
+		var n int
+		n, err = f.Write(w.data)
+		if err == nil && n != len(w.data) {
+			err = io.ErrShortWrite
+		}
+	}
+	if err == nil {
+		err = s.sync(f)
+	}
+	return errors.Join(err, f.Close())
 }
 
 func (s *Store) validateCarry(seg segment, data []byte) error {
@@ -243,7 +284,7 @@ func (s *Store) validateCarry(seg segment, data []byte) error {
 		if err != nil {
 			return fmt.Errorf("%w: validate copied entry %d: %w", ErrCorrupt, i, err)
 		}
-		loc := s.locations[i-1]
+		loc := s.locations[i-s.m.base-1]
 		if entry.Index != i || entry.Term != loc.term || size != loc.size {
 			return fmt.Errorf("%w: copied entry %d differs from the recovered index", ErrCorrupt, i)
 		}

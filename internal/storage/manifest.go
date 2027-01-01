@@ -16,7 +16,8 @@ const (
 	stageName        = "manifest.tmp"
 	manifestHeader   = 120
 	segmentRefBytes  = 32
-	maxManifestBytes = manifestHeader + segmentRefBytes*limits.Segments + 4
+	v2Header         = manifestHeader + 56
+	maxManifestBytes = v2Header + segmentRefBytes*limits.Segments + 4
 )
 
 var manifestMagic = []byte{'L', 'M', 'M', '1', 0, formatVersion}
@@ -31,24 +32,39 @@ func (s segment) name() string {
 	return fmt.Sprintf("seg-%020d-%020d.lm", s.generation, s.first)
 }
 
+var magicV2 = []byte{'L', 'M', 'M', '2', 0, 2}
+
 type manifest struct {
-	identity     config.Config
-	generation   uint64
-	segmentBytes int
-	hard         raftpb.HardState
-	segments     []segment
+	v2                          bool
+	base, baseTerm, snapshotGen uint64
+	digest                      [32]byte
+	identity                    config.Config
+	generation                  uint64
+	segmentBytes                int
+	hard                        raftpb.HardState
+	segments                    []segment
 }
 
 func (m manifest) last() uint64 {
 	if len(m.segments) == 0 {
-		return 0
+		return m.base
 	}
 	return m.segments[len(m.segments)-1].last
 }
 
 func (m manifest) encode() []byte {
-	buf := make([]byte, manifestHeader+segmentRefBytes*len(m.segments)+4)
-	copy(buf, manifestMagic)
+	header, magic := manifestHeader, manifestMagic
+	if m.v2 {
+		header, magic = v2Header, magicV2
+	}
+	buf := make([]byte, header+segmentRefBytes*len(m.segments)+4)
+	copy(buf, magic)
+	if m.v2 {
+		order.PutUint64(buf[120:], m.base)
+		order.PutUint64(buf[128:], m.baseTerm)
+		order.PutUint64(buf[136:], m.snapshotGen)
+		copy(buf[144:], m.digest[:])
+	}
 	order.PutUint16(buf[6:], uint16(len(m.identity.ClusterID)))
 	order.PutUint64(buf[8:], m.generation)
 	order.PutUint64(buf[16:], m.identity.NodeID)
@@ -59,7 +75,7 @@ func (m manifest) encode() []byte {
 	order.PutUint64(buf[48:], m.hard.Commit)
 	copy(buf[56:manifestHeader], m.identity.ClusterID)
 	for i, s := range m.segments {
-		p := buf[manifestHeader+i*segmentRefBytes:]
+		p := buf[header+i*segmentRefBytes:]
 		order.PutUint64(p, s.first)
 		order.PutUint64(p[8:], s.last)
 		order.PutUint64(p[16:], s.generation)
@@ -71,11 +87,18 @@ func (m manifest) encode() []byte {
 
 func decodeManifest(buf []byte) (manifest, error) {
 	var m manifest
-	if len(buf) < manifestHeader+4 || !bytes.Equal(buf[:6], manifestMagic) {
+	header := manifestHeader
+	if len(buf) >= v2Header+4 && bytes.Equal(buf[:6], magicV2) {
+		m.v2, header = true, v2Header
+		m.base = order.Uint64(buf[120:])
+		m.baseTerm = order.Uint64(buf[128:])
+		m.snapshotGen = order.Uint64(buf[136:])
+		copy(m.digest[:], buf[144:176])
+	} else if len(buf) < manifestHeader+4 || !bytes.Equal(buf[:6], manifestMagic) {
 		return m, fmt.Errorf("%w: manifest magic, version or length", ErrCorrupt)
 	}
 	n := int(order.Uint32(buf[28:]))
-	if n > limits.Segments || len(buf) != manifestHeader+segmentRefBytes*n+4 ||
+	if n > limits.Segments || len(buf) != header+segmentRefBytes*n+4 ||
 		crc32.Checksum(buf[:len(buf)-4], castagnoli) != order.Uint32(buf[len(buf)-4:]) {
 		return m, fmt.Errorf("%w: manifest bounds or checksum", ErrCorrupt)
 	}
@@ -96,13 +119,20 @@ func decodeManifest(buf []byte) (manifest, error) {
 		return m, fmt.Errorf("%w: invalid manifest state", ErrCorrupt)
 	}
 	m.segments = make([]segment, n)
-	next := uint64(1)
+	if m.base == 0 {
+		if m.baseTerm != 0 || m.snapshotGen != 0 || m.digest != [32]byte{} {
+			return m, ErrCorrupt
+		}
+	} else if m.base < 3 || m.base > limits.MaxIndex || m.base > m.hard.Commit || m.baseTerm == 0 || m.baseTerm > m.hard.Term || m.snapshotGen == 0 || m.snapshotGen > m.generation {
+		return m, ErrCorrupt
+	}
+	next := m.base + 1
 	total := uint64(0)
 	for i := range m.segments {
-		p := buf[manifestHeader+i*segmentRefBytes:]
+		p := buf[header+i*segmentRefBytes:]
 		size := order.Uint64(p[24:])
 		s := segment{first: order.Uint64(p), last: order.Uint64(p[8:]), generation: order.Uint64(p[16:]), size: int(size)}
-		if s.first != next || s.last < s.first || s.last > limits.Entries ||
+		if s.first != next || s.last < s.first || s.last > limits.MaxIndex || s.last-m.base > limits.Entries ||
 			s.generation == 0 || s.generation > m.generation ||
 			size < recordHeader*(s.last-s.first+1) || size > uint64(m.segmentBytes) {
 			return m, fmt.Errorf("%w: invalid segment reference %d", ErrCorrupt, i)

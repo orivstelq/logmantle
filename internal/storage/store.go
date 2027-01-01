@@ -24,6 +24,7 @@ var (
 )
 
 type Options struct {
+	V2          bool // Create or require version 2. Never convert existing files.
 	ObserveSync func(time.Duration)
 	FS          FS
 	Identity    config.Config
@@ -51,6 +52,8 @@ type Store struct {
 }
 
 type Report struct {
+	Version             int    `json:"version"`
+	Base                uint64 `json:"snapshot_index"`
 	ClusterID           string `json:"cluster_id"`
 	NodeID              uint64 `json:"node_id"`
 	Segments            int    `json:"segments"`
@@ -98,7 +101,7 @@ func open(dir string, options Options, existing bool) (*Store, error) {
 		if len(files) != 0 && (len(files) != 1 || files[0].Name() != stageName) {
 			return nil, fmt.Errorf("%w: manifest missing from nonempty directory", ErrCorrupt)
 		}
-		m = manifest{identity: options.Identity, generation: 1, segmentBytes: options.SegmentBytes}
+		m = manifest{v2: options.V2, identity: options.Identity, generation: 1, segmentBytes: options.SegmentBytes}
 		if m.segmentBytes == 0 {
 			m.segmentBytes = limits.SegmentBytes
 		}
@@ -113,6 +116,9 @@ func open(dir string, options Options, existing bool) (*Store, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	if options.V2 && !m.v2 {
+		return nil, errors.New("version 1 storage requires offline migration to a fresh group")
 	}
 	if existing && m.last() == 0 {
 		return nil, errors.New("existing log is empty")
@@ -137,7 +143,7 @@ func InspectLog(dir string, filesystem FS) (Report, []raftpb.Entry, error) {
 	if err != nil {
 		return report, nil, err
 	}
-	entries, err := s.Entries(1, report.LastIndex+1, math.MaxUint64)
+	entries, err := s.Entries(report.Base+1, report.LastIndex+1, math.MaxUint64)
 	return report, entries, err
 }
 
@@ -168,12 +174,12 @@ func (s *Store) loadManifest() (manifest, []fs.DirEntry, error) {
 		return manifest{}, nil, fmt.Errorf("open storage directory: %w", err)
 	}
 	// At most two generations can coexist after an interrupted publication.
-	files, readErr := f.ReadDir(2*limits.Segments + 3)
+	files, readErr := f.ReadDir(2*limits.Segments + 5)
 	err = errors.Join(f.Close(), readErrExceptEOF(readErr))
 	if err != nil {
 		return manifest{}, nil, fmt.Errorf("read storage directory: %w", err)
 	}
-	if len(files) == 2*limits.Segments+3 {
+	if len(files) == 2*limits.Segments+5 {
 		return manifest{}, nil, fmt.Errorf("%w: directory entry count", ErrLimit)
 	}
 	if files == nil {
@@ -223,7 +229,9 @@ func (s *Store) HardState() raftpb.HardState {
 }
 
 func (s *Store) FirstIndex() (uint64, error) {
-	return 1, nil
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.m.base + 1, nil
 }
 
 func (s *Store) LastIndex() (uint64, error) {
@@ -238,13 +246,16 @@ func (s *Store) Term(index uint64) (uint64, error) {
 	if s.failed != nil {
 		return 0, s.failed
 	}
-	if index == 0 {
-		return 0, nil
+	if index < s.m.base {
+		return 0, ErrRange
+	}
+	if index == s.m.base {
+		return s.m.baseTerm, nil
 	}
 	if index > s.m.last() {
 		return 0, ErrRange
 	}
-	return s.locations[index-1].term, nil
+	return s.locations[index-s.m.base-1].term, nil
 }
 
 func (s *Store) Entries(lo, hi, maxBytes uint64) ([]raftpb.Entry, error) {
@@ -253,7 +264,7 @@ func (s *Store) Entries(lo, hi, maxBytes uint64) ([]raftpb.Entry, error) {
 	if s.failed != nil {
 		return nil, s.failed
 	}
-	if lo == 0 || lo > hi || hi > s.m.last()+1 {
+	if lo <= s.m.base || lo > hi || hi > s.m.last()+1 {
 		return nil, ErrRange
 	}
 	entries := make([]raftpb.Entry, 0, min(hi-lo, 32))
@@ -273,7 +284,7 @@ func (s *Store) Entries(lo, hi, maxBytes uint64) ([]raftpb.Entry, error) {
 }
 
 func (s *Store) readEntry(index uint64) (raftpb.Entry, error) {
-	loc := s.locations[index-1]
+	loc := s.locations[index-s.m.base-1]
 	name := s.m.segments[loc.segment].name()
 	f, err := s.fs.OpenFile(s.path(name), os.O_RDONLY, 0)
 	if err != nil {
@@ -361,7 +372,7 @@ type Usage struct {
 func (s *Store) Usage() Usage {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	u := Usage{Segments: len(s.m.segments), Entries: s.m.last()}
+	u := Usage{Segments: len(s.m.segments), Entries: s.m.last() - s.m.base}
 	for _, segment := range s.m.segments {
 		u.Bytes += segment.size
 	}
