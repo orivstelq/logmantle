@@ -49,3 +49,22 @@ func streamMutations(s *simulation) {
 	s.expect(page.Result != nil && page.Result.Page != nil && page.Result.Page.NextOffset == 3, "INV-15", "fetch did not advance one record")
 	s.requireReplicated(3)
 }
+
+func retention(s *simulation) {
+	s.elect(1)
+	call := func(op Operation) Operation {
+		op.Actor, op.Node = "a", 1
+		s.phase("retained-operation", 1, func() { s.invokeOperation(op, 1000) })
+		return s.lastOperation()
+	}
+	s.requireOffset(call(Operation{Kind: "produce", Producer: "p", Sequence: 1, Payload: "first"}), 1)
+	s.require(call(Operation{Kind: "checkpoint", Group: "g", Offset: 1}), success)
+	s.requireOffset(call(Operation{Kind: "append", Payload: "second"}), 2)
+	s.requireOffset(call(Operation{Kind: "retention", Count: 1, Bytes: 3}), 3)
+	s.require(call(Operation{Kind: "fetch", Offset: 1, Count: 1, Bytes: 64}), rejected)
+	s.requireOffset(call(Operation{Kind: "receipt", Producer: "p", Sequence: 1, Payload: "first"}), 1)
+	s.requireOffset(call(Operation{Kind: "read-checkpoint", Group: "g"}), 1)
+	s.requireOffset(call(Operation{Kind: "produce", Producer: "p", Sequence: 2, Payload: "ok"}), 3)
+	s.require(call(Operation{Kind: "receipt", Producer: "p", Sequence: 1, Payload: "first"}), rejected)
+	s.require(call(Operation{Kind: "fetch", Offset: 3, Count: 1, Bytes: 64}), success)
+}

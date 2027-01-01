@@ -175,7 +175,7 @@ func Run(options Options) (Report, error) {
 }
 
 func (s *simulation) open(id uint64) {
-	n, err := consensus.Open(nodePath, consensus.Options{
+	n, err := consensus.Open(nodePath, consensus.Options{V2: s.result.Scenario == "retention",
 		Identity: config.Config{ClusterID: clusterID, NodeID: id},
 		FS:       s.disks[id], Transport: s, Logger: &raft.DefaultLogger{Logger: log.New(io.Discard, "", 0)},
 		Boundary: func(phase consensus.Phase, status consensus.Status) error {

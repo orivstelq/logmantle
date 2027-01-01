@@ -14,6 +14,7 @@ import (
 type Kind string
 
 const (
+	OffsetExpired      Kind = "offset_expired"
 	ReceiptUnknown     Kind = "receipt_unknown"
 	ReceiptExpired     Kind = "receipt_expired"
 	NotSent            Kind = "not_sent"
@@ -35,9 +36,10 @@ const (
 // for NotLeader, or zero when unknown. UnknownMutation means the operation
 // may have committed even though the caller received no valid receipt.
 type Error struct {
-	Kind     Kind
-	LeaderID uint64
-	cause    error
+	FirstReadableOffset, HighWater uint64
+	Kind                           Kind
+	LeaderID                       uint64
+	cause                          error
 }
 
 func (e *Error) Error() string {
@@ -93,6 +95,12 @@ func classify(err error, mutation bool) *Error {
 			return result
 		}
 		want = codes.NotFound
+	case OffsetExpired:
+		if mutation || d.FirstReadableOffset == 0 || d.FirstReadableOffset-1 > d.HighWater {
+			return result
+		}
+		result.FirstReadableOffset, result.HighWater = d.FirstReadableOffset, d.HighWater
+		want = codes.OutOfRange
 	case ReceiptExpired:
 		if mutation {
 			return result

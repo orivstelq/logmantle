@@ -110,6 +110,12 @@ func (s *simulation) checkApplication(n *consensus.Node, status consensus.Status
 	for i, expected := range events {
 		offset := uint64(i + 1)
 		got, found := n.AppliedEvent(offset)
+		if offset < status.FirstReadableOffset {
+			if found {
+				s.fail("INV-24", "expired event still readable")
+			}
+			continue
+		}
 		if !found || got != expected {
 			s.fail("INV-04", "node %d event offset %d differs from committed Raft index %d", status.ID, offset, expected.Index)
 			return
@@ -161,6 +167,10 @@ func (s *simulation) checkReceipt(op Operation, disks [4]durableState) {
 		return
 	case "read-checkpoint", "receipt":
 		return
+	case "retention":
+		if r.Offset != n.Status().FirstReadableOffset {
+			s.fail("INV-24", "wrong retention boundary")
+		}
 	case "checkpoint":
 		if r.Offset != op.Offset {
 			s.fail("INV-15", "checkpoint %d did not return the requested offset", op.ID)

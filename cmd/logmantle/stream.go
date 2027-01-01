@@ -145,3 +145,22 @@ func checkpointCommandCLI() *cobra.Command {
 	})
 	return root
 }
+
+func retentionCLI() *cobra.Command {
+	cmd := &cobra.Command{Use: "set-retention <max-events> <max-bytes>", Short: "Replace both retention limits and expire excess events (zero disables a limit)", Args: cobra.ExactArgs(2)}
+	flags := bindClientFlags(cmd)
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		count, err := strconv.ParseUint(args[0], 10, 64)
+		if err != nil {
+			return err
+		}
+		size, err := strconv.ParseUint(args[1], 10, 64)
+		if err != nil {
+			return err
+		}
+		return flags.run(cmd, true, func(ctx context.Context, c *streamclient.Client) (proto.Message, error) {
+			return c.SetRetention(ctx, &wire.RetentionRequest{MaxEvents: count, MaxBytes: size})
+		})
+	}
+	return cmd
+}

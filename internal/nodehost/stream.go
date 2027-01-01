@@ -21,6 +21,8 @@ import (
 )
 
 type streamServer struct {
+	operator   string
+	backupSlot chan struct{}
 	wire.UnimplementedStreamServer
 	cluster  string
 	host     *Host
@@ -60,7 +62,7 @@ func prepareStream(id config.Config, r config.Runtime, transport *peer.Transport
 		}
 		return nil
 	}
-	s := &streamServer{
+	s := &streamServer{operator: r.OperatorPrincipal, backupSlot: make(chan struct{}, 1),
 		cluster: id.ClusterID, listener: rpcbound.Limit(l, r.ClientConnections),
 		server:  rpcbound.Server(tlsConfig, consensus.MaxStreamPayload+256, consensus.MaxFetchBytes, 8),
 		failure: make(chan error, 1),
@@ -209,7 +211,8 @@ func (s *streamServer) ReadCheckpoint(ctx context.Context, req *wire.ReadCheckpo
 
 func (s *streamServer) classify(err error, mutation bool) error {
 	kind, code, message := "unavailable", codes.Unavailable, "node unavailable"
-	var leader uint64
+	var leader, first, high uint64
+	var expired *consensus.OffsetExpired
 	switch {
 	case errors.Is(err, consensus.ErrUnknown) && mutation:
 		kind, code, message = "unknown_mutation", codes.Unavailable, "mutation outcome unknown"
@@ -232,13 +235,41 @@ func (s *streamServer) classify(err error, mutation bool) error {
 		kind, code, message = "retry_conflict", codes.AlreadyExists, "retry payload does not match"
 	case errors.Is(err, consensus.ErrCheckpoint):
 		kind, code, message = "checkpoint_rejected", codes.FailedPrecondition, "checkpoint regresses or exceeds the stream"
+	case errors.As(err, &expired):
+		first, high = expired.First, expired.High
+		kind, code, message = "offset_expired", codes.OutOfRange, expired.Error()
 	case errors.Is(err, consensus.ErrOffset):
 		kind, code, message = "offset_out_of_range", codes.OutOfRange, "fetch offset beyond stream boundary"
 	}
 	summary := status.New(code, message)
-	detailed, _ := summary.WithDetails(&wire.FailureDetail{Classification: kind, LeaderId: leader})
+	detailed, _ := summary.WithDetails(&wire.FailureDetail{Classification: kind, LeaderId: leader, FirstReadableOffset: first, HighWater: high})
 	if detailed != nil {
 		return detailed.Err()
 	}
 	return summary.Err()
+}
+
+func (s *streamServer) authorizeOperator(ctx context.Context) (string, error) {
+	actor, err := s.actor(ctx)
+	if err != nil {
+		return "", err
+	}
+	if actor != s.operator {
+		return "", status.Error(codes.PermissionDenied, "operator principal required")
+	}
+	return actor, nil
+}
+
+func (s *streamServer) SetRetention(ctx context.Context, req *wire.RetentionRequest) (*wire.RetentionReply, error) {
+	actor, err := s.authorizeOperator(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r, err := s.host.do(ctx, checkpointRequest, func(n *consensus.Node, d uint64) (consensus.Ticket, error) {
+		return n.SetRetention(actor, req.MaxEvents, req.MaxBytes, d)
+	})
+	if err != nil {
+		return nil, s.classify(err, true)
+	}
+	return &wire.RetentionReply{FirstReadableOffset: r.Offset, HighWater: r.High}, nil
 }

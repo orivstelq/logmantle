@@ -20,9 +20,11 @@ type modelOutput struct {
 type modelKey struct{ actor, id string }
 type modelProducer struct{ sequence, offset uint64 }
 type modelState struct {
-	events      []string
-	producers   map[modelKey]modelProducer
-	checkpoints map[modelKey]uint64
+	first        uint64
+	count, bytes int
+	events       []string
+	producers    map[modelKey]modelProducer
+	checkpoints  map[modelKey]uint64
 }
 
 func (s modelState) transition(op Operation) (modelState, modelOutput) {
@@ -30,6 +32,8 @@ func (s modelState) transition(op Operation) (modelState, modelOutput) {
 	out := modelOutput{receipt: value}
 	deny := func(kind string) (modelState, modelOutput) { return s, modelOutput{rejection: kind} }
 	switch op.Kind {
+	case "retention":
+		s.count, s.bytes = op.Count, op.Bytes
 	case "append":
 		s.events = append(slices.Clone(s.events), op.Payload)
 		value.Offset, value.Payload, value.Found = uint64(len(s.events)), op.Payload, true
@@ -67,7 +71,7 @@ func (s modelState) transition(op Operation) (modelState, modelOutput) {
 		s.producers[key] = modelProducer{op.Sequence, value.Offset}
 	case "read":
 		value.Offset = op.Offset
-		if op.Offset > 0 && op.Offset <= uint64(len(s.events)) {
+		if op.Offset >= max(1, s.first) && op.Offset <= uint64(len(s.events)) {
 			value.Payload, value.Found = s.events[op.Offset-1], true
 		}
 	case "checkpoint":
@@ -87,7 +91,10 @@ func (s modelState) transition(op Operation) (modelState, modelOutput) {
 	case "read-checkpoint":
 		value.Offset = s.checkpoints[modelKey{op.Actor, op.Group}]
 	case "fetch":
-		page := &wire.FetchReply{FirstReadableOffset: 1, HighWater: uint64(len(s.events)), NextOffset: op.Offset}
+		page := &wire.FetchReply{FirstReadableOffset: max(1, s.first), HighWater: uint64(len(s.events)), NextOffset: op.Offset}
+		if op.Offset > 0 && op.Offset < page.FirstReadableOffset {
+			return deny("offset-expired")
+		}
 		if op.Offset == 0 || op.Offset > page.HighWater+1 {
 			return deny("offset")
 		}
@@ -106,6 +113,21 @@ func (s modelState) transition(op Operation) (modelState, modelOutput) {
 		value.Page = page
 	default:
 		return deny("unsupported")
+	}
+	// The model deliberately retains every byte. Recompute the readable
+	// suffix backwards independently from production prefix eviction.
+	if s.count > 0 || s.bytes > 0 {
+		total := 0
+		for i := len(s.events) - 1; i >= 0; i-- {
+			total += len(s.events[i])
+			if s.count > 0 && len(s.events)-i > s.count || s.bytes > 0 && total > s.bytes {
+				s.first = max(s.first, uint64(i+2))
+				break
+			}
+		}
+	}
+	if op.Kind == "retention" {
+		value.Offset = max(1, s.first)
 	}
 	return s, out
 }
@@ -129,7 +151,7 @@ func checkHistory(history []Operation) string {
 			}
 			item.Output = modelOutput{receipt: op.Result}
 		case unknown, pending:
-			if op.Kind != "append" && op.Kind != "produce" && op.Kind != "checkpoint" {
+			if op.Kind != "append" && op.Kind != "produce" && op.Kind != "checkpoint" && op.Kind != "retention" {
 				continue
 			}
 			ambiguous++
@@ -154,7 +176,7 @@ func checkHistory(history []Operation) string {
 		},
 		Equal: func(a, b any) bool {
 			x, y := a.(modelState), b.(modelState)
-			return slices.Equal(x.events, y.events) && maps.Equal(x.producers, y.producers) && maps.Equal(x.checkpoints, y.checkpoints)
+			return x.first == y.first && x.count == y.count && x.bytes == y.bytes && slices.Equal(x.events, y.events) && maps.Equal(x.producers, y.producers) && maps.Equal(x.checkpoints, y.checkpoints)
 		},
 		Step: func(state, input, output any) []any {
 			s, op, actual := state.(modelState), input.(Operation), output.(modelOutput)

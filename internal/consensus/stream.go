@@ -239,12 +239,19 @@ func (s *streamState) applyData(e raftpb.Entry) (uint64, uint64, Result, error) 
 // mutation commands can be rejected or deduplicated during replay.
 func ProjectEvents(entries []raftpb.Entry) ([]Event, error) {
 	var state streamState
+	// Diagnostics keep a complete trace for the simulator even when the
+	// application deletes a prefix. This is never used for client reads.
+	var history []Event
 	for _, e := range entries {
-		if _, _, _, err := state.applyData(e); err != nil {
+		_, _, r, err := state.applyData(e)
+		if err != nil {
 			return nil, err
 		}
+		if r.Found && !r.Duplicate {
+			history = append(history, Event{Index: e.Index, Payload: r.Payload})
+		}
 	}
-	return state.events, nil
+	return history, nil
 }
 
 func (n *Node) Produce(actor, producer string, sequence uint64, payload []byte, deadline uint64) (Ticket, error) {
