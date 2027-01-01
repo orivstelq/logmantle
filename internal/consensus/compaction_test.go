@@ -173,6 +173,19 @@ func FuzzStateImage(f *testing.F) {
 // Compare retained windows against a complete independent history. The
 // extended run increases seed count without changing any scheduling rules.
 func TestTurnoverCampaign(t *testing.T) {
+	turnoverCampaign(t, false, false)
+}
+
+func TestPackedTurnoverCampaign(t *testing.T) {
+	turnoverCampaign(t, true, false)
+}
+
+func TestExtendedTurnoverCampaign(t *testing.T) {
+	turnoverCampaign(t, true, true)
+}
+
+func turnoverCampaign(t *testing.T, packed, extended bool) {
+	t.Helper()
 	seeds := 3
 	if raw := os.Getenv("LOGMANTLE_CAMPAIGN_SEEDS"); raw != "" {
 		v, err := strconv.Atoi(raw)
@@ -185,10 +198,12 @@ func TestTurnoverCampaign(t *testing.T) {
 	if os.Getenv("LOGMANTLE_LONG_CAMPAIGN") == "1" {
 		steps = 5000
 	}
+	runs, appends, rounds := 0, 0, 0
 	for seed := range seeds {
 		t.Run(strconv.Itoa(seed), func(t *testing.T) {
+			runs++
 			random := rand.New(rand.NewPCG(uint64(seed), uint64(42+steps-128)))
-			c := &testNetwork{snapshotEntries: uint64(5 + random.IntN(8))}
+			c := &testNetwork{snapshotEntries: uint64(5 + random.IntN(8)), packed: packed, extended: extended}
 			for id := uint64(1); id <= 3; id++ {
 				c.disks[id] = faultfs.New()
 				c.restart(t, id)
@@ -235,6 +250,7 @@ func TestTurnoverCampaign(t *testing.T) {
 				if r.Offset != seq {
 					t.Fatal("offset reset")
 				}
+				appends++
 				all = append(all, string(data))
 				for total, j := 0, len(all)-1; j >= first; j-- {
 					total += len(all[j])
@@ -249,6 +265,7 @@ func TestTurnoverCampaign(t *testing.T) {
 						c.disks[id].PowerLoss()
 						c.restart(t, id)
 					}
+					rounds++
 					leader = leader%3 + 1
 					c.elect(t, leader)
 					n = c.nodes[leader]
@@ -268,6 +285,10 @@ func TestTurnoverCampaign(t *testing.T) {
 			}
 		})
 	}
+	if !t.Failed() && (appends != runs*steps || rounds != runs*((steps+10)/11)) {
+		t.Fatalf("incomplete turnover campaign: appends=%d restarts=%d", appends, rounds)
+	}
+	t.Logf("turnover packed=%t extended=%t seeds=%d steps=%d appends=%d restart_rounds=%d", packed, extended, runs, steps, appends, rounds)
 }
 
 // Lose the leader after releasing a group and before receiving any ACK.

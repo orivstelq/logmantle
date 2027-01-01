@@ -62,8 +62,13 @@ func TestGeneratedSeeds(t *testing.T) {
 	}
 	random := rand.New(rand.NewPCG(20261206, 37001))
 	names := Names()
+	seen := make(map[uint64]bool, generatedSeedCount)
 	for i := range generatedSeedCount {
 		seed := random.Uint64()
+		if seen[seed] {
+			t.Fatalf("duplicate generated seed %d", seed)
+		}
+		seen[seed] = true
 		name := names[i%len(names)]
 		t.Run(fmt.Sprintf("%s/seed-%d", name, seed), func(t *testing.T) {
 			mustRun(t, Options{Scenario: name, Seed: seed, MaxSteps: DefaultSteps})
