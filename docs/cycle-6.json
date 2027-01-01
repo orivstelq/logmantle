@@ -171,7 +171,7 @@
     "classification": "BINDING",
     "authority": "Cycle 6 section 9.3",
     "scope": "64 and 128 MiB, each cap twice",
-    "measurement": "16384 and 32768 calls, two disjoint advances, install, rejoin, restart, independent restore",
+    "measurement": "16384 and 32768 calls, two disjoint advances, install, rejoin, restart, independent restore, 52 MiB CLI runtime target observed on every voter across lifetimes",
     "inputs": "cycle-6-plan.json and CYCLE-6-PROTOCOL.md",
     "depends": [
       "WINDOW"

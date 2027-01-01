@@ -121,3 +121,56 @@ withheld pressure and packed window records, invalid historical driver,
 inline memory and amplification failures, 100 ms recovery failures,
 capacity stops and missed slots. See the Cycle 4 and 5 indexes, protocols
 and PR history. Fresh tests only establish current behavior.
+
+## Second inventory and revised platform controls
+
+Run 53204285680 on 70cfd813303417ebff401310dbbae590bdcfb393 is ineligible.
+Linux replay 164775091478 validated 1919 of 1921 rows. Sustained medians
+were 1718.98/s and 3.951 ms. Median recovery was 841.06 ms steady and
+804.94 ms in turnover. At 400/s, 14 of 4000 starts missed fixed owners.
+At 1000/s, 2163 owner, 27 wake and 11 preparation misses left 7799
+confirmed. The longer 400/s run missed 16, including one late wake.
+
+Linux endurance stopped after 2547.58 s with 23647 confirmed calls.
+Both followers reported 842 ms syncs. The interrupted write was found at
+23942 by lookup. No error allowance applies. The experimental 16 KiB
+four-producer sequence comparison stopped after 932 warmup confirmations.
+Producer 68 sequence 117 remains unknown. On Darwin, two 128 MiB trials
+filled the complete window but lost one periodic status request each.
+The Darwin hour ran for 3600.07 s, with 36264 confirmed and 71 local
+compactions and removals on each voter. Preserve every unassigned job
+in the evidence index, including arrival and extended64.
+
+Run 53211727754 tested the next standard images. Ubuntu 26.04 passed the
+eight preliminary rows. On macOS 26 the default window reached 262608 KiB,
+464 KiB over budget. Other arms included a withheld record and a missed
+observation. The replay job was canceled before assignment. No score.
+Run 53217052530 independently verified eight checks on both new images
+and read the pressure controls from 53214227598. A maximum of two cleared
+64 KiB buffers now serve large deterministic command validation. The
+decoded payload owns its storage. Exact re-encoding remains mandatory.
+This saved some GC assistance but could not establish resident headroom.
+A 48 MiB soft target reduced residency but raised GC cost. In one Darwin
+cap-64 arm 64 calls were interrupted after 20144 confirmations. Lookup
+found 36 receipts and did not resolve 28. Observed tick delay reached
+765 ms. Neither timeouts nor missing receipts prove loss.
+
+Run 53217532285 compared the unchanged voter, the new extended default
+and an explicit 48 MiB override. All twelve 128 MiB controls completed
+32768 calls each with rejoin, cold restart and independent restore.
+The following are individual fill measurements, in KiB and milliseconds.
+
+| OS and group | Previous peak | 52 MiB peak | 48 MiB peak | Previous p95 | 52 MiB p95 | 48 MiB p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Linux default | 230672 | 197892 | 186664 | 293.6 | 294.9 | 295.9 |
+| Linux 64 | 235628 | 199228 | 184732 | 295.0 | 289.6 | 288.7 |
+| Darwin default | 259856 | 217200 | 207616 | 427.7 | 455.8 | 488.0 |
+| Darwin 64 | 257472 | 218464 | 210496 | 310.5 | 377.5 | 482.0 |
+
+Use 52 MiB for standalone extended voters to leave room for residency
+outside managed memory while reducing GC pressure compared with 48 MiB.
+This trades higher latency in some cases for headroom. Do not infer an
+RSS guarantee from the runtime setting. Leave explicit settings intact.
+The primary qualification must use unwrapped release binaries and verify
+the actual target, peak, receipts, timelines and costs again. No control
+or old attempt contributes a row to that decision.

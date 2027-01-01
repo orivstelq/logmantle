@@ -219,7 +219,8 @@ jobs:
           export CHROMIUM="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
           sh scripts/hosted-archive.sh darwin/arm64
   formats:
-    if: contains(github.event.head_commit.message, '[native]')
+    needs: capacity
+    if: always() && !cancelled() && contains(github.event.head_commit.message, '[native]')
     strategy:
       fail-fast: false
       matrix:

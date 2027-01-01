@@ -15,6 +15,9 @@ Use the pinned native toolchain, GOMAXPROCS=3, three fresh durable voters,
 loopback mTLS, eight listener slots, 3 s RPC deadline and no automatic
 request retry. Omit the cap, tick and storage settings on production trials.
 Verify the observed cap 8, 60 ms tick, ten election ticks and packed format.
+For standalone extended nodes the omitted runtime policy must report
+54525952 bytes on every voter across rejoin and cold restart. No environment
+override or wrapper is eligible. Measure actual RSS independently.
 Explicit alternatives are identified in each command. Use the release
 link flags and zero CGO for the current voter. Build comparators from
 their recorded Git trees. Use the historical C2 driver only on its
