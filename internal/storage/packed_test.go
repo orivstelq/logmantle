@@ -177,3 +177,36 @@ func TestPackedRangeBoundaries(t *testing.T) {
 		t.Fatal("stale range", err)
 	}
 }
+
+func TestPackedStreamCannotPublishPartialImage(t *testing.T) {
+	for _, swallow := range []bool{false, true} {
+		fs := faultfs.New()
+		s, opts, next, _ := startPacked(t, "/node", fs)
+		old, err := s.Snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = s.CompactStream(next.Metadata, func(read storage.RangeReader, emit func(uint64, []byte) error) error {
+			if err := emit(0, next.Data[:16]); err != nil {
+				return err
+			}
+			if swallow {
+				_ = emit(0, next.Data[16:])
+				return nil
+			}
+			return errors.New("producer failed")
+		})
+		if !errors.Is(err, storage.ErrFailed) {
+			t.Fatal(err)
+		}
+		fs.PowerLoss()
+		disk, err := storage.OpenExisting("/node", opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := disk.Snapshot()
+		if err != nil || got.Metadata.Index != 3 || !bytes.Equal(old.Data, got.Data) {
+			t.Fatal("partial image published", err)
+		}
+	}
+}

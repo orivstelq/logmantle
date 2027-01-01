@@ -30,16 +30,6 @@ func ordered[V any](m map[streamKey]V) []streamKey {
 // encodeState is deterministic. Encode raw strings as lengths and bytes so
 // arbitrary event data survives without JSON conversions or decompression.
 func (s *streamState) encodeState(cluster string, index, term uint64) raftpb.Snapshot {
-	snap, err := s.encodePortable(cluster, index, term)
-	if err != nil {
-		// Offline replay has no backing files. A storage error is possible
-		// only for the live path, which calls encodePortable directly.
-		return raftpb.Snapshot{}
-	}
-	return snap
-}
-
-func (s *streamState) encodePortable(cluster string, index, term uint64) (raftpb.Snapshot, error) {
 	data := make([]byte, 0, 256+s.bytes+16*len(s.events)+200*len(s.producers)+144*len(s.checkpoints))
 	data = append(data, stateMagic...)
 	put := func(n uint64) { data = binary.BigEndian.AppendUint64(data, n) }
@@ -56,17 +46,6 @@ func (s *streamState) encodePortable(cluster string, index, term uint64) (raftpb
 	put(s.maxBytes)
 	for _, e := range s.events {
 		put(e.Index)
-		if b := s.backing; b != nil {
-			if loc, ok := b.locations[e.Index]; ok {
-				put(uint64(loc.size))
-				start := len(data)
-				data = append(data, make([]byte, loc.size)...)
-				if err := b.disk.ReadPacked(b.index, loc.start, data[start:]); err != nil {
-					return raftpb.Snapshot{}, err
-				}
-				continue
-			}
-		}
 		str(e.Payload)
 	}
 	put(uint64(len(s.producers)))
@@ -86,7 +65,108 @@ func (s *streamState) encodePortable(cluster string, index, term uint64) (raftpb
 		put(s.checkpoints[k])
 	}
 	sum := sha256.Sum256(data)
-	return raftpb.Snapshot{Data: append(data, sum[:]...), Metadata: raftpb.SnapshotMetadata{Index: index, Term: term, ConfState: fixedVoters()}}, nil
+	return raftpb.Snapshot{Data: append(data, sum[:]...), Metadata: raftpb.SnapshotMetadata{Index: index, Term: term, ConfState: fixedVoters()}}
+}
+
+func (s *streamState) encodePortable(cluster string, index, term uint64) (raftpb.Snapshot, error) {
+	data := make([]byte, 0, 256+s.bytes+16*len(s.events)+200*len(s.producers)+144*len(s.checkpoints))
+	var read storage.RangeReader
+	if s.backing != nil {
+		read = s.backing.disk.ReadPacked
+	}
+	err := s.emitImage(cluster, index, term, read, func(_ uint64, part []byte) error {
+		data = append(data, part...)
+		return nil
+	})
+	if err != nil {
+		return raftpb.Snapshot{}, err
+	}
+	return raftpb.Snapshot{Data: data, Metadata: raftpb.SnapshotMetadata{Index: index, Term: term, ConfState: fixedVoters()}}, nil
+}
+
+// The concatenation is byte-for-byte LMS2. Emit uses the buffer only until
+// it returns. Absolute offsets keep range boundaries fixed during expiry.
+func (s *streamState) emitImage(cluster string, index, term uint64, read storage.RangeReader, emit func(uint64, []byte) error) error {
+	h := sha256.New()
+	data := make([]byte, 0, 256)
+	data = append(data, stateMagic...)
+	put := func(n uint64) { data = binary.BigEndian.AppendUint64(data, n) }
+	str := func(v string) { put(uint64(len(v))); data = append(data, v...) }
+	str(cluster)
+	put(index)
+	put(term)
+	for _, v := range fixedVoters().Voters {
+		put(v)
+	}
+	put(s.high())
+	put(s.first())
+	put(s.maxEvents)
+	put(s.maxBytes)
+	if err := emit(0, data); err != nil {
+		return err
+	}
+	h.Write(data)
+	data = data[:0]
+	key := s.first()
+	for i, e := range s.events {
+		if i == 0 || len(data) == 0 {
+			// Size the next offset-aligned group once without reading payloads.
+			count := min(64-int((key-1)%64), len(s.events)-i)
+			size := count * 16
+			for _, v := range s.events[i : i+count] {
+				size += s.payloadSize(v)
+			}
+			if cap(data) < size {
+				data = make([]byte, 0, size)
+			}
+		}
+		put(e.Index)
+		var loc payloadRange
+		var backed bool
+		if s.backing != nil {
+			loc, backed = s.backing.locations[e.Index]
+		}
+		if backed {
+			if read == nil {
+				return errImage
+			}
+			put(uint64(loc.size))
+			start := len(data)
+			data = data[:start+loc.size]
+			if err := read(s.backing.index, loc.start, data[start:]); err != nil {
+				return err
+			}
+		} else {
+			str(e.Payload)
+		}
+		offset := s.first() + uint64(i)
+		if offset%64 == 0 || i+1 == len(s.events) {
+			if err := emit(key, data); err != nil {
+				return err
+			}
+			h.Write(data)
+			data = data[:0]
+			key = offset + 1
+		}
+	}
+	put(uint64(len(s.producers)))
+	for _, k := range ordered(s.producers) {
+		p := s.producers[k]
+		str(k.actor)
+		str(k.id)
+		put(p.sequence)
+		put(p.offset)
+		put(uint64(p.size))
+		data = append(data, p.digest[:]...)
+	}
+	put(uint64(len(s.checkpoints)))
+	for _, k := range ordered(s.checkpoints) {
+		str(k.actor)
+		str(k.id)
+		put(s.checkpoints[k])
+	}
+	h.Write(data)
+	return emit(key, h.Sum(data))
 }
 
 type image struct {
@@ -204,6 +284,9 @@ func (n *Node) capture() (raftpb.Snapshot, error) {
 	if err != nil {
 		return raftpb.Snapshot{}, err
 	}
+	if n.stream.backing == nil {
+		return n.stream.encodeState(n.options.Identity.ClusterID, n.applied, term), nil
+	}
 	return n.stream.encodePortable(n.options.Identity.ClusterID, n.applied, term)
 }
 
@@ -219,16 +302,33 @@ func (n *Node) maybeCompact() error {
 		return nil
 	}
 	began := time.Now()
-	snap, err := n.capture()
-	n.buildNS += uint64(time.Since(began))
-	if err != nil {
-		return err
-	}
-	var parts []storage.SnapshotPart
+	var snap raftpb.Snapshot
+	var err error
 	if n.options.Packed {
-		parts = n.stream.snapshotParts(n.options.Identity.ClusterID, len(snap.Data))
+		term, e := n.view.Term(n.applied)
+		if e != nil {
+			return e
+		}
+		snap.Metadata = raftpb.SnapshotMetadata{Index: n.applied, Term: term, ConfState: fixedVoters()}
+		err = n.disk.CompactStream(snap.Metadata, func(read storage.RangeReader, emit func(uint64, []byte) error) error {
+			// Exclude time in the storage writer from the encoding timer.
+			began = time.Now()
+			defer func() { n.buildNS += uint64(time.Since(began)) }()
+			return n.stream.emitImage(n.options.Identity.ClusterID, n.applied, term, read, func(key uint64, data []byte) error {
+				n.buildNS += uint64(time.Since(began))
+				err := emit(key, data)
+				began = time.Now()
+				return err
+			})
+		})
+	} else {
+		snap, err = n.capture()
+		n.buildNS += uint64(time.Since(began))
+		if err == nil {
+			err = n.disk.Compact(snap)
+		}
 	}
-	if err = n.disk.CompactParts(snap, parts); err != nil {
+	if err != nil {
 		return err
 	}
 	// Durable publication precedes exposing the snapshot to Raft and
@@ -340,22 +440,4 @@ func OfflineImage(cluster string, snap raftpb.Snapshot, entries []raftpb.Entry) 
 		index, term = e.Index, e.Term
 	}
 	return s.encodeState(cluster, index, term).Data, nil
-}
-
-// Anchor ranges to absolute stream offsets. A moving retention boundary
-// changes the first range without shifting every subsequent group.
-func (s *streamState) snapshotParts(cluster string, total int) []storage.SnapshotPart {
-	// The LMS2 prefix contains the cluster length and nine uint64 fields.
-	end := imageHeader(cluster)
-	parts := []storage.SnapshotPart{{Key: 0, End: end}}
-	start := s.first()
-	for i, e := range s.events {
-		end += 16 + s.payloadSize(e)
-		offset := s.first() + uint64(i)
-		if offset%64 == 0 || i+1 == len(s.events) {
-			parts = append(parts, storage.SnapshotPart{Key: start, End: end})
-			start = offset + 1
-		}
-	}
-	return append(parts, storage.SnapshotPart{Key: start, End: total})
 }

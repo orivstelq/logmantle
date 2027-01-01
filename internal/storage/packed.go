@@ -85,63 +85,92 @@ func (s *Store) unpack(desc []byte) ([]byte, []partRef, error) {
 	return data, refs, nil
 }
 
-// pack runs under the exclusive store lock. An error stops the voter.
-// Interrupted writes remain unreachable until recovery validates the
-// current generation and synchronizes its directory before collection.
-func (s *Store) pack(m manifest, data []byte, parts []SnapshotPart) ([]byte, []partRef, error) {
-	if len(parts) == 0 {
-		// Installs use the portable bytes, never an index as proof of equality.
-		for start := 0; start < len(data); start += limits.SegmentBytes {
-			parts = append(parts, SnapshotPart{uint64(start), min(start+limits.SegmentBytes, len(data))})
+// RangeReader copies from the published snapshot under the writer lock.
+// Neither callback may escape the synchronous call to ImageSource.
+type RangeReader func(index uint64, offset int, dst []byte) error
+type ImageSource func(RangeReader, func(uint64, []byte) error) error
+
+func fromBytes(data []byte, parts []SnapshotPart) ImageSource {
+	return func(_ RangeReader, emit func(uint64, []byte) error) error {
+		if len(parts) == 0 {
+			for start := 0; start < len(data); start += limits.SegmentBytes {
+				parts = append(parts, SnapshotPart{uint64(start), min(start+limits.SegmentBytes, len(data))})
+			}
 		}
-	}
-	if len(parts) > maxParts || parts[len(parts)-1].End != len(data) {
-		return nil, nil, ErrRange
-	}
-	refs := make([]partRef, len(parts))
-	pos := 0
-	for i, p := range parts {
-		if p.End <= pos || p.End > len(data) || p.End-pos > maxPartBytes ||
-			i == 0 && p.Key != 0 || i > 0 && p.Key <= parts[i-1].Key || p.Key > limits.MaxIndex {
-			return nil, nil, ErrRange
+		pos := 0
+		for _, p := range parts {
+			if p.End <= pos || p.End > len(data) {
+				return ErrRange
+			}
+			if err := emit(p.Key, data[pos:p.End]); err != nil {
+				return err
+			}
+			pos = p.End
 		}
-		refs[i] = partRef{m.snapshotGen, p.Key, p.End - pos, sha256.Sum256(data[pos:p.End])}
-		pos = p.End
+		if pos != len(data) {
+			return ErrRange
+		}
+		return nil
 	}
-	desc := make([]byte, packHeader, packHeader+len(parts)*partBytes)
+}
+
+// A failed source can leave only unreachable parts. Never publish a
+// descriptor if a producer swallowed a failed write or invalid range.
+func (s *Store) pack(m manifest, source ImageSource) ([]byte, []partRef, error) {
+	desc := make([]byte, packHeader, maxPackBytes)
 	copy(desc, "LMP1")
 	order.PutUint64(desc[4:], m.snapshotGen)
 	order.PutUint64(desc[12:], m.base)
 	order.PutUint64(desc[20:], m.baseTerm)
-	order.PutUint64(desc[28:], uint64(len(data)))
-	digest := sha256.Sum256(data)
-	copy(desc[36:], digest[:])
 	old := make(map[uint64]partRef, len(s.parts))
 	for _, r := range s.parts {
 		old[r.key] = r
 	}
+	h := sha256.New()
 	var scratch []byte
-	pos = 0
-	for i, r := range refs {
-		if prior, ok := old[r.key]; ok && prior.size == r.size && prior.digest == r.digest {
-			// Never republish an extent on the strength of cached metadata.
+	var refs []partRef
+	var failed error
+	total := 0
+	emit := func(key uint64, data []byte) error {
+		if failed != nil {
+			return failed
+		}
+		if len(data) == 0 || len(data) > maxPartBytes || len(refs) >= maxParts ||
+			total+len(data) > limits.SnapshotBytes || key > limits.MaxIndex ||
+			len(refs) == 0 && key != 0 || len(refs) > 0 && key <= refs[len(refs)-1].key {
+			failed = ErrRange
+			return failed
+		}
+		r := partRef{m.snapshotGen, key, len(data), sha256.Sum256(data)}
+		if prior, ok := old[key]; ok && prior.size == r.size && prior.digest == r.digest {
 			if cap(scratch) < r.size {
 				scratch = make([]byte, r.size)
 			}
-			if err := prior.read(s, scratch[:r.size]); err != nil {
-				return nil, nil, err
-			}
+			failed = prior.read(s, scratch[:r.size])
 			r = prior
-			refs[i] = r
-		} else if err := s.writeNew(r.name(), data[pos:pos+r.size]); err != nil {
-			return nil, nil, err
+		} else {
+			failed = s.writeNew(r.name(), data)
 		}
-		pos += r.size
+		if failed != nil {
+			return failed
+		}
+		total += r.size
+		h.Write(data)
+		refs = append(refs, r)
 		desc = order.AppendUint64(desc, r.gen)
 		desc = order.AppendUint64(desc, r.key)
 		desc = order.AppendUint64(desc, uint64(r.size))
 		desc = append(desc, r.digest[:]...)
+		return nil
 	}
+	if err := source(s.readPacked, emit); err != nil || failed != nil {
+		return nil, nil, errors.Join(err, failed)
+	}
+	if total == 0 {
+		return nil, nil, ErrRange
+	}
+	order.PutUint64(desc[28:], uint64(total))
+	copy(desc[36:68], h.Sum(nil))
 	return desc, refs, nil
 }
 
@@ -151,6 +180,10 @@ func (s *Store) pack(m manifest, data []byte, parts []SnapshotPart) ([]byte, []p
 func (s *Store) ReadPacked(index uint64, offset int, dst []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.readPacked(index, offset, dst)
+}
+
+func (s *Store) readPacked(index uint64, offset int, dst []byte) error {
 	if s.failed != nil {
 		return s.failed
 	}

@@ -122,7 +122,11 @@ func Addresses(t testing.TB, count int) []string {
 
 func Configs(t testing.TB, cluster string) ([4]config.Config, Authority) {
 	t.Helper()
-	addresses := Addresses(t, 6)
+	return configsAt(t, cluster, Addresses(t, 6))
+}
+
+func configsAt(t testing.TB, cluster string, addresses []string) ([4]config.Config, Authority) {
+	t.Helper()
 	ca := NewAuthority(t, "peer-ca")
 	var out [4]config.Config
 	var peers []config.Peer
@@ -141,9 +145,12 @@ func Configs(t testing.TB, cluster string) ([4]config.Config, Authority) {
 
 func StreamConfigs(t testing.TB, cluster string) ([4]config.Config, config.TLSFiles, config.TLSFiles) {
 	t.Helper()
-	cfgs, _ := Configs(t, cluster)
+	// Allocate all nine endpoints in one reservation. A second allocation
+	// could otherwise reuse a released peer or operator port.
+	all := Addresses(t, 9)
+	cfgs, _ := configsAt(t, cluster, all[:6])
 	ca := NewAuthority(t, "stream-ca")
-	addresses := Addresses(t, 3)
+	addresses := all[6:]
 	now := time.Now()
 	for id := uint64(1); id <= 3; id++ {
 		cfgs[id].Runtime.ClientListen = addresses[id-1]
