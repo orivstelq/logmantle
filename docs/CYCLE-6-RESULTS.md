@@ -36,6 +36,68 @@ The first contract PR test lost its peer port between allocation and
 process startup (53186445569). Reserve all endpoints until each voter
 is ready to bind. Keep process and election deadlines unchanged.
 
+## First scored tree
+
+[Run 53187343837](https://github.com/orivstelq/logmantle/actions/runs/53187343837)
+tested 53a197f42b082877170f3a971276641bc9d8823b, tree
+4135cfd629d7670e2924483caf6ab60d2abf8f9a. All five PR checks passed.
+Linux and Darwin independently produced reproducible 13-member archives,
+verified the unchanged v1 workload and replayed five offline examples.
+The original and shared publication models explored 22102 and 2616
+distinct states within their existing bounds. Each packed mode on each
+system completed 524288 + 250000 appends and 49152 + 22750 restart rounds.
+
+The [Linux verifier](https://github.com/orivstelq/logmantle/actions/runs/53187343837/job/164718076525)
+accepted 1920 rows but rejected endurance. Median throughput was 1649.03/s
+and single-owner p95 was 2.719 ms. Recovery medians were 777.72 and
+762.50 ms at 60 ms versus 622.15 and 603.76 at 50 ms and 1194.74 and
+1323.66 at 100 ms. The 400/s trial missed 41 starts, all due to an
+occupied owner. Its minute missed 413, with 410 busy owners and three
+late wakes. At 1000/s, 2056 owners and 20 wakes missed the slot. The
+10 and 50/s trials had no misses. At 100/s five owners missed their
+slots. The zero-service control missed only one slot at 1000/s.
+Closed-loop throughput cannot guarantee a scheduled start.
+
+* Linux hour stopped after 2086.24 s, 24279 receipts and one unknown.
+  The leader recorded an 873 ms sync and lost leadership. All voters
+  converged on 24649 events including warmup. The successor had no
+  matching receipt. Absence is inconclusive. Never credit this interval.
+* Darwin extended128-000 stopped after 14424 receipts. Both followers
+  showed owner ages above 800 ms during overlapping compactions. The
+  leader stepped down. All 64 responses were unknown. The tail later
+  advanced by 64, without receipt evidence for those identities. Preserve
+  this gap. The remaining three trials cannot replace that row.
+* Darwin arrival, election, compare-128-1 and compare-128-4 were canceled
+  before runner assignment. These missing rows have no numerical result.
+  Reduce simultaneous macOS admissions and keep the full required plan.
+
+## Paired compaction investigation
+
+[Run 53190976587](https://github.com/orivstelq/logmantle/actions/runs/53190976587)
+compared 53a197f and 15ed5ee with identical 128 MiB inputs and 32768
+writes per independent trial. These four trials per OS are unscored.
+For local compaction the image checksum and descriptor checksum share
+the same byte prefix. The writer now takes the image digest before
+appending the trailer, then includes the trailer in the descriptor
+digest. Every immutable extent still gets a fresh independent read and
+verification. File sync, manifest publication, transfer verification,
+installation, cold validation and removal ordering remain unchanged.
+
+| Platform and cap | Previous seconds | Revised seconds | Previous p95 ms | Revised p95 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Linux 64 | 50.69 | 41.08 | 330.58 | 246.00 |
+| Linux default | 53.08 | 41.86 | 335.98 | 248.80 |
+| Darwin 64 | 102.77 | 89.90 | 470.52 | 399.53 |
+| Darwin default | 93.24 | 93.80 | 452.28 | 427.37 |
+
+One Darwin default tick delay exceeded one second despite successful
+receipts. Linux cap-64 peak rose from 225868 to 236552 KiB. No universal
+speedup or stall bound is implied. Test interruption of both publication
+paths. A blocked synchronous write can still cost leadership. Keep all
+quorum checks and fail any interrupted campaign. Post-failure receipt
+observations wait for two matching drained leader views and record each
+read duration. They cannot turn a failed mutation into a successful trial.
+
 Keep 2244 historical files, 908 ledger rows and 54 deferred identities
 unavailable where original bytes are absent. Keep 42 earlier ambiguous
 outcomes, two startup failures (paired-16384-4-0-c2-2 and the v1-2 arm),

@@ -67,10 +67,18 @@ def read_shard(root, log, identity, system, shard, builds, job):
     for item in ends:
         sha, label = item["sha"], item["label"]
         try:
-            require(type(item["exit"]) is int and item["exit"] == 0, "nonzero driver")
             require(digest(root/sha) == sha, "trial digest")
             t = audit["load"](root/sha)
             require("synthetic" not in t and approved(t), "unapproved data")
+            if type(item["exit"]) is not int or item["exit"] != 0:
+                errors = t["Failed"] or []
+                print("STOP6", json.dumps(dict(label=label, calls=t["Attempts"], success=t["Success"],
+                      elapsed=t["DurationNS"], phase=t["Startup"]["Stage"],
+                      lifecycle=t["ExtendedCheck"]["Stage"], errors=len(errors),
+                      unresolved=sum(not f["ResolvedOffset"] for f in errors),
+                      sync=[s["Diagnostics"]["LastSlowSync"] for s in t["After"]["Status"]])),
+                      flush=True)
+                raise ValueError("nonzero driver")
             result = assess6.evaluate(cells[label], t)
             pairs.append((cells[label], result))
             checksums.append(sha)

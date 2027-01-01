@@ -664,6 +664,31 @@ jobs:
           test -z "$(gofmt -l internal/storage internal/consensus)"
           go test -race -count=1 -run 'Test(PortableSeal|Packed|Extended)' ./internal/storage ./internal/consensus
           python3 -B scripts/turn6.py
+  stall:
+    if: contains(github.event.head_commit.message, '[stall6]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Admit checkout and pinned toolchain
+        shell: bash
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          echo "$ImageOS $ImageVersion"
+          uname -sm
+          python3 -B -c 'import os,shutil; paths=[".",os.environ["RUNNER_TEMP"],os.environ["RUNNER_TOOL_CACHE"]]; free=[shutil.disk_usage(p).free for p in paths]; print(free); raise SystemExit(int(min(free)<10000000000))'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Check real stall schedules and independent evaluation
+        run: |
+          python3 -B scripts/test_cycle6.py -v
+          go test -count=20 -race -run 'Test(StalledOwnerReceiptBarrier|HeartbeatStallBudget|BothFollowersStalled|PortableSeal|PackedPublicationInterruptions)$' ./internal/consensus ./internal/storage
+          go test -count=1 ./tools/benchmark
   contract:
     if: contains(github.event.head_commit.message, '[cycle6]') || contains(github.event.head_commit.message, '[check6]')
     runs-on: ubuntu-24.04
@@ -755,12 +780,13 @@ jobs:
         run: python3 -B scripts/decision6.py ubuntu-24.04 "$MODE"
   study_mac:
     name: measure macos-15 ${{ matrix.shard }}
-    needs: contract
+    needs: [contract, darwin, capacity, formats]
+    if: always() && needs.contract.result == 'success' && !cancelled()
     runs-on: macos-15
     timeout-minutes: 175
     strategy:
       fail-fast: false
-      max-parallel: 5
+      max-parallel: 2
       matrix:
         shard: ${{ fromJSON(contains(github.event.head_commit.message, '[cycle6]') && '["sustain","arrival","election","retention","extended64","extended128","hour","compare-128-1","compare-128-4","compare-128-16","compare-128-64","compare-1024-1","compare-1024-4","compare-1024-16","compare-1024-64","compare-16384-1","compare-16384-4","compare-16384-16","compare-16384-64"]' || '["check"]') }}
     steps:
@@ -818,7 +844,7 @@ jobs:
         run: python3 -B scripts/decision6.py macos-15 "$MODE"
   evidence:
     needs: [study_linux, study_mac]
-    if: ${{ !cancelled() && github.repository == 'orivstelq/logmantle' && github.ref == 'refs/heads/release/v2.0.0' && github.event_name == 'push' && contains(github.event.head_commit.message, '[cycle6]') }}
+    if: ${{ always() && github.repository == 'orivstelq/logmantle' && github.ref == 'refs/heads/release/v2.0.0' && github.event_name == 'push' && contains(github.event.head_commit.message, '[cycle6]') }}
     permissions:
       actions: read
       contents: write

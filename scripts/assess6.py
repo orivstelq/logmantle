@@ -131,6 +131,15 @@ def evaluate(c, t):
     result["controls" if inline else "failures"] = issues
     before, after = (t[k]["Status"] for k in ("Before", "After"))
     result["queue"] = [s["Diagnostics"]["QueuePeak"] for s in after]
+    if mode not in ("short", "paired"):
+        result["owners"] = [dict(
+            wait=b["Diagnostics"]["QueueWaitNS"]-a["Diagnostics"]["QueueWaitNS"],
+            groups=b["Diagnostics"]["Groups"]-a["Diagnostics"]["Groups"],
+            appends=b["Diagnostics"]["GroupAppends"]-a["Diagnostics"]["GroupAppends"],
+            tick_ns=b["Diagnostics"]["TickDelayNS"], heap=b["Diagnostics"]["HeapInUse"],
+            pins=b["Diagnostics"]["PinnedBytes"], retired=b["Diagnostics"]["RetiredBytes"],
+            lag_expirations=b["Diagnostics"]["LagExpirations"],
+            term_change=b["Term"]-a["Term"]) for a, b in zip(before, after)]
     if mode in ("window", "soak", "large", "sustained"):
         for a, b in zip(before, after):
             d, old = b["Diagnostics"], a["Diagnostics"]

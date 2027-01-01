@@ -3,6 +3,8 @@ package consensus
 import (
 	"errors"
 	"testing"
+
+	"github.com/orivstelq/logmantle/internal/storage/faultfs"
 )
 
 // Withhold the leader's Ready work and all outbound traffic while
@@ -82,5 +84,82 @@ func TestBothFollowersStalled(t *testing.T) {
 	c.pump(t)
 	if r := receipt(t, next); r.Err != nil || r.Offset != 1 {
 		t.Fatal("successor offset", r)
+	}
+}
+
+// Reproduce the loss of service during a long sync without sleeping or
+// changing any timeout. Keep a durable but unreplicated tail on voter one.
+// The other two see 873 ms without traffic before a controlled campaign.
+func TestStalledOwnerReceiptBarrier(t *testing.T) {
+	c := &testNetwork{snapshotEntries: 512, packed: true}
+	for id := uint64(1); id <= 3; id++ {
+		c.disks[id] = faultfs.New()
+		c.restart(t, id)
+	}
+	c.elect(t, 1)
+	c.blocked[1] = true
+	payload := []byte("first")
+	pending, err := c.nodes[1].Produce("client", "writer", 1, payload, 3000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 873 / 60 {
+		for _, voter := range c.nodes[2:] {
+			if err := voter.ControlledTick(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	noReceipt(t, pending)
+	if err := c.nodes[1].Drain(); err != nil {
+		t.Fatal(err)
+	}
+	c.pump(t)
+	noReceipt(t, pending)
+	n := c.nodes[2]
+	if err := n.Campaign(); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Drain(); err != nil {
+		t.Fatal(err)
+	}
+	c.pump(t)
+	finish := func(ticket Ticket, err error) Result {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := n.Drain(); err != nil {
+			t.Fatal(err)
+		}
+		c.pump(t)
+		return receipt(t, ticket)
+	}
+	if r := finish(n.LookupReceipt("client", "writer", 1, payload, 3000)); !errors.Is(r.Err, ErrReceiptUnknown) {
+		t.Fatal("unreplicated tail received credit", r)
+	}
+	if r := finish(n.Produce("client", "writer", 1, payload, 3000)); r.Err != nil || r.Offset != 1 || r.Duplicate {
+		t.Fatal(r)
+	}
+	c.blocked[1] = false
+	for range 3 {
+		if err := n.Tick(); err != nil {
+			t.Fatal(err)
+		}
+		if err := n.Drain(); err != nil {
+			t.Fatal(err)
+		}
+		c.pump(t)
+	}
+	if r := receipt(t, pending); !errors.Is(r.Err, ErrUnknown) {
+		t.Fatal("stale owner acknowledged", r)
+	}
+	if r := finish(n.Produce("client", "writer", 1, payload, 3000)); r.Err != nil || r.Offset != 1 || !r.Duplicate {
+		t.Fatal(r)
+	}
+	for _, peer := range c.nodes[1:] {
+		if peer.Status().Events != 1 {
+			t.Fatal("duplicate event or divergent tail", peer.Status())
+		}
 	}
 }

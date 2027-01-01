@@ -58,6 +58,7 @@ type observation struct {
 type failure struct {
 	Code       uint32
 	LookupCode [3]uint32
+	LookupNS   [3]int64
 	DetailHash [32]byte
 	Receipts   [3]uint64
 
@@ -458,8 +459,11 @@ func (g *trialGroup) reconcileFailures(t *trialResult) {
 	for g.ctx.Err() == nil && time.Now().Before(deadline) {
 		obs := g.observe(0)
 		t.Reconciliation = append(t.Reconciliation, obs)
-		if lookupCandidate(obs) != 0 {
-			break
+		if id := lookupCandidate(obs); id != 0 && len(t.Reconciliation) >= 2 {
+			prev := t.Reconciliation[len(t.Reconciliation)-2]
+			if lookupCandidate(prev) == id && prev.Status[id-1].Term == obs.Status[id-1].Term {
+				break
+			}
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -477,9 +481,13 @@ func (g *trialGroup) reconcileFailures(t *trialResult) {
 				break
 			}
 			f := &t.Failed[i]
-			inner, end := context.WithTimeout(ctx, time.Second)
+			// Only diagnostic reads follow a failed interval. Use the same
+			// 3 s deadline as a normal request and preserve each duration.
+			began := time.Now()
+			inner, end := context.WithTimeout(ctx, 3*time.Second)
 			rec, e := c.LookupReceipt(inner, &wire.AppendRequest{Producer: fmt.Sprintf("producer-%d", f.Worker), Sequence: uint64(f.Sequence), Payload: g.trialPayload(f.Worker, f.Sequence)})
 			end()
+			f.LookupNS[id-1] = time.Since(began).Nanoseconds()
 			f.LookupCode[id-1] = uint32(status.Code(e))
 			if e == nil && rec.Duplicate && rec.Offset > 0 {
 				f.Receipts[id-1] = rec.Offset

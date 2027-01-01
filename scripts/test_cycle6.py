@@ -14,10 +14,13 @@ def fixture():
 
     def obs(at, high):
         def status(i):
-            return dict(ID=i, Applied=high, Commit=high, Last=high, Stopped=False,
+            return dict(ID=i, Term=2, Applied=high, Commit=high, Last=high, Stopped=False,
                         Events=high, FirstReadableOffset=1, RetainedBytes=high*1024,
                         Written=dict(WAL=high*1050, Snapshot=0, Manifest=high),
                         Diagnostics=dict(Packed=True, Extended=False, TickMS=60, QueuePeak=1,
+                                         QueueWaitNS=0, Groups=high, GroupAppends=high,
+                                         TickDelayNS=0, HeapInUse=10, PinnedBytes=0,
+                                         RetiredBytes=0, LagExpirations=0,
                                          AppendLimit=8, Compactions=0, Installs=0,
                                          SegmentsRemoved=0, ReclaimedBytes=0,
                                          UnmeasuredUnlinks=0, UnlinkedAllocatedBytes=0))
