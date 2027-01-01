@@ -193,6 +193,10 @@ func (h *Host) run(ctx context.Context, n *consensus.Node, interval time.Duratio
 	clients := make(map[uint64]context.Context)
 	var peerStates [4]int32
 	var lastLog [4]uint64
+	// Under overlap a pending replication response can complete a
+	// previous group before the next synchronous proposal write.
+	// Always return to the full select after one preferred packet.
+	preferred := false
 	wake := time.NewTimer(time.Hour)
 	wake.Stop()
 	defer wake.Stop()
@@ -219,6 +223,21 @@ func (h *Host) run(ctx context.Context, n *consensus.Node, interval time.Duratio
 				resume = wake.C
 			}
 		}
+		if !preferred && h.appendBatchSize > 1 && len(requests) > 0 {
+			select {
+			case packet := <-h.transport.Inbox():
+				preferred = true
+				if err := n.Step(packet); err != nil && !errors.Is(err, consensus.ErrPeer) {
+					return err
+				}
+				if err := h.drain(n); err != nil {
+					return err
+				}
+				continue
+			default:
+			}
+		}
+		preferred = false
 		select {
 		case <-resume:
 			continue
