@@ -26,9 +26,14 @@ type Installation struct {
 	Done    chan bool
 	Context context.Context
 }
+type snapshotAttempt struct {
+	message raftpb.Message
+	id      uint64
+}
+
 type Delivery struct {
-	Peer, Term, Index uint64
-	OK                bool
+	Peer, Term, Index, Attempt uint64
+	OK                         bool
 }
 
 func (t *Transport) Installations() <-chan Installation { return t.installations }
@@ -44,7 +49,8 @@ func (t *Transport) transfer(ctx context.Context, r *route) {
 		select {
 		case <-ctx.Done():
 			return
-		case m := <-r.snapshots:
+		case attempt := <-r.snapshots:
+			m := attempt.message
 			call, cancel := context.WithTimeout(ctx, snapshotTimeout)
 			err := sendSnapshot(call, client, t.identity.ClusterID, m)
 			cancel()
@@ -57,7 +63,7 @@ func (t *Transport) transfer(ctx context.Context, r *route) {
 			select {
 			case <-ctx.Done():
 				return
-			case t.reports <- Delivery{m.To, m.Term, m.Snapshot.Metadata.Index, err == nil}:
+			case t.reports <- Delivery{m.To, m.Term, m.Snapshot.Metadata.Index, attempt.id, err == nil}:
 			}
 		}
 	}

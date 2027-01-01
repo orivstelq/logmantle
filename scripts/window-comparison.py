@@ -42,7 +42,7 @@ def measure(root, window, packed):
         # Keep observable failures even if the driver rejected reclamation.
         rows = []
         for a, b in zip(t["Before"]["Status"], t["After"]["Status"]):
-            rows.append(dict(voter=b["ID"],
+            rows.append(dict(voter=b["ID"], publication=b.get("Publication"),
                              delta={k: b["Written"][k]-v for k, v in a["Written"].items()},
                              local=b["Diagnostics"]["Compactions"]-a["Diagnostics"]["Compactions"],
                              installs=b["Diagnostics"]["Installs"]-a["Diagnostics"]["Installs"]))

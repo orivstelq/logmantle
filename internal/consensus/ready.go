@@ -114,7 +114,7 @@ func (n *Node) handleReady(batch raft.Ready) error {
 			return errors.New("outbound message exceeds Raft bounds")
 		}
 		packet := Packet{ClusterID: n.options.Identity.ClusterID, Message: message}
-		if err := n.options.Transport.Send(packet); err != nil {
+		if err := n.dispatch(packet); err != nil {
 			if !errors.Is(err, ErrDelivery) {
 				return fmt.Errorf("release durable Raft message: %w", err)
 			}

@@ -74,6 +74,7 @@ type Diagnostics struct {
 	HeapLive, HeapInUse, HeapGoal, Goroutines, SchedulerP99NS, AssistNS, TurnAgeMS      uint64
 }
 type Status struct {
+	Publication                                       [3]CutProgress     `json:",omitzero"`
 	ReplicationFirst                                  uint64             `json:",omitempty"`
 	Diagnostics                                       Diagnostics        `json:",omitzero"`
 	PeakPending, GCPauseNS                            uint64             `json:",omitempty"`
@@ -100,6 +101,8 @@ type Event struct {
 // Node is single-owner. The host serializes Tick, Step, client calls and Drain.
 // Ticket channels are receive-only and may be waited on from other goroutines.
 type Node struct {
+	transfers                  [3]transferState
+	publication                [3]CutProgress
 	raw                        *raft.RawNode
 	disk                       *storage.Store
 	view                       *raftStorage
@@ -280,7 +283,7 @@ func (n *Node) Status() Status {
 	usage := n.disk.Usage()
 	first, _ := n.disk.FirstIndex()
 	replicationFirst, _ := n.view.FirstIndex()
-	status := Status{ReplicationFirst: replicationFirst, Diagnostics: Diagnostics{Lifecycle: usage.Lifecycle, ReceiptEvictions: n.stream.evictions, SnapshotBuildNS: n.buildNS}, Written: usage.Written, SnapshotBytes: usage.SnapshotBytes, SnapshotIndex: first - 1, FirstReadableOffset: n.stream.first(), RetainedBytes: uint64(n.stream.bytes),
+	status := Status{Publication: n.publication, ReplicationFirst: replicationFirst, Diagnostics: Diagnostics{Lifecycle: usage.Lifecycle, ReceiptEvictions: n.stream.evictions, SnapshotBuildNS: n.buildNS}, Written: usage.Written, SnapshotBytes: usage.SnapshotBytes, SnapshotIndex: first - 1, FirstReadableOffset: n.stream.first(), RetainedBytes: uint64(n.stream.bytes),
 		MutationCapacity: n.stream.canAppend(MaxStreamPayload) && n.hasMutationCapacity(limits.PayloadBytes+32), ID: basic.ID, Term: basic.Term, Leader: basic.Lead, IsLeader: basic.RaftState == raft.StateLeader && n.stopped == nil,
 		Last: last, StorageBytes: usage.Bytes, StorageSegments: usage.Segments, Commit: hard.Commit, Applied: n.applied, Events: n.stream.high(),
 		Pending: len(n.operations), Stopped: n.stopped != nil,
@@ -394,8 +397,11 @@ func (n *Node) ReportUnreachable(id uint64) {
 
 // ReportSnapshot ignores callbacks from prior terms and superseded transfers.
 func (n *Node) ReportSnapshot(id, term, index uint64, ok bool) {
+	if !voter(id) || n.transfers[id-1].pending != 0 {
+		return
+	}
 	status := n.raw.Status()
-	if n.stopped != nil || status.Term != term || status.Progress[id].PendingSnapshot != index {
+	if n.stopped != nil || status.Term != term || status.Progress[id].PendingSnapshot != index || index == 0 {
 		return
 	}
 	result := raft.SnapshotFailure

@@ -30,7 +30,7 @@ import (
 const WireBytes = limits.MessageBytes + 128
 
 type route struct {
-	snapshots chan raftpb.Message
+	snapshots chan snapshotAttempt
 	conn      *grpc.ClientConn
 	queue     chan *wire.PeerMessage
 	failed    atomic.Bool
@@ -106,7 +106,7 @@ func New(identity config.Config, settings config.Runtime) (*Transport, error) {
 			t.Close()
 			return nil, err
 		}
-		t.routes[peer.ID] = &route{snapshots: make(chan raftpb.Message, 1), conn: conn, queue: make(chan *wire.PeerMessage, settings.Queue)}
+		t.routes[peer.ID] = &route{snapshots: make(chan snapshotAttempt, 1), conn: conn, queue: make(chan *wire.PeerMessage, settings.Queue)}
 	}
 	return t, nil
 }
@@ -127,6 +127,19 @@ func (t *Transport) Start(ctx context.Context) {
 }
 
 func (t *Transport) Send(packet consensus.Packet) error {
+	return t.send(packet, 0)
+}
+
+// SendSnapshot keeps a local attempt identity through the async RPC.
+// It never adds local bookkeeping to the authenticated wire format.
+func (t *Transport) SendSnapshot(packet consensus.Packet, attempt uint64) error {
+	if attempt == 0 || packet.Message.Type != raftpb.MsgSnap {
+		return errors.New("invalid snapshot attempt")
+	}
+	return t.send(packet, attempt)
+}
+
+func (t *Transport) send(packet consensus.Packet, attempt uint64) error {
 	if trace.IsEnabled() {
 		defer trace.StartRegion(context.Background(), "enqueue").End()
 	}
@@ -141,7 +154,7 @@ func (t *Transport) Send(packet consensus.Packet) error {
 			return consensus.ErrDelivery
 		}
 		select {
-		case frame.snapshots <- m:
+		case frame.snapshots <- snapshotAttempt{message: m, id: attempt}:
 			return nil
 		default:
 			t.drop(frame)

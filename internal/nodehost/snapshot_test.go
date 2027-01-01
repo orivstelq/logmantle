@@ -9,6 +9,15 @@ import (
 )
 
 func TestNetworkSnapshotCatchup(t *testing.T) {
+	networkSnapshotCatchup(t, false)
+}
+
+func TestNetworkPackedSnapshotCatchup(t *testing.T) {
+	networkSnapshotCatchup(t, true)
+}
+
+func networkSnapshotCatchup(t *testing.T, packed bool) {
+	t.Helper()
 	cfgs, _ := testkit.Configs(t, "snap-test")
 	var nodes [4]*Host
 	start := func(id int) {
@@ -27,6 +36,7 @@ func TestNetworkSnapshotCatchup(t *testing.T) {
 	for _, cfg := range cfgs[1:] {
 		cfg.Runtime.TickMS = 100
 		cfg.Runtime.SnapshotEntries = 6
+		cfg.Runtime.PackedSnapshots = packed
 		if err := Initialize(cfg); err != nil {
 			t.Fatal(err)
 		}

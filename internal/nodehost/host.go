@@ -224,7 +224,7 @@ func (h *Host) run(ctx context.Context, n *consensus.Node, interval time.Duratio
 			}
 			err = n.Tick()
 		case report := <-h.transport.Reports():
-			n.ReportSnapshot(report.Peer, report.Term, report.Index, report.OK)
+			n.FinishTransfer(report.Peer, report.Term, report.Index, report.Attempt, report.OK)
 		case in := <-h.transport.Installations():
 			if in.Context.Err() != nil {
 				in.Done <- false

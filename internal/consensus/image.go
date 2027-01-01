@@ -340,7 +340,11 @@ func (n *Node) maybeCompact() error {
 	if _, err = n.view.CreateSnapshot(n.applied, &snap.Metadata.ConfState, snap.Data); err != nil {
 		return err
 	}
-	return compactView(n.view, n.applied, limit)
+	if err := compactView(n.view, n.applied, limit); err != nil {
+		return err
+	}
+	n.recordCut()
+	return nil
 }
 
 // compactView runs only after durable publication and CreateSnapshot.
