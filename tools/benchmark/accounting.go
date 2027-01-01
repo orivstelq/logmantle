@@ -94,11 +94,22 @@ func (g *trialGroup) trialPayload(worker, seq int) []byte {
 	return out
 }
 
+var errSlotClosed = errors.New("slot closed before RPC")
+
 func (g *trialGroup) issue(w, seq int, origin time.Time) (attempt, error) {
+	return g.issueBefore(w, seq, origin, 0)
+}
+
+func (g *trialGroup) issueBefore(w, seq int, origin time.Time, latestNS int64) (attempt, error) {
 	ctx, cancel := context.WithTimeout(g.ctx, 3*time.Second)
 	defer cancel()
 	req := &wire.AppendRequest{Producer: fmt.Sprintf("producer-%d", w), Sequence: uint64(seq), Payload: g.trialPayload(w, seq)}
 	a := attempt{Worker: w, Sequence: seq, Channel: w % len(g.clients), StartNS: time.Since(origin).Nanoseconds()}
+	// Building a request and acquiring a deadline may itself cross
+	// the slot boundary. Reject locally before calling the client.
+	if latestNS != 0 && a.StartNS > latestNS {
+		return a, errSlotClosed
+	}
 	r, err := g.clients[a.Channel].Append(ctx, req)
 	a.EndNS = time.Since(origin).Nanoseconds()
 	a.Outcome = classify(err)

@@ -5,6 +5,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/orivstelq/logmantle/internal/streamclient"
 )
 
 func TestCommonPayloadReservations(t *testing.T) {
@@ -27,6 +29,15 @@ func TestCommonPayloadReservations(t *testing.T) {
 	}
 	if exhausted(512, 512, true) || !exhausted(511, 511, true) || exhausted(2048, 2048, false) {
 		t.Fatal("wrong workload classification")
+	}
+}
+
+func TestExpiredSlotCannotStartRPC(t *testing.T) {
+	// A nil client would panic on dispatch.
+	g := trialGroup{ctx: t.Context(), clients: []*streamclient.Client{nil}}
+	a, err := g.issueBefore(0, 1, time.Now().Add(-time.Second), 1)
+	if err != errSlotClosed || a.StartNS <= 1 || a.Offset != 0 || a.EndNS != 0 || a.Outcome != "" {
+		t.Fatal(a, err)
 	}
 }
 

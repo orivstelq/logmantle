@@ -28,6 +28,7 @@ func exhausted(capacity, attempts int, supplement bool) bool {
 type missedSlot struct {
 	Slot                int
 	AvailableNS, WakeNS int64
+	PreparedNS          int64
 }
 
 func awaitSlot(start, intended time.Time, slot, rate int) (missedSlot, bool) {
@@ -46,6 +47,6 @@ func awaitSlot(start, intended time.Time, slot, rate int) (missedSlot, bool) {
 		}
 	}
 	now := time.Now()
-	m := missedSlot{slot, available.Sub(start).Nanoseconds(), now.Sub(start).Nanoseconds()}
+	m := missedSlot{slot, available.Sub(start).Nanoseconds(), now.Sub(start).Nanoseconds(), 0}
 	return m, now.Sub(intended) > time.Second/time.Duration(rate)
 }

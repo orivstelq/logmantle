@@ -206,21 +206,34 @@ func (g *trialGroup) run(t *trialResult, cap int, duration time.Duration) {
 				if (cap > 0 && slot >= cap) || (duration > 0 && t.Mode != "scheduled" && time.Since(start) >= duration) || g.ctx.Err() != nil {
 					break
 				}
+				var timing missedSlot
+				var latestNS int64
 				intended := time.Now()
 				if t.Mode == "scheduled" {
 					intended = start.Add(time.Duration(slot) * time.Second / time.Duration(t.Phase))
 					if intended.Sub(start) >= duration {
 						break
 					}
-					if miss, late := awaitSlot(start, intended, slot, t.Phase); late {
+					var late bool
+					timing, late = awaitSlot(start, intended, slot, t.Phase)
+					if late {
 						r.missed++
-						r.skip = append(r.skip, miss)
+						r.skip = append(r.skip, timing)
 						continue
 					}
-					r.slots = append(r.slots, slot)
+					latestNS = int64(slot+1) * int64(time.Second) / int64(t.Phase)
 				}
 				sent := time.Now()
-				a, err := g.issue(worker, seq, start)
+				a, err := g.issueBefore(worker, seq, start, latestNS)
+				if err == errSlotClosed {
+					timing.PreparedNS = a.StartNS
+					r.missed++
+					r.skip = append(r.skip, timing)
+					continue
+				}
+				if t.Mode == "scheduled" {
+					r.slots = append(r.slots, slot)
+				}
 				r.history = append(r.history, a)
 				if err == nil {
 					r.offsets = append(r.offsets, a.Offset)
