@@ -29,4 +29,11 @@ the environment. Each subsequent JSON header gives label, exit, SHA-256
 and the exact byte count to read before the next header. Revalidate
 digests and set equality with scripts/plan6.py.
 
+The standalone reader scripts/inspect6.py accepts the index path in a
+guarded native job. Supply Actions read access on that job only. For
+the incomplete first set, scripts/first6.py verifies the recorded
+files and preserves the six explicit gaps. Neither invocation grants
+release credit. Check that the evidence commit is reachable from
+evidence/cycle-6 before relying on it.
+
 Do not advance a failed or partial set. Rebuild after a changed tree.

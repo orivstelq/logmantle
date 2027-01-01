@@ -4,6 +4,7 @@ import json
 import os
 
 from decision6 import bound, parse, request
+from inspect6 import recover
 from plan6 import contract, git, plan, require, rows
 
 
@@ -19,6 +20,9 @@ def main():
     require(len(jobs) == response["total_count"], "incomplete inventory")
     for name in ("contract", "compatibility", "evidence"):
         bound(jobs[name], identity, "ubuntu-24.04")
+    archives = request(f"jobs/{jobs['evidence']['id']}/logs", key, True).decode()
+    parts = list(parse(archives, "BLOB6 "))
+    require({part["system"] for part in parts} == set(plan["platforms"]), "retention inventory")
     for system, name, native in (("ubuntu-24.04", "linux", "verify"), ("macos-15", "mac", "darwin")):
         replay = jobs["replay_"+name]
         for job in [replay, jobs[native], jobs[f"formats ({system})"], jobs[f"capacity ({system})"]]:
@@ -32,6 +36,9 @@ def main():
             bound(job, identity, system)
             expected.extend((job["id"], label) for label in rows(shard))
         require(expected == [(r["job"], r["label"]) for r in evidence], "wrong replay")
+        raw = list(recover(parts, identity, system, key))
+        require(raw == [(r["job"], r["label"], r["sha"], 0) for r in evidence],
+                "retained bytes differ from independently evaluated set")
         hashes = [r["sha"] for r in evidence]
         require(result == dict(identity, mode="full", system=system, count=len(expected),
                                index=hashlib.sha256("\n".join(hashes).encode()).hexdigest()),

@@ -15,7 +15,7 @@ def contract():
     files = ["docs/cycle-6.json", "docs/cycle-6-plan.json", "docs/CYCLE-6-PROTOCOL.md",
              "scripts/plan6.py", "scripts/run6.py", "scripts/assess6.py", "scripts/audit-trials.py",
              "scripts/trial_evidence.py", "scripts/hosted_guard.py", "scripts/decision6.py",
-             "scripts/join6.py"]
+             "scripts/join6.py", "scripts/inspect6.py", "scripts/pack6.py", "scripts/reuse6.py"]
     return hashlib.sha256(json.dumps({p: digest(Path(p)) for p in files},
                                      sort_keys=True).encode()).hexdigest()
 

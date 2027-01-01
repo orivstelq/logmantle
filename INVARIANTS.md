@@ -156,3 +156,23 @@ needs receipt reconciliation. TestGroupedProposalBoundary checks FIFO
 application, peer fanout and a power-loss restart after failed sync.
 TestNetworkQueuedAppends and TestBatchSyncFailureStopsBeforeSend cover
 the host boundary.
+
+### Packed publication and stalled owners
+
+TestPortableSeal checks both the portable checksum and the image recovered
+through the packed descriptor. Only the final producer and checkpoint
+part can close the local stream. Missing or repeated finalization and
+trailing parts MUST fail before publishing a new manifest.
+TestPackedPublicationInterruptions covers both generation writers with
+and without simulated power loss. FuzzPackedPayloadLocations compares
+reconstructed bytes at high Raft indexes, across group boundaries and
+for empty payloads. The bounded offsets never narrow Raft indexes.
+TestCapacityWitness and the independent allocation observer distinguish
+pinned files from space available after final close.
+
+TestStalledOwnerReceiptBarrier holds back Ready processing across the
+observed long sync interval. No pending write may receive success from
+a stale owner. After recovery a receipt lookup requires a quorum read and
+the applied barrier. Repeating the same request after a confirmed write
+must return its original offset. A later high water alone proves nothing
+about any individual uncertain offset.

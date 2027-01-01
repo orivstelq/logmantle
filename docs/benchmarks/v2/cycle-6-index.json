@@ -29,6 +29,57 @@
     {
       "commit": "d96bdeb0b53053be60a32a55f5f50cdab9100807",
       "run": 53185650396
+    },
+    {
+      "commit": "54f716e71837bd2b705196e7061feb105cd57bc2",
+      "run": 53186439425
+    },
+    {
+      "commit": "1661f50e316bf3069e933e06f587e19e6e31b13d",
+      "run": 53186555193
+    },
+    {
+      "commit": "15ed5ee7ce2d7e81f1f4707775771bd9fff22be1",
+      "run": 53190976587
+    },
+    {
+      "commit": "8aa0d5e7913687ab17dcf9b30dbf05428c3a4747",
+      "run": 53192772949
+    }
+  ],
+  "campaigns": [
+    {
+      "commit": "53a197f42b082877170f3a971276641bc9d8823b",
+      "tree": "4135cfd629d7670e2924483caf6ab60d2abf8f9a",
+      "run": 53187343837,
+      "verify": 53187350562,
+      "attempt": 1,
+      "decision": "HOLD",
+      "linuxReplay": 164718076525,
+      "trialFailures": [
+        {
+          "job": 164704656178,
+          "id": "hour-000-soak-c6",
+          "digest": "b644ce9b9575298d16e3781bd36f06c9d2f1bec75f57ec7e7accbcc81ffc22cd",
+          "unknown": 1
+        },
+        {
+          "job": 164704656075,
+          "id": "extended128-000-window-c6",
+          "digest": "e335b1036501821ac3497bcac8b754059a0dda57a04065713dfc1dfce97527ca",
+          "unknown": 64
+        }
+      ],
+      "evidence": "b1a6ff0c93d141c46359810171005de9c65c244c",
+      "path": "docs/benchmarks/v2/records/53187343837/index.json",
+      "unassigned": [
+        164704656101,
+        164704656106,
+        164704656131,
+        164704656139,
+        164704656188,
+        164704657993
+      ]
     }
   ]
 }

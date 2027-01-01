@@ -1,9 +1,13 @@
 """Generated in memory. No token, job export, release verdict or artifact."""
 import copy
+import gzip
+import hashlib
+import json
 import unittest
 
 from assess6 import evaluate, quantiles, series, verify_recovery
 from decision6 import bound, check_env, inventory
+from inspect6 import inspect
 from plan6 import cell, plan, rows
 
 
@@ -103,6 +107,25 @@ class Contract(unittest.TestCase):
         for state in ("cancelled", "failure", "skipped", None):
             with self.assertRaises(ValueError):
                 bound(dict(job, conclusion=state), identity, label)
+
+    def test_persisted_bytes(self):
+        identity = dict(source="a"*40, tree="b"*40, protocol="c"*64, run="1", attempt="1")
+        env = dict(identity, system="ubuntu-24.04", shard="hour", job=1, version=6,
+                   host=dict(platform="linux/amd64"))
+        raw = json.dumps(fixture(), sort_keys=True).encode()
+        sha = hashlib.sha256(raw).hexdigest()
+        label, = rows("hour")
+        meta = dict(label=label, sha=sha, size=len(raw), exit=1)
+        prefix = (json.dumps(env)+"\n"+json.dumps(meta)+"\n").encode()
+
+        def read(data):
+            return list(inspect(gzip.compress(data), identity, "ubuntu-24.04", "hour", 1))
+
+        self.assertEqual(read(prefix+raw), [(1, label, sha, 1)])
+        for bad in (prefix+raw[:-1], prefix+raw+b"x", prefix+raw*2,
+                    prefix.replace(sha.encode(), b"e"*64)+raw):
+            with self.assertRaises(ValueError):
+                read(bad)
 
     def test_numerical(self):
         self.assertEqual(quantiles(list(range(1, 101))), [50, 95, 99, 100])

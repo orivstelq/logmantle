@@ -67,9 +67,22 @@ Closed-loop throughput cannot guarantee a scheduled start.
   leader stepped down. All 64 responses were unknown. The tail later
   advanced by 64, without receipt evidence for those identities. Preserve
   this gap. The remaining three trials cannot replace that row.
-* Darwin arrival, election, compare-128-1 and compare-128-4 were canceled
+* Darwin arrival, election, compare-128-1, compare-128-4, compare-128-64
+  and compare-16384-4 were canceled
   before runner assignment. These missing rows have no numerical result.
   Reduce simultaneous macOS admissions and keep the full required plan.
+
+The [Darwin verifier](https://github.com/orivstelq/logmantle/actions/runs/53187343837/job/164752821885)
+accepted 1246 complete rows. Sustained median throughput was 460.81/s
+and single-owner p95 was 14.65 ms. It rejected the first 128 MiB row
+and detected all six missing shards. Darwin completed the hour with
+36399 receipts over 3600.077 seconds,
+zero misses, 85872 KiB peak and 71 compactions and removals on each voter.
+The [retained index](https://github.com/orivstelq/logmantle/blob/b1a6ff0c93d141c46359810171005de9c65c244c/docs/benchmarks/v2/records/53187343837/index.json)
+lists all 38 shards. The 32 available shards occupy 44 independently
+read-back Git blobs. The archive includes both failed trials. The six
+unassigned jobs have no generated evidence. No interval is transferred
+to the next candidate.
 
 ## Paired compaction investigation
 
