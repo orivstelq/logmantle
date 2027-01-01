@@ -25,8 +25,8 @@ func mustRun(t *testing.T, options Options) Report {
 }
 
 func TestRegressionScenarios(t *testing.T) {
-	if len(Names()) != 22 {
-		t.Fatalf("got %d scenarios, want 22", len(Names()))
+	if len(Names()) != 23 {
+		t.Fatalf("got %d scenarios, want 23", len(Names()))
 	}
 	for _, name := range Names() {
 		for _, seed := range regressionSeeds {

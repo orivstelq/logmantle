@@ -2,6 +2,7 @@ package consensus
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 
@@ -21,15 +22,47 @@ const (
 )
 
 var (
-	ErrSequence   = errors.New("producer sequence is outside the supported next or retry window")
-	ErrConflict   = errors.New("producer retry payload differs from the original event")
-	ErrCheckpoint = errors.New("checkpoint regresses or exceeds the stream boundary")
-	ErrOffset     = errors.New("fetch offset exceeds the stream boundary")
-	ErrPageBytes  = errors.New("fetch byte limit cannot hold the first event")
+	ErrReceiptUnknown = errors.New("no matching committed sequence yet")
+	ErrReceiptExpired = errors.New("receipt superseded by a later sequence")
+	ErrSequence       = errors.New("producer sequence is outside the supported next or retry window")
+	ErrConflict       = errors.New("producer retry payload differs from the original event")
+	ErrCheckpoint     = errors.New("checkpoint regresses or exceeds the stream boundary")
+	ErrOffset         = errors.New("fetch offset exceeds the stream boundary")
+	ErrPageBytes      = errors.New("fetch byte limit cannot hold the first event")
 )
 
 type streamKey struct{ actor, id string }
-type producerState struct{ sequence, offset uint64 }
+type producerState struct {
+	sequence, offset uint64
+	size             int
+	digest           [32]byte
+}
+
+func (p producerState) matches(payload []byte) bool {
+	return p.size == len(payload) && p.digest == sha256.Sum256(payload)
+}
+
+// LookupReceipt never proposes work, even if no receipt exists at the barrier.
+func (n *Node) LookupReceipt(actor, producer string, seq uint64, payload []byte, deadline uint64) (Ticket, error) {
+	if !ValidPrincipal(actor) || !validIdentifier(producer, 64) || seq == 0 || len(payload) > MaxStreamPayload {
+		return Ticket{}, ErrInvalid
+	}
+	size, digest := len(payload), sha256.Sum256(payload)
+	return n.readBarrier(deadline, func() Result {
+		p := n.stream.producers[streamKey{actor, producer}]
+		switch {
+		case seq > p.sequence:
+			return Result{Err: ErrReceiptUnknown}
+		case seq < p.sequence:
+			return Result{Err: ErrReceiptExpired}
+		case p.size != size || p.digest != digest:
+			return Result{Err: ErrConflict}
+		default:
+			return Result{Found: true, Duplicate: true, Offset: p.offset}
+		}
+	})
+}
+
 type streamState struct {
 	events      []Event
 	producers   map[streamKey]producerState
@@ -105,11 +138,10 @@ func (s *streamState) apply(index uint64, cmd *wire.MutationV1) Result {
 		key := streamKey{cmd.Principal, a.Producer}
 		prior, existing := s.producers[key]
 		if existing && a.Sequence == prior.sequence {
-			event := s.events[prior.offset-1]
-			if !bytes.Equal(a.Payload, []byte(event.Payload)) {
+			if !prior.matches(a.Payload) {
 				return Result{Err: ErrConflict, Index: index}
 			}
-			return Result{Offset: prior.offset, Payload: event.Payload, Found: true, Index: index, Duplicate: true}
+			return Result{Offset: prior.offset, Payload: string(a.Payload), Found: true, Index: index, Duplicate: true}
 		}
 		if a.Sequence != prior.sequence+1 {
 			return Result{Err: ErrSequence, Index: index}
@@ -121,7 +153,7 @@ func (s *streamState) apply(index uint64, cmd *wire.MutationV1) Result {
 			s.producers = make(map[streamKey]producerState)
 		}
 		result := s.addEvent(index, string(a.Payload))
-		s.producers[key] = producerState{sequence: a.Sequence, offset: result.Offset}
+		s.producers[key] = producerState{sequence: a.Sequence, offset: result.Offset, size: len(a.Payload), digest: sha256.Sum256(a.Payload)}
 		return result
 	}
 	c := cmd.GetCheckpoint()

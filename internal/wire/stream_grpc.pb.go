@@ -20,6 +20,7 @@ const _ = grpc.SupportPackageIsVersion9
 
 const (
 	Stream_Append_FullMethodName           = "/logmantle.stream.v1.Stream/Append"
+	Stream_LookupReceipt_FullMethodName    = "/logmantle.stream.v1.Stream/LookupReceipt"
 	Stream_Fetch_FullMethodName            = "/logmantle.stream.v1.Stream/Fetch"
 	Stream_CommitCheckpoint_FullMethodName = "/logmantle.stream.v1.Stream/CommitCheckpoint"
 	Stream_ReadCheckpoint_FullMethodName   = "/logmantle.stream.v1.Stream/ReadCheckpoint"
@@ -30,6 +31,7 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type StreamClient interface {
 	Append(ctx context.Context, in *AppendRequest, opts ...grpc.CallOption) (*AppendReply, error)
+	LookupReceipt(ctx context.Context, in *AppendRequest, opts ...grpc.CallOption) (*AppendReply, error)
 	Fetch(ctx context.Context, in *FetchRequest, opts ...grpc.CallOption) (*FetchReply, error)
 	CommitCheckpoint(ctx context.Context, in *CommitCheckpointRequest, opts ...grpc.CallOption) (*CheckpointReply, error)
 	ReadCheckpoint(ctx context.Context, in *ReadCheckpointRequest, opts ...grpc.CallOption) (*CheckpointReply, error)
@@ -47,6 +49,16 @@ func (c *streamClient) Append(ctx context.Context, in *AppendRequest, opts ...gr
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(AppendReply)
 	err := c.cc.Invoke(ctx, Stream_Append_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *streamClient) LookupReceipt(ctx context.Context, in *AppendRequest, opts ...grpc.CallOption) (*AppendReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AppendReply)
+	err := c.cc.Invoke(ctx, Stream_LookupReceipt_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -88,6 +100,7 @@ func (c *streamClient) ReadCheckpoint(ctx context.Context, in *ReadCheckpointReq
 // for forward compatibility.
 type StreamServer interface {
 	Append(context.Context, *AppendRequest) (*AppendReply, error)
+	LookupReceipt(context.Context, *AppendRequest) (*AppendReply, error)
 	Fetch(context.Context, *FetchRequest) (*FetchReply, error)
 	CommitCheckpoint(context.Context, *CommitCheckpointRequest) (*CheckpointReply, error)
 	ReadCheckpoint(context.Context, *ReadCheckpointRequest) (*CheckpointReply, error)
@@ -103,6 +116,9 @@ type UnimplementedStreamServer struct{}
 
 func (UnimplementedStreamServer) Append(context.Context, *AppendRequest) (*AppendReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method Append not implemented")
+}
+func (UnimplementedStreamServer) LookupReceipt(context.Context, *AppendRequest) (*AppendReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method LookupReceipt not implemented")
 }
 func (UnimplementedStreamServer) Fetch(context.Context, *FetchRequest) (*FetchReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method Fetch not implemented")
@@ -148,6 +164,24 @@ func _Stream_Append_Handler(srv interface{}, ctx context.Context, dec func(inter
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(StreamServer).Append(ctx, req.(*AppendRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Stream_LookupReceipt_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AppendRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StreamServer).LookupReceipt(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Stream_LookupReceipt_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StreamServer).LookupReceipt(ctx, req.(*AppendRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -216,6 +250,10 @@ var Stream_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Append",
 			Handler:    _Stream_Append_Handler,
+		},
+		{
+			MethodName: "LookupReceipt",
+			Handler:    _Stream_LookupReceipt_Handler,
 		},
 		{
 			MethodName: "Fetch",

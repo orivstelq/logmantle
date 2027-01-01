@@ -197,3 +197,24 @@ func (c *Client) CommitCheckpoint(ctx context.Context, group string, offset uint
 	}
 	return nil
 }
+
+// LookupReceipt reconciles an ambiguous append without proposing a mutation.
+// ReceiptUnknown does not rule out a later commit of the original operation.
+func (c *Client) LookupReceipt(ctx context.Context, producer string, sequence uint64, payload []byte) (Receipt, error) {
+	if !config.ValidClusterID(producer) || sequence == 0 || len(payload) > MaxPayloadBytes {
+		return Receipt{}, invalid("invalid producer, sequence or payload size")
+	}
+	call, cancel, err := bounded(ctx)
+	if err != nil {
+		return Receipt{}, err
+	}
+	defer cancel()
+	reply, err := c.conn.LookupReceipt(call, &wire.AppendRequest{Producer: producer, Sequence: sequence, Payload: payload})
+	if err != nil {
+		return Receipt{}, classify(err, false)
+	}
+	if reply.Offset == 0 || !reply.Duplicate {
+		return Receipt{}, &Error{Kind: InvalidResponse, cause: errors.New("invalid append receipt")}
+	}
+	return Receipt{Offset: reply.Offset, Duplicate: reply.Duplicate}, nil
+}

@@ -33,6 +33,18 @@ func (s modelState) transition(op Operation) (modelState, modelOutput) {
 	case "append":
 		s.events = append(slices.Clone(s.events), op.Payload)
 		value.Offset, value.Payload, value.Found = uint64(len(s.events)), op.Payload, true
+	case "receipt":
+		p := s.producers[modelKey{op.Actor, op.Producer}]
+		if op.Sequence > p.sequence {
+			return deny("absent")
+		}
+		if op.Sequence < p.sequence {
+			return deny("expired")
+		}
+		if p.offset == 0 || s.events[p.offset-1] != op.Payload {
+			return deny("conflict")
+		}
+		value.Offset, value.Found, value.Duplicate = p.offset, true, true
 	case "produce":
 		key := modelKey{op.Actor, op.Producer}
 		prior, existing := s.producers[key]

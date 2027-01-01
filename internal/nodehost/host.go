@@ -88,6 +88,7 @@ type Host struct {
 	log             *slog.Logger
 	streamEnabled   bool
 	inbox           chan request
+	lastTurn        atomic.Int64
 	view            atomic.Pointer[consensus.Status]
 	done            chan struct{}
 	cancel          context.CancelFunc
@@ -290,6 +291,7 @@ func (h *Host) admit(n *consensus.Node, req request, start time.Time, clients ma
 
 func (h *Host) publish(n *consensus.Node) {
 	v := n.Status()
+	h.lastTurn.Store(time.Now().UnixNano())
 	old := h.view.Swap(&v)
 	if old != nil && !v.Stopped && (old.Term != v.Term || old.Leader != v.Leader || old.IsLeader != v.IsLeader) {
 		h.log.Info("leadership_changed", "node", v.ID, "term", v.Term, "leader", v.Leader, "is_leader", v.IsLeader)

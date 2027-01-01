@@ -4,6 +4,7 @@ option go_package = "github.com/orivstelq/logmantle/internal/wire";
 
 service Stream {
   rpc Append(AppendRequest) returns (AppendReply);
+  rpc LookupReceipt(AppendRequest) returns (AppendReply);
   rpc Fetch(FetchRequest) returns (FetchReply);
   rpc CommitCheckpoint(CommitCheckpointRequest) returns (CheckpointReply);
   rpc ReadCheckpoint(ReadCheckpointRequest) returns (CheckpointReply);

@@ -14,6 +14,8 @@ import (
 type Kind string
 
 const (
+	ReceiptUnknown     Kind = "receipt_unknown"
+	ReceiptExpired     Kind = "receipt_expired"
 	NotSent            Kind = "not_sent"
 	InvalidRequest     Kind = "invalid_request"
 	InvalidResponse    Kind = "invalid_response"
@@ -86,6 +88,16 @@ func classify(err error, mutation bool) *Error {
 		want = codes.ResourceExhausted
 	case RetryConflict:
 		want = codes.AlreadyExists
+	case ReceiptUnknown:
+		if mutation {
+			return result
+		}
+		want = codes.NotFound
+	case ReceiptExpired:
+		if mutation {
+			return result
+		}
+		want = codes.OutOfRange
 	case OffsetOutOfRange:
 		want = codes.OutOfRange
 	case QuorumUnavailable:

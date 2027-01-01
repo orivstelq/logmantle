@@ -63,7 +63,14 @@ func (f *clientFlags) run(cmd *cobra.Command, mutation bool, action clientAction
 }
 
 func appendCommandCLI() *cobra.Command {
+	return producerCLI(false)
+}
+func producerCLI(lookup bool) *cobra.Command {
 	cmd := &cobra.Command{Use: "append <producer> <sequence> <file|->", Short: "Append a binary event", Args: cobra.ExactArgs(3)}
+	if lookup {
+		cmd.Use = "receipt <producer> <sequence> <file|->"
+		cmd.Short = "Look up the last committed producer receipt"
+	}
 	flags := bindClientFlags(cmd)
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		sequence, err := strconv.ParseUint(args[1], 10, 64)
@@ -86,7 +93,10 @@ func appendCommandCLI() *cobra.Command {
 		if len(payload) > consensus.MaxStreamPayload {
 			return fmt.Errorf("event exceeds %d bytes", consensus.MaxStreamPayload)
 		}
-		return flags.run(cmd, true, func(ctx context.Context, client *streamclient.Client) (proto.Message, error) {
+		return flags.run(cmd, !lookup, func(ctx context.Context, client *streamclient.Client) (proto.Message, error) {
+			if lookup {
+				return client.LookupReceipt(ctx, &wire.AppendRequest{Producer: args[0], Sequence: sequence, Payload: payload})
+			}
 			return client.Append(ctx, &wire.AppendRequest{Producer: args[0], Sequence: sequence, Payload: payload})
 		})
 	}

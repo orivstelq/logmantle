@@ -20,6 +20,7 @@ var scenarios = []struct {
 	{"healthy", healthy},
 	{"manifest-interruption", manifestInterruption},
 	{"capacity", capacity},
+	{"receipt-capacity", receiptCapacity},
 	{"lost-reply", lostReply},
 	{"leader-before-quorum", leaderBeforeQuorum},
 	{"leader-after-quorum", leaderAfterQuorum},

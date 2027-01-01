@@ -132,7 +132,7 @@ func (s *simulation) checkReceipt(op Operation, disks [4]durableState) {
 		s.fail("INV-01", "stopped node %d returned operation %d successfully", op.Node, op.ID)
 		return
 	}
-	if op.Kind == "read" || op.Kind == "fetch" || op.Kind == "read-checkpoint" {
+	if op.Kind == "read" || op.Kind == "fetch" || op.Kind == "read-checkpoint" || op.Kind == "receipt" {
 		witness := s.reads[op.Node]
 		if witness.term != r.Term || witness.request < op.Request {
 			s.fail("INV-08", "read %d lacks a correlated quorum response in term %d", op.ID, r.Term)
@@ -159,7 +159,7 @@ func (s *simulation) checkReceipt(op Operation, disks [4]durableState) {
 			}
 		}
 		return
-	case "read-checkpoint":
+	case "read-checkpoint", "receipt":
 		return
 	case "checkpoint":
 		if r.Offset != op.Offset {

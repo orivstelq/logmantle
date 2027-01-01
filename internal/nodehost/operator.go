@@ -45,9 +45,16 @@ func (s *operatorServer) start(h *Host) {
 		}
 		fmt.Fprintln(w, "healthy")
 	})
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /ownerz", func(w http.ResponseWriter, _ *http.Request) {
+		if h.Status().Stopped || time.Since(time.Unix(0, h.lastTurn.Load())) > 3*time.Second {
+			http.Error(w, "owner stalled", 503)
+			return
+		}
+		fmt.Fprintln(w, "owner running")
+	})
+	ready := func(w http.ResponseWriter, r *http.Request) {
 		state := h.Status()
-		if !h.streamEnabled || !state.IsLeader || !state.MutationCapacity {
+		if !h.streamEnabled || !state.IsLeader || (r.URL.Path != "/read-readyz" && !state.MutationCapacity) {
 			http.Error(w, "leader operations unavailable", http.StatusServiceUnavailable)
 			return
 		}
@@ -65,7 +72,9 @@ func (s *operatorServer) start(h *Host) {
 			return
 		}
 		fmt.Fprintln(w, "ready for linearizable operations")
-	})
+	}
+	mux.HandleFunc("GET /readyz", ready)
+	mux.HandleFunc("GET /read-readyz", ready)
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(h.Status())

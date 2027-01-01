@@ -139,6 +139,20 @@ func (s *streamServer) Append(ctx context.Context, req *wire.AppendRequest) (*wi
 	return &wire.AppendReply{Offset: r.Offset, Duplicate: r.Duplicate}, nil
 }
 
+func (s *streamServer) LookupReceipt(ctx context.Context, req *wire.AppendRequest) (*wire.AppendReply, error) {
+	actor, err := s.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r, err := s.host.do(ctx, readRequest, func(n *consensus.Node, d uint64) (consensus.Ticket, error) {
+		return n.LookupReceipt(actor, req.Producer, req.Sequence, req.Payload, d)
+	})
+	if err != nil {
+		return nil, s.classify(err, false)
+	}
+	return &wire.AppendReply{Offset: r.Offset, Duplicate: true}, nil
+}
+
 func (s *streamServer) Fetch(ctx context.Context, req *wire.FetchRequest) (*wire.FetchReply, error) {
 	if _, err := s.actor(ctx); err != nil {
 		return nil, err
@@ -208,6 +222,10 @@ func (s *streamServer) classify(err error, mutation bool) error {
 		kind, code, message = "invalid_request", codes.InvalidArgument, "invalid stream request"
 	case errors.Is(err, consensus.ErrCapacity), errors.Is(err, consensus.ErrPageBytes):
 		kind, code, message = "resource_exhausted", codes.ResourceExhausted, "stream, operation or response limit reached"
+	case errors.Is(err, consensus.ErrReceiptUnknown):
+		kind, code, message = "receipt_unknown", codes.NotFound, "sequence not observed at read barrier"
+	case errors.Is(err, consensus.ErrReceiptExpired):
+		kind, code, message = "receipt_expired", codes.OutOfRange, "latest sequence supersedes requested receipt"
 	case errors.Is(err, consensus.ErrSequence):
 		kind, code, message = "sequence_rejected", codes.FailedPrecondition, "producer sequence rejected"
 	case errors.Is(err, consensus.ErrConflict):

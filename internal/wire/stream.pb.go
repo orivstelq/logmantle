@@ -533,9 +533,10 @@ const file_internal_wire_stream_proto_rawDesc = "" +
 	"\x06offset\x18\x01 \x01(\x04R\x06offset\"T\n" +
 	"\rFailureDetail\x12&\n" +
 	"\x0eclassification\x18\x01 \x01(\tR\x0eclassification\x12\x1b\n" +
-	"\tleader_id\x18\x02 \x01(\x04R\bleaderId2\xf1\x02\n" +
+	"\tleader_id\x18\x02 \x01(\x04R\bleaderId2\xc8\x03\n" +
 	"\x06Stream\x12N\n" +
-	"\x06Append\x12\".logmantle.stream.v1.AppendRequest\x1a .logmantle.stream.v1.AppendReply\x12K\n" +
+	"\x06Append\x12\".logmantle.stream.v1.AppendRequest\x1a .logmantle.stream.v1.AppendReply\x12U\n" +
+	"\rLookupReceipt\x12\".logmantle.stream.v1.AppendRequest\x1a .logmantle.stream.v1.AppendReply\x12K\n" +
 	"\x05Fetch\x12!.logmantle.stream.v1.FetchRequest\x1a\x1f.logmantle.stream.v1.FetchReply\x12f\n" +
 	"\x10CommitCheckpoint\x12,.logmantle.stream.v1.CommitCheckpointRequest\x1a$.logmantle.stream.v1.CheckpointReply\x12b\n" +
 	"\x0eReadCheckpoint\x12*.logmantle.stream.v1.ReadCheckpointRequest\x1a$.logmantle.stream.v1.CheckpointReplyB.Z,github.com/orivstelq/logmantle/internal/wireb\x06proto3"
@@ -567,15 +568,17 @@ var file_internal_wire_stream_proto_goTypes = []any{
 var file_internal_wire_stream_proto_depIdxs = []int32{
 	3, // 0: logmantle.stream.v1.FetchReply.events:type_name -> logmantle.stream.v1.Event
 	0, // 1: logmantle.stream.v1.Stream.Append:input_type -> logmantle.stream.v1.AppendRequest
-	2, // 2: logmantle.stream.v1.Stream.Fetch:input_type -> logmantle.stream.v1.FetchRequest
-	5, // 3: logmantle.stream.v1.Stream.CommitCheckpoint:input_type -> logmantle.stream.v1.CommitCheckpointRequest
-	6, // 4: logmantle.stream.v1.Stream.ReadCheckpoint:input_type -> logmantle.stream.v1.ReadCheckpointRequest
-	1, // 5: logmantle.stream.v1.Stream.Append:output_type -> logmantle.stream.v1.AppendReply
-	4, // 6: logmantle.stream.v1.Stream.Fetch:output_type -> logmantle.stream.v1.FetchReply
-	7, // 7: logmantle.stream.v1.Stream.CommitCheckpoint:output_type -> logmantle.stream.v1.CheckpointReply
-	7, // 8: logmantle.stream.v1.Stream.ReadCheckpoint:output_type -> logmantle.stream.v1.CheckpointReply
-	5, // [5:9] is the sub-list for method output_type
-	1, // [1:5] is the sub-list for method input_type
+	0, // 2: logmantle.stream.v1.Stream.LookupReceipt:input_type -> logmantle.stream.v1.AppendRequest
+	2, // 3: logmantle.stream.v1.Stream.Fetch:input_type -> logmantle.stream.v1.FetchRequest
+	5, // 4: logmantle.stream.v1.Stream.CommitCheckpoint:input_type -> logmantle.stream.v1.CommitCheckpointRequest
+	6, // 5: logmantle.stream.v1.Stream.ReadCheckpoint:input_type -> logmantle.stream.v1.ReadCheckpointRequest
+	1, // 6: logmantle.stream.v1.Stream.Append:output_type -> logmantle.stream.v1.AppendReply
+	1, // 7: logmantle.stream.v1.Stream.LookupReceipt:output_type -> logmantle.stream.v1.AppendReply
+	4, // 8: logmantle.stream.v1.Stream.Fetch:output_type -> logmantle.stream.v1.FetchReply
+	7, // 9: logmantle.stream.v1.Stream.CommitCheckpoint:output_type -> logmantle.stream.v1.CheckpointReply
+	7, // 10: logmantle.stream.v1.Stream.ReadCheckpoint:output_type -> logmantle.stream.v1.CheckpointReply
+	6, // [6:11] is the sub-list for method output_type
+	1, // [1:6] is the sub-list for method input_type
 	1, // [1:1] is the sub-list for extension type_name
 	1, // [1:1] is the sub-list for extension extendee
 	0, // [0:1] is the sub-list for field type_name
