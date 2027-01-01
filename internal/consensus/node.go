@@ -67,6 +67,10 @@ type FollowerProgress struct {
 // Diagnostics contains bounded process-local observations only. It never
 // participates in elections, application decisions or durable recovery.
 type Diagnostics struct {
+	TickMS, TickDelayNS uint64
+	PeerRTT             [5]uint64
+	Phases              ElectionPhases
+
 	storage.Lifecycle
 	StagingBytes                                                                        uint64
 	ReceiptEvictions, SnapshotBuildNS, TransferSent, TransferReceived, TransferFailures uint64
@@ -103,6 +107,7 @@ type Event struct {
 // Node is single-owner. The host serializes Tick, Step, client calls and Drain.
 // Ticket channels are receive-only and may be waited on from other goroutines.
 type Node struct {
+	phases ElectionPhases
 	staged *stagedImage
 
 	transfers                  [3]transferState
@@ -283,6 +288,9 @@ func (n *Node) Step(packet Packet) error {
 			return fmt.Errorf("%w: heartbeat commit exceeds local log", ErrPeer)
 		}
 	}
+	if m.Type == raftpb.MsgHeartbeat && m.Term >= basic.Term {
+		n.phases.Heartbeat = time.Now().UnixNano()
+	}
 	if err := n.raw.Step(m); err != nil {
 		return err
 	}
@@ -296,7 +304,7 @@ func (n *Node) Status() Status {
 	usage := n.disk.Usage()
 	first, _ := n.disk.FirstIndex()
 	replicationFirst, _ := n.view.FirstIndex()
-	status := Status{Publication: n.publication, ReplicationFirst: replicationFirst, Diagnostics: Diagnostics{Lifecycle: usage.Lifecycle, ReceiptEvictions: n.stream.evictions, SnapshotBuildNS: n.buildNS}, Written: usage.Written, SnapshotBytes: usage.SnapshotBytes, SnapshotIndex: first - 1, FirstReadableOffset: n.stream.first(), RetainedBytes: uint64(n.stream.bytes),
+	status := Status{Publication: n.publication, ReplicationFirst: replicationFirst, Diagnostics: Diagnostics{Phases: n.phases, Lifecycle: usage.Lifecycle, ReceiptEvictions: n.stream.evictions, SnapshotBuildNS: n.buildNS}, Written: usage.Written, SnapshotBytes: usage.SnapshotBytes, SnapshotIndex: first - 1, FirstReadableOffset: n.stream.first(), RetainedBytes: uint64(n.stream.bytes),
 		MutationCapacity: n.stream.canAppend(MaxStreamPayload) && n.hasMutationCapacity(limits.PayloadBytes+32), ID: basic.ID, Term: basic.Term, Leader: basic.Lead, IsLeader: basic.RaftState == raft.StateLeader && n.stopped == nil,
 		Last: last, StorageBytes: usage.Bytes, StorageSegments: usage.Segments, Commit: hard.Commit, Applied: n.applied, Events: n.stream.high(),
 		Pending: len(n.operations), Stopped: n.stopped != nil,

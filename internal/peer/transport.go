@@ -39,6 +39,8 @@ type route struct {
 }
 
 type Transport struct {
+	rtt [5]atomic.Uint64
+
 	extended                        bool
 	staging                         atomic.Uint64
 	receiving                       atomic.Bool
@@ -204,16 +206,35 @@ func (t *Transport) deliver(ctx context.Context, r *route) {
 		case msg := <-r.queue:
 			call, cancel := context.WithTimeout(ctx, t.timeout)
 			span := trace.StartRegion(call, "peer.send")
+			start := time.Now()
 			_, err := client.Deliver(call, msg)
+			elapsed := time.Since(start)
 			span.End()
 			cancel()
 			if err != nil {
 				t.drop(r)
 			} else {
+				i := 0
+				for _, limit := range [...]time.Duration{time.Millisecond, 5 * time.Millisecond, 10 * time.Millisecond, 25 * time.Millisecond} {
+					if elapsed <= limit {
+						break
+					}
+					i++
+				}
+				t.rtt[i].Add(1)
 				r.state.Store(1)
 			}
 		}
 	}
+}
+
+// RoundTrips counts successful peer admission calls. This is not
+// follower persistence latency. The leader observes that separately.
+func (t *Transport) RoundTrips() (counts [5]uint64) {
+	for i := range counts {
+		counts[i] = t.rtt[i].Load()
+	}
+	return counts
 }
 
 func (t *Transport) Deliver(ctx context.Context, frame *wire.PeerMessage) (*wire.PeerAccepted, error) {

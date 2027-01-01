@@ -11,7 +11,6 @@ import tempfile
 
 audit = runpy.run_path("scripts/audit-trials.py")
 
-
 def plan():
     for mode in ("steady-kill", "turnover-kill"):
         for phase in range(20):
@@ -22,19 +21,21 @@ def plan():
         for workers in ((1, 16) if index % 2 else (16, 1)):
             yield "sustained", workers, 0, index
 
-
 def sha(path):
     with path.open("rb") as src:
         return hashlib.file_digest(src, "sha256").hexdigest()
 
-
-def collect(folder, cell, identity):
+def collect(folder, cell, identity, tick=0):
     mode, workers, phase, index = cell
     name = f"{mode}-{workers}-{phase}-{index}"
+    if tick:
+        name += f"-tick{tick}"
     path = folder / (name + ".json")
     cmd = [str(folder/"driver"), "-binary", str(folder/"voter"),
            "-trial", mode, "-producers", str(workers), "-size", "1024",
            "-phase", str(phase), "-append-batch-size", "8", "-packed-snapshots"]
+    if tick:
+        cmd.extend(["-trial-tick-ms", str(tick)])
     row = dict(id=name, state="running", release_credit=False, **identity)
     print(json.dumps(row), flush=True)
     with path.open("xb") as output:
@@ -47,22 +48,35 @@ def collect(folder, cell, identity):
                    syncs=t["Syncs"], cpu=t["CPUSeconds"])
         if (t["Mode"], t["Producers"], t["Phase"], t["PackedSnapshots"]) != (mode, workers, phase, True):
             raise ValueError("wrong trial")
+        def observation(a, b):
+            d = b["Diagnostics"]
+            if d["TickMS"] != (tick or 100) or b["ID"] != a["ID"]:
+                raise ValueError("runtime mismatch")
+            return dict(tick=d["TickMS"], id=b["ID"], sync=d["SyncBuckets"],
+                        rtt=d["PeerRTT"], tick_late_ms=d["TickDelayNS"]/1e6,
+                        scheduler_ms=d["SchedulerP99NS"]/1e6,
+                        writes={k: b["Written"][k]-v for k, v in a["Written"].items()})
+        row["observations"] = [observation(a, b) for a, b in zip(
+            t["Before"]["Status"], t["After"]["Status"])]
         result = audit["audit"](t)
         ordered = sorted(t["LatencyNS"])
         row.update(metrics=result, failures=audit["gates"](result),
                    latency_ms=[ordered[math.ceil(p*len(ordered))-1]/1e6
                                for p in (.5, .95, .99, 1)])
         if mode.endswith("kill"):
+            successor = next(v for v in t["PostKill"][-1]["Status"] if v["IsLeader"])
+            phases = successor["Diagnostics"]["Phases"]
+            row["phases_ms"] = {k: (v-t["KillUnixNS"])/1e6 if v else None
+                                for k, v in phases.items() if k != "LeaderTerm"}
             row.update(election_ms=t["ElectionNS"]/1e6, commit_ms=t["NewCommitNS"]/1e6,
                        read_ms=t["ReadNS"]/1e6, next_ms=t["NextAppendNS"]/1e6,
-                       probe=t["ProbeOutcome"], delay_ms=t["ProbeDelayNS"]/1e6)
+                       probe=t["ProbeOutcome"].split(":", 1)[0], delay_ms=t["ProbeDelayNS"]/1e6)
         if code == 0:
             row["state"] = "completed"
     except (KeyError, TypeError, ValueError, IndexError) as exc:
         row["error"] = type(exc).__name__
     print(json.dumps(row, allow_nan=False, sort_keys=True), flush=True)
     return row
-
 
 def main():
     with tempfile.TemporaryDirectory() as folder:
@@ -72,6 +86,18 @@ def main():
         identity = dict(source=os.environ["GITHUB_SHA"], binary=sha(root/"voter"),
                         driver=sha(root/"driver"), machine=os.environ["GITHUB_RUN_ID"],
                         durability="synchronous")
+        if sys.argv[1:] == ["--baseline"]:
+            planned = [(mode, 16, phase, 0)
+                       for mode in ("steady-kill", "turnover-kill")
+                       for phase in (0, 6, 11, 19)]
+            planned.append(("sustained", 1, 0, 0))
+            rows = [collect(root, cell, identity) for cell in planned]
+            failed = [r["id"] for r in rows if r["state"] != "completed"
+                      or r["failures"] or r.get("read_ms", 0) > 900]
+            print(json.dumps(dict(diagnostic=True, failures=failed, release_credit=False)))
+            return int(bool(failed))
+        if sys.argv[1:]:
+            raise ValueError("unknown schedule")
         planned = list(plan())
         if len(set(planned)) != 55:
             raise ValueError("invalid schedule")
@@ -85,7 +111,6 @@ def main():
         result = audit["series"](trials)
         print(json.dumps(result, allow_nan=False, sort_keys=True), flush=True)
         return int(bool(result["failures"]))
-
 
 if __name__ == "__main__":
     sys.exit(main())

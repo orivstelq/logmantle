@@ -84,6 +84,8 @@ type accepted struct {
 }
 
 type Host struct {
+	tickMS, tickDelayNS uint64
+
 	cluster         string
 	appendBatchSize int
 	closing         chan struct{}
@@ -144,7 +146,7 @@ func StartLogged(ctx context.Context, cfg config.Config, events *slog.Logger) (*
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	h := &Host{cluster: cfg.ClusterID,
+	h := &Host{cluster: cfg.ClusterID, tickMS: uint64(r.TickMS),
 		appendBatchSize: *r.AppendBatchSize,
 		inbox:           make(chan request, limits.Operations), done: make(chan struct{}),
 		cancel: cancel, transport: transport, closing: make(chan struct{}), metrics: metrics, log: events, streamEnabled: stream != nil,
@@ -211,7 +213,8 @@ func (h *Host) run(ctx context.Context, n *consensus.Node, interval time.Duratio
 			return failure
 		case failure := <-operatorFailure:
 			return failure
-		case <-tick.C:
+		case scheduled := <-tick.C:
+			h.tickDelayNS = max(h.tickDelayNS, uint64(max(0, time.Since(scheduled))))
 			stats := h.transport.Stats()
 			for id := uint64(1); id <= 3; id++ {
 				if h.transport.Unreachable(id) {
@@ -352,6 +355,7 @@ func (h *Host) admit(n *consensus.Node, req request, start time.Time, clients ma
 
 func (h *Host) publish(n *consensus.Node) {
 	v := n.Status()
+	v.Diagnostics.TickMS, v.Diagnostics.TickDelayNS = h.tickMS, h.tickDelayNS
 	h.lastTurn.Store(time.Now().UnixNano())
 	if prev := h.view.Load(); prev != nil {
 		v.PeakPending = max(prev.PeakPending, uint64(v.Pending))
@@ -366,6 +370,7 @@ func (h *Host) Status() consensus.Status {
 	v := *h.view.Load()
 	v.Installing = h.transport != nil && h.transport.Installing()
 	if h.transport != nil {
+		v.Diagnostics.PeerRTT = h.transport.RoundTrips()
 		v.Diagnostics.StagingBytes = h.transport.StagingBytes()
 		v.Written.Snapshot += v.Diagnostics.StagingBytes
 		v.Diagnostics.TransferSent, v.Diagnostics.TransferReceived, v.Diagnostics.TransferFailures = h.transport.TransferStats()

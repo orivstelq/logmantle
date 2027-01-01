@@ -101,6 +101,7 @@ func (n *Node) handleReady(batch raft.Ready) error {
 			return err
 		}
 	}
+	n.noteElection(batch)
 	for _, message := range batch.Messages {
 		if message.Type == raftpb.MsgSnap {
 			if message.Snapshot == nil || !n.options.V2 || !voter(message.To) {

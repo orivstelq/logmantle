@@ -22,6 +22,7 @@ import (
 )
 
 var (
+	trialTick     = flag.Int("trial-tick-ms", 0, "Runtime tick on each voter, zero for production default")
 	extendedTrial = flag.Bool("extended-window", false, "Require LMS3 packed storage and 64 or 128 MiB retention")
 	packedTrial   = flag.Bool("packed-snapshots", false, "Use fresh packed snapshot storage on all three voters")
 	listenerSlots = flag.Int("listener-slots", 8, "Short diagnostics only: client connection ceiling (8 or 16)")
@@ -48,6 +49,7 @@ type failure struct {
 
 // No event data, credentials, addresses or storage paths enter the result.
 type trialResult struct {
+	KillUnixNS           int64
 	PackedSnapshots      bool
 	SamplePIDs           [][3]int
 	SampleFailures       []int64
@@ -257,6 +259,7 @@ func (g *trialGroup) kill(t *trialResult) error {
 	time.Sleep(time.Duration((t.Phase*7)%83) * time.Millisecond)
 	t.ProbeDelayNS = time.Since(sendTime).Nanoseconds()
 	start := time.Now()
+	t.KillUnixNS = start.UnixNano()
 	if err := g.nodes[killed].cmd.Process.Kill(); err != nil {
 		return err
 	}

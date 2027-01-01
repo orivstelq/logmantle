@@ -37,6 +37,7 @@ var magicPacked = []byte{'L', 'M', 'M', '3', 0, 3}
 var magicV2 = []byte{'L', 'M', 'M', '2', 0, 2}
 
 type manifest struct {
+	dense                       bool
 	v2, packed, extended        bool
 	base, baseTerm, snapshotGen uint64
 	digest                      [32]byte
@@ -55,6 +56,13 @@ func (m manifest) last() uint64 {
 }
 
 func (m manifest) encode() []byte {
+	if m.dense {
+		return m.encodeDense()
+	}
+	return m.fixed()
+}
+
+func (m manifest) fixed() []byte {
 	header, magic := manifestHeader, manifestMagic
 	if m.v2 {
 		header, magic = v2Header, magicV2
@@ -94,6 +102,13 @@ func (m manifest) encode() []byte {
 }
 
 func decodeManifest(buf []byte) (manifest, error) {
+	if len(buf) >= 6 && (bytes.Equal(buf[:6], densePacked) || bytes.Equal(buf[:6], denseExtended)) {
+		return decodeDense(buf)
+	}
+	return decodeFixed(buf)
+}
+
+func decodeFixed(buf []byte) (manifest, error) {
 	var m manifest
 	header := manifestHeader
 	if len(buf) >= v2Header+4 && (bytes.Equal(buf[:6], magicV2) || bytes.Equal(buf[:6], magicPacked) || bytes.Equal(buf[:6], magicExtended)) {

@@ -121,7 +121,7 @@ func open(dir string, options Options, existing bool) (*Store, error) {
 		if len(files) != 0 && (len(files) != 1 || files[0].Name() != stageName) {
 			return nil, fmt.Errorf("%w: manifest missing from nonempty directory", ErrCorrupt)
 		}
-		m = manifest{v2: options.V2, packed: options.Packed, extended: options.Extended, identity: options.Identity, generation: 1, segmentBytes: options.SegmentBytes}
+		m = manifest{v2: options.V2, packed: options.Packed, dense: options.Packed, extended: options.Extended, identity: options.Identity, generation: 1, segmentBytes: options.SegmentBytes}
 		if m.segmentBytes == 0 {
 			m.segmentBytes = limits.SegmentBytes
 		}
