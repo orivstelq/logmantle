@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"runtime"
 	"time"
 
 	"github.com/orivstelq/logmantle/internal/rpcbound"
@@ -77,7 +78,11 @@ func (s *operatorServer) start(h *Host) {
 	mux.HandleFunc("GET /read-readyz", ready)
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(h.Status())
+		v := h.Status()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		v.GCPauseNS = m.PauseTotalNs
+		json.NewEncoder(w).Encode(v)
 	})
 	// Only the configured loopback authority may make these observations.
 	host := s.listener.Addr().String()

@@ -131,7 +131,7 @@ func (s *streamServer) Append(ctx context.Context, req *wire.AppendRequest) (*wi
 		return nil, err
 	}
 	started := time.Now()
-	r, err := s.host.do(ctx, appendRequest, func(n *consensus.Node, deadline uint64) (consensus.Ticket, error) {
+	r, err := s.host.doSized(ctx, appendRequest, len(req.Payload)+256, func(n *consensus.Node, deadline uint64) (consensus.Ticket, error) {
 		return n.Produce(actor, req.Producer, req.Sequence, req.Payload, deadline)
 	})
 	s.host.metrics.observe("append", true, started, r, err)

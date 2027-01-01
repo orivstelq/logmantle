@@ -83,7 +83,10 @@ func (m *nodeMetrics) attach(h *Host) {
 		{"raft_applied_index", "Local applied Raft index.", func(s consensus.Status) float64 { return float64(s.Applied) }},
 		{"event_high_water", "Highest applied logical event offset.", func(s consensus.Status) float64 { return float64(s.Events) }},
 		{"pending_operations", "Tracked consensus operations.", func(s consensus.Status) float64 { return float64(s.Pending) }},
-		{"storage_live_bytes", "Bytes referenced by the active storage manifest.", func(s consensus.Status) float64 { return float64(s.StorageBytes) }},
+		{"first_readable_offset", "First retained offset, or high water plus one.", func(s consensus.Status) float64 { return float64(s.FirstReadableOffset) }},
+		{"storage_snapshot_index", "Last durable snapshot index.", func(s consensus.Status) float64 { return float64(s.SnapshotIndex) }},
+		{"storage_snapshot_bytes", "Bytes in the published recovery image.", func(s consensus.Status) float64 { return float64(s.SnapshotBytes) }},
+		{"storage_live_bytes", "WAL bytes referenced by the active storage manifest.", func(s consensus.Status) float64 { return float64(s.StorageBytes) }},
 		{"storage_segments", "Segments referenced by the active storage manifest.", func(s consensus.Status) float64 { return float64(s.StorageSegments) }},
 		{"storage_utilization_ratio", "Maximum utilization across hard byte, entry and segment limits.", func(s consensus.Status) float64 {
 			return max(float64(s.Last-s.SnapshotIndex)/limits.Entries, float64(s.StorageBytes)/limits.StorageBytes, float64(s.StorageSegments)/limits.Segments)

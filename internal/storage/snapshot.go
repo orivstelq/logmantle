@@ -129,6 +129,7 @@ func (s *Store) replace(snap raftpb.Snapshot, entries []raftpb.Entry, hard raftp
 		old = append(old, seg.name())
 	}
 	s.m, s.locations = next, refs
+	s.snapshotBytes = len(snap.Data)
 	if err := s.removeFiles(old); err != nil {
 		return s.fail(err)
 	}

@@ -69,6 +69,7 @@ const (
 )
 
 type request struct {
+	size  int
 	ctx   context.Context
 	run   action
 	reply chan accepted
@@ -270,12 +271,17 @@ func (h *Host) drain(n *consensus.Node) error {
 // Only the owner receives from inbox. Snapshot the queued prefix before
 // admission so new arrivals cannot extend the turn or delay a lone append.
 func (h *Host) admitBatch(ctx context.Context, n *consensus.Node, req request, start time.Time, clients map[uint64]context.Context) error {
+	// Count the encoded command allowance as well as the payload.
+	// A request crossing the byte budget starts a new Ready group in
+	// this same bounded turn, so FIFO order survives without requeueing.
 	remaining := min(len(h.inbox), h.appendBatchSize-1)
+	used := req.size
 	h.admit(n, req, start, clients)
 	for req.kind == appendRequest && remaining > 0 && ctx.Err() == nil {
 		req = <-h.inbox
 		remaining--
-		if req.kind != appendRequest {
+		if req.kind != appendRequest || used+req.size > limits.MessageBytes {
+			used = 0
 			// Finish the append Ready before issuing a read barrier or
 			// checkpoint. Requeueing this request would break FIFO order.
 			if err := h.drain(n); err != nil {
@@ -285,6 +291,7 @@ func (h *Host) admitBatch(ctx context.Context, n *consensus.Node, req request, s
 				return nil
 			}
 		}
+		used += req.size
 		h.admit(n, req, start, clients)
 	}
 	return nil
@@ -313,6 +320,9 @@ func (h *Host) admit(n *consensus.Node, req request, start time.Time, clients ma
 func (h *Host) publish(n *consensus.Node) {
 	v := n.Status()
 	h.lastTurn.Store(time.Now().UnixNano())
+	if prev := h.view.Load(); prev != nil {
+		v.PeakPending = max(prev.PeakPending, uint64(v.Pending))
+	}
 	old := h.view.Swap(&v)
 	if old != nil && !v.Stopped && (old.Term != v.Term || old.Leader != v.Leader || old.IsLeader != v.IsLeader) {
 		h.log.Info("leadership_changed", "node", v.ID, "term", v.Term, "leader", v.Leader, "is_leader", v.IsLeader)
@@ -333,7 +343,7 @@ func (h *Host) Wait() error {
 }
 
 func (h *Host) Append(ctx context.Context, payload string) (consensus.Result, error) {
-	return h.do(ctx, appendRequest, func(n *consensus.Node, deadline uint64) (consensus.Ticket, error) {
+	return h.doSized(ctx, appendRequest, len(payload)+24, func(n *consensus.Node, deadline uint64) (consensus.Ticket, error) {
 		return n.Append(payload, deadline)
 	})
 }
@@ -345,12 +355,15 @@ func (h *Host) Read(ctx context.Context, offset uint64) (consensus.Result, error
 }
 
 func (h *Host) do(ctx context.Context, kind requestKind, run action) (consensus.Result, error) {
+	return h.doSized(ctx, kind, 0, run)
+}
+func (h *Host) doSized(ctx context.Context, kind requestKind, size int, run action) (consensus.Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, OperationTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return consensus.Result{}, err
 	}
-	req := request{ctx: ctx, run: run, kind: kind, reply: make(chan accepted, 1)}
+	req := request{size: size, ctx: ctx, run: run, kind: kind, reply: make(chan accepted, 1)}
 	select {
 	case <-h.closing:
 		return consensus.Result{}, consensus.ErrStopped

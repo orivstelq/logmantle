@@ -177,7 +177,7 @@ func (s *Store) rotate(count, used, frame int) bool {
 	if used+frame > s.m.segmentBytes {
 		return true
 	}
-	if s.m.segmentBytes != limits.SegmentBytes {
+	if s.m.v2 || s.m.segmentBytes != limits.SegmentBytes {
 		return false
 	}
 	return used >= 80<<10 || count <= 32 && used >= 8<<10
@@ -268,6 +268,7 @@ func (s *Store) extend(w segmentWrite) error {
 	if err == nil {
 		var n int
 		n, err = f.Write(w.data)
+		s.written.WAL += uint64(n)
 		if err == nil && n != len(w.data) {
 			err = io.ErrShortWrite
 		}

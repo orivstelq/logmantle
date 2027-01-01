@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-const MaxAppendBatchSize = 8
+const MaxAppendBatchSize = 64
 
 // Runtime configures the process without changing its persisted identity.
 type Runtime struct {

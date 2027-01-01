@@ -25,9 +25,11 @@ func (s *Store) recover(m manifest, files []fs.DirEntry, trimTail bool) (Report,
 	}
 	s.m = m
 	if m.base > 0 {
-		if _, err := s.snapshot(); err != nil {
+		snap, err := s.snapshot()
+		if err != nil {
 			return report, err
 		}
+		s.snapshotBytes = len(snap.Data)
 		referenced[snapshotName(m.snapshotGen)] = true
 	}
 	var debris []string

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -42,13 +43,15 @@ type location struct {
 // Store serializes mutation, and permits concurrent readers. One Store may
 // own a directory at a time. A failed store must be reopened before reuse.
 type Store struct {
-	mu          sync.RWMutex
-	fs          FS
-	dir         string
-	m           manifest
-	locations   []location
-	failed      error
-	observeSync func(time.Duration)
+	written       WriteStats
+	snapshotBytes int
+	mu            sync.RWMutex
+	fs            FS
+	dir           string
+	m             manifest
+	locations     []location
+	failed        error
+	observeSync   func(time.Duration)
 }
 
 type Report struct {
@@ -269,10 +272,30 @@ func (s *Store) Entries(lo, hi, maxBytes uint64) ([]raftpb.Entry, error) {
 	}
 	entries := make([]raftpb.Entry, 0, min(hi-lo, 32))
 	var total uint64
+	// The manifest owns the extent. Recovery can visit tens of thousands
+	// of records. Read each referenced segment once per contiguous range.
+	var data []byte
+	current := -1
 	for i := lo; i < hi; i++ {
-		e, err := s.readEntry(i)
+		loc := s.locations[i-s.m.base-1]
+		if loc.segment != current {
+			current = loc.segment
+			ref := s.m.segments[current]
+			var err error
+			data, err = s.readFile(ref.name(), s.m.segmentBytes)
+			if err != nil {
+				return nil, err
+			}
+			if len(data) < ref.size {
+				return nil, ErrCorrupt
+			}
+		}
+		e, sz, err := decodeRecord(data[loc.offset : loc.offset+loc.size : loc.offset+loc.size])
 		if err != nil {
 			return nil, err
+		}
+		if sz != loc.size || e.Index != i || e.Term != loc.term {
+			return nil, ErrCorrupt
 		}
 		total += uint64(e.Size())
 		if len(entries) != 0 && total > maxBytes {
@@ -322,6 +345,14 @@ func (s *Store) writeNew(name string, data []byte) error {
 		return fmt.Errorf("create %s: %w", name, err)
 	}
 	n, writeErr := f.Write(data)
+	switch {
+	case name == stageName:
+		s.written.Manifest += uint64(n)
+	case strings.HasPrefix(name, "snap-"):
+		s.written.Snapshot += uint64(n)
+	default:
+		s.written.WAL += uint64(n)
+	}
 	if n != len(data) && writeErr == nil {
 		writeErr = io.ErrShortWrite
 	}
@@ -364,7 +395,12 @@ func (s *Store) removeFiles(names []string) error {
 	return s.syncDirectory(s.dir)
 }
 
+// WriteStats counts bytes accepted by Write since open. Filesystem
+// metadata, journaling and device-level amplification are excluded.
+type WriteStats struct{ WAL, Manifest, Snapshot uint64 }
 type Usage struct {
+	Written         WriteStats
+	SnapshotBytes   int
 	Bytes, Segments int
 	Entries         uint64
 }
@@ -372,7 +408,7 @@ type Usage struct {
 func (s *Store) Usage() Usage {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	u := Usage{Segments: len(s.m.segments), Entries: s.m.last() - s.m.base}
+	u := Usage{Written: s.written, SnapshotBytes: s.snapshotBytes, Segments: len(s.m.segments), Entries: s.m.last() - s.m.base}
 	for _, segment := range s.m.segments {
 		u.Bytes += segment.size
 	}

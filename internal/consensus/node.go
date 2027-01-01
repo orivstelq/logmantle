@@ -63,8 +63,11 @@ type FollowerProgress struct {
 }
 
 type Status struct {
-	Installing                                        bool   `json:",omitempty"`
-	SnapshotIndex, FirstReadableOffset, RetainedBytes uint64 `json:",omitempty"`
+	PeakPending, GCPauseNS                            uint64             `json:",omitempty"`
+	Written                                           storage.WriteStats `json:",omitzero"`
+	SnapshotBytes                                     int                `json:",omitempty"`
+	Installing                                        bool               `json:",omitempty"`
+	SnapshotIndex, FirstReadableOffset, RetainedBytes uint64             `json:",omitempty"`
 	MutationCapacity                                  bool
 	StorageBytes, StorageSegments                     int
 	ID, Term, Leader                                  uint64
@@ -236,7 +239,7 @@ func (n *Node) Status() Status {
 	last, _ := n.disk.LastIndex()
 	usage := n.disk.Usage()
 	first, _ := n.disk.FirstIndex()
-	status := Status{SnapshotIndex: first - 1, FirstReadableOffset: n.stream.first(), RetainedBytes: uint64(n.stream.bytes),
+	status := Status{Written: usage.Written, SnapshotBytes: usage.SnapshotBytes, SnapshotIndex: first - 1, FirstReadableOffset: n.stream.first(), RetainedBytes: uint64(n.stream.bytes),
 		MutationCapacity: n.stream.canAppend(MaxStreamPayload) && n.hasMutationCapacity(limits.PayloadBytes+32), ID: basic.ID, Term: basic.Term, Leader: basic.Lead, IsLeader: basic.RaftState == raft.StateLeader && n.stopped == nil,
 		Last: last, StorageBytes: usage.Bytes, StorageSegments: usage.Segments, Commit: hard.Commit, Applied: n.applied, Events: n.stream.high(),
 		Pending: len(n.operations), Stopped: n.stopped != nil,
