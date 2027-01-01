@@ -5,20 +5,44 @@ on:
     branches: [release/v2.0.0]
 permissions:
   contents: read
+defaults:
+  run:
+    shell: python3 -B scripts/hosted_guard.py {0}
+env:
+  GOMAXPROCS: "3"
+  PYTHONDONTWRITEBYTECODE: "1"
+concurrency:
+  group: ${{ github.workflow }}-${{ github.sha }}-${{ github.run_id }}
+  cancel-in-progress: false
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v5
+      - name: Admit checkout and pinned toolchain
+        shell: bash
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          echo "$ImageOS $ImageVersion"
+          uname -sm
+          python3 -B -c 'import os,shutil; paths=[".",os.environ["RUNNER_TEMP"],os.environ["RUNNER_TOOL_CACHE"]]; free=[shutil.disk_usage(p).free for p in paths]; print(free); raise SystemExit(int(min(free)<10000000000))'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
           go-version-file: go.mod
           cache: false
-      - run: python3 -B scripts/test_qualification_guard.py -v
+      - name: Verify recovered source and exercise affected packages
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 68197b2c5277921aaa382535d148427dc5b24163^{tree})" = 7d9836bbf213ffa3e9f2d15e1b3e0e85da1510d8
+          git merge-base --is-ancestor 68197b2c5277921aaa382535d148427dc5b24163 HEAD
+          git diff --check 7c295295afe858b8a055312749c9f6f1b6fbb031 HEAD
+          git diff --shortstat 7c295295afe858b8a055312749c9f6f1b6fbb031 68197b2c5277921aaa382535d148427dc5b24163
+          python3 -B scripts/test_qualification_guard.py -v
+          go test -count=1 ./internal/consensus ./tools/benchmark
       - run: npm install --prefix bin/browser --no-fund --ignore-scripts playwright@1.66.1 axe-core@4.14.1
       - name: Test the selected native revision
         run: |
