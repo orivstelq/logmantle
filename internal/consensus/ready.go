@@ -64,7 +64,11 @@ func (n *Node) handleReady(batch raft.Ready) error {
 		if err = n.disk.Install(batch.Snapshot, batch.Entries, batch.HardState); err != nil {
 			return fmt.Errorf("install snapshot: %w", err)
 		}
-		if err = n.view.ApplySnapshot(batch.Snapshot); err != nil {
+		published := batch.Snapshot
+		if n.options.Packed {
+			published.Data = nil
+		}
+		if err = n.view.ApplySnapshot(published); err != nil {
 			return err
 		}
 		if err = n.view.publish(batch.Entries, batch.HardState); err != nil {
@@ -72,6 +76,7 @@ func (n *Node) handleReady(batch raft.Ready) error {
 		}
 		state.evictions = n.stream.evictions
 		n.stream, n.applied = state, batch.Snapshot.Metadata.Index
+		n.movePayloads(n.applied)
 		if err = n.boundary(AfterPersist); err != nil {
 			return err
 		}
@@ -90,6 +95,20 @@ func (n *Node) handleReady(batch raft.Ready) error {
 		if message.Type == raftpb.MsgSnap {
 			if message.Snapshot == nil || !n.options.V2 || !voter(message.To) {
 				return ErrSnapshot
+			}
+			if n.options.Packed {
+				// Resolve metadata outside RawNode, after dependent persistence.
+				// Hand the transport owned portable bytes, never local paths.
+				snap, err := n.disk.Snapshot()
+				if err != nil {
+					return err
+				}
+				meta := message.Snapshot.Metadata
+				if meta.Index != snap.Metadata.Index || meta.Term != snap.Metadata.Term ||
+					meta.ConfState.Equivalent(snap.Metadata.ConfState) != nil {
+					return ErrSnapshot
+				}
+				message.Snapshot = &snap
 			}
 		} else if message.Snapshot != nil || message.Size() > limits.MessageBytes || !voter(message.To) {
 			return errors.New("outbound message exceeds Raft bounds")
@@ -127,7 +146,7 @@ func (n *Node) handleReady(batch raft.Ready) error {
 		}
 	}
 	n.resolve()
-	return nil
+	return n.health()
 }
 
 func (n *Node) boundary(phase Phase) error {

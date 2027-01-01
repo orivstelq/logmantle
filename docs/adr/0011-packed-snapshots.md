@@ -47,3 +47,29 @@ index of validated record boundaries and bounds on sparse ranges.
 Measure both before selecting a release format. This experiment still
 materializes the portable image in memory and retains the 32 MiB limit.
 It does not qualify larger windows, streaming restore or memory usage.
+
+## First hosted comparison
+
+[Linux job 164462364351](https://github.com/orivstelq/logmantle/actions/runs/53110255335/job/164462364351)
+ran the two formats on the same VM at f801a6a. All six trials completed
+5,120 appends of 16 KiB, 64 workers, cap 64. No voter installed an image.
+The job failed the memory target. The numbers are diagnostic.
+
+| MiB retained | Inline max writes | Packed max writes | Inline peak MiB | Packed peak MiB |
+| --- | ---: | ---: | ---: | ---: |
+| 8 | 2.179 | 2.175 | 305.71 | 303.16 |
+| 16 | 3.345 | 2.280 | 431.59 | 431.89 |
+| 32 | 4.806 | 2.300 | 723.90 | 708.08 |
+
+At 32 MiB the highest-write inline voter accepted 89,234,803 WAL bytes,
+313,671,145 image bytes and 263,816 manifest bytes. The highest-write
+packed voter accepted 91,636,779 WAL bytes, 100,728,004 image bytes
+and 542,824 manifest bytes. This comparison excludes device-level writes.
+
+The next experiment drops published strings from the stream and keeps
+an index of exact ranges. A single verified part is cached per voter.
+The Raft view stores metadata. A selected outbound snapshot resolves
+to owned bytes in the Ready handler after persistence. Fetch, backup
+and compaction copy from the pinned current generation. A range failure
+stops the voter. The portable image still allocates during capture and
+transfer. These measurements predate the range cache.

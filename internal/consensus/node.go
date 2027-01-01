@@ -141,6 +141,29 @@ func Open(dir string, opts Options) (*Node, error) {
 			return nil, err
 		}
 		n.applied = snap.Metadata.Index
+		n.movePayloads(n.applied)
+		if opts.Packed {
+			// Rebuild the metadata-only view before constructing RawNode.
+			last, err := view.LastIndex()
+			if err != nil {
+				return nil, err
+			}
+			var suffix []raftpb.Entry
+			if last > n.applied {
+				suffix, err = view.Entries(n.applied+1, last+1, math.MaxUint64)
+				if err != nil {
+					return nil, err
+				}
+			}
+			snap.Data = nil
+			view.MemoryStorage = raft.NewMemoryStorage()
+			if err := view.ApplySnapshot(snap); err != nil {
+				return nil, err
+			}
+			if err := view.publish(suffix, disk.HardState()); err != nil {
+				return nil, err
+			}
+		}
 	}
 	for _, e := range committed {
 		if err := n.apply(e, false); err != nil {
@@ -285,7 +308,16 @@ func (n *Node) AppliedEvent(offset uint64) (Event, bool) {
 	if offset < n.stream.first() || offset > n.stream.high() {
 		return Event{}, false
 	}
-	return n.stream.events[offset-n.stream.first()], true
+	event := n.stream.events[offset-n.stream.first()]
+	if n.stream.backing != nil {
+		payload, err := n.stream.payload(event)
+		if err != nil {
+			n.stop(err)
+			return Event{}, false
+		}
+		event.Payload = string(payload)
+	}
+	return event, true
 }
 
 // Stop ends admission and resolves accepted operations with unknown outcomes.

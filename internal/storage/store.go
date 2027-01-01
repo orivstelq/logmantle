@@ -47,6 +47,8 @@ type location struct {
 // own a directory at a time. A failed store must be reopened before reuse.
 type Store struct {
 	parts         []partRef
+	cached        partRef
+	cache         []byte
 	written       WriteStats
 	snapshotBytes int
 	mu            sync.RWMutex

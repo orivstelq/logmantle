@@ -14,7 +14,16 @@ import (
 )
 
 func TestOfflineAcrossCompactions(t *testing.T) {
-	c := &testNetwork{snapshotEntries: 5}
+	offlineAcrossCompactions(t, false)
+}
+
+func TestPackedOfflineAcrossCompactions(t *testing.T) {
+	offlineAcrossCompactions(t, true)
+}
+
+func offlineAcrossCompactions(t *testing.T, packed bool) {
+	t.Helper()
+	c := &testNetwork{snapshotEntries: 5, packed: packed}
 	for id := uint64(1); id <= 3; id++ {
 		c.disks[id] = faultfs.New()
 		c.restart(t, id)
@@ -80,7 +89,19 @@ func TestOfflineAcrossCompactions(t *testing.T) {
 	if c.nodes[3].Status().SnapshotIndex < base {
 		t.Fatal(c.nodes[3].Status())
 	}
-	snap, _ := n.view.Snapshot()
+	snap, err := n.disk.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if packed {
+		meta, err := n.view.Snapshot()
+		if err != nil || len(meta.Data) != 0 || meta.Metadata.Index != snap.Metadata.Index {
+			t.Fatal("retained portable image in replication view", err)
+		}
+		if n.stream.backing == nil || n.stream.backing.index != snap.Metadata.Index {
+			t.Fatal("missing payload index")
+		}
+	}
 	for id := uint64(1); id <= 3; id++ {
 		c.nodes[id].Stop()
 		c.disks[id].PowerLoss()
@@ -98,6 +119,18 @@ func TestOfflineAcrossCompactions(t *testing.T) {
 	}
 	c.elect(t, 3)
 	n = c.nodes[3]
+	page := finish(n.Fetch(34, 3, 1024, 1000))
+	if page.Err != nil || len(page.Page.Events) != 3 || string(page.Page.Events[0].Payload) != "32" || string(page.Page.Events[2].Payload) != "34" {
+		t.Fatal("wrong retained range after restart", page.Err)
+	}
+	backup := finish(n.Backup(1000))
+	if backup.Err != nil {
+		t.Fatal(backup.Err)
+	}
+	cut, err := decodeState(backup.Image)
+	if err != nil || len(cut.state.events) != 3 || cut.state.events[1].Payload != "33" {
+		t.Fatal("backup lost retained event", err)
+	}
 	if r := finish(n.LookupReceipt("client", "p", 1, []byte{0, 255}, 1000)); r.Offset != 1 {
 		t.Fatal(r)
 	}

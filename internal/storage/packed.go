@@ -144,3 +144,45 @@ func (s *Store) pack(m manifest, data []byte, parts []SnapshotPart) ([]byte, []p
 	}
 	return desc, refs, nil
 }
+
+// ReadPacked copies bytes from exactly one published generation into
+// caller-owned memory. The store lock excludes publication and retirement.
+// Keep one verified part, never a pointer into a caller's image.
+func (s *Store) ReadPacked(index uint64, offset int, dst []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failed != nil {
+		return s.failed
+	}
+	if !s.m.packed || index == 0 || s.m.base != index || offset < 0 ||
+		offset > s.snapshotBytes || len(dst) > s.snapshotBytes-offset {
+		return ErrRange
+	}
+	for _, part := range s.parts {
+		if len(dst) == 0 {
+			break
+		}
+		if offset >= part.size {
+			offset -= part.size
+			continue
+		}
+		if s.cached != part {
+			s.cached = partRef{}
+			if cap(s.cache) < part.size {
+				s.cache = make([]byte, part.size)
+			}
+			s.cache = s.cache[:part.size]
+			if err := part.read(s, s.cache); err != nil {
+				return s.fail(err)
+			}
+			s.cached = part
+		}
+		n := copy(dst, s.cache[offset:])
+		dst = dst[n:]
+		offset = 0
+	}
+	if len(dst) != 0 {
+		return s.fail(ErrCorrupt)
+	}
+	return nil
+}

@@ -30,6 +30,16 @@ func ordered[V any](m map[streamKey]V) []streamKey {
 // encodeState is deterministic. Encode raw strings as lengths and bytes so
 // arbitrary event data survives without JSON conversions or decompression.
 func (s *streamState) encodeState(cluster string, index, term uint64) raftpb.Snapshot {
+	snap, err := s.encodePortable(cluster, index, term)
+	if err != nil {
+		// Offline replay has no backing files. A storage error is possible
+		// only for the live path, which calls encodePortable directly.
+		return raftpb.Snapshot{}
+	}
+	return snap
+}
+
+func (s *streamState) encodePortable(cluster string, index, term uint64) (raftpb.Snapshot, error) {
 	data := make([]byte, 0, 256+s.bytes+16*len(s.events)+200*len(s.producers)+144*len(s.checkpoints))
 	data = append(data, stateMagic...)
 	put := func(n uint64) { data = binary.BigEndian.AppendUint64(data, n) }
@@ -46,6 +56,17 @@ func (s *streamState) encodeState(cluster string, index, term uint64) raftpb.Sna
 	put(s.maxBytes)
 	for _, e := range s.events {
 		put(e.Index)
+		if b := s.backing; b != nil {
+			if loc, ok := b.locations[e.Index]; ok {
+				put(uint64(loc.size))
+				start := len(data)
+				data = append(data, make([]byte, loc.size)...)
+				if err := b.disk.ReadPacked(b.index, loc.start, data[start:]); err != nil {
+					return raftpb.Snapshot{}, err
+				}
+				continue
+			}
+		}
 		str(e.Payload)
 	}
 	put(uint64(len(s.producers)))
@@ -65,7 +86,7 @@ func (s *streamState) encodeState(cluster string, index, term uint64) raftpb.Sna
 		put(s.checkpoints[k])
 	}
 	sum := sha256.Sum256(data)
-	return raftpb.Snapshot{Data: append(data, sum[:]...), Metadata: raftpb.SnapshotMetadata{Index: index, Term: term, ConfState: fixedVoters()}}
+	return raftpb.Snapshot{Data: append(data, sum[:]...), Metadata: raftpb.SnapshotMetadata{Index: index, Term: term, ConfState: fixedVoters()}}, nil
 }
 
 type image struct {
@@ -183,7 +204,7 @@ func (n *Node) capture() (raftpb.Snapshot, error) {
 	if err != nil {
 		return raftpb.Snapshot{}, err
 	}
-	return n.stream.encodeState(n.options.Identity.ClusterID, n.applied, term), nil
+	return n.stream.encodePortable(n.options.Identity.ClusterID, n.applied, term)
 }
 
 func (n *Node) maybeCompact() error {
@@ -212,6 +233,10 @@ func (n *Node) maybeCompact() error {
 	}
 	// Durable publication precedes exposing the snapshot to Raft and
 	// discarding a single entry of the previously published memory view.
+	if n.options.Packed {
+		n.movePayloads(n.applied)
+		snap.Data = nil
+	}
 	if _, err = n.view.CreateSnapshot(n.applied, &snap.Metadata.ConfState, snap.Data); err != nil {
 		return err
 	}
@@ -321,11 +346,11 @@ func OfflineImage(cluster string, snap raftpb.Snapshot, entries []raftpb.Entry) 
 // changes the first range without shifting every subsequent group.
 func (s *streamState) snapshotParts(cluster string, total int) []storage.SnapshotPart {
 	// The LMS2 prefix contains the cluster length and nine uint64 fields.
-	end := len(stateMagic) + 8 + len(cluster) + 9*8
+	end := imageHeader(cluster)
 	parts := []storage.SnapshotPart{{Key: 0, End: end}}
 	start := s.first()
 	for i, e := range s.events {
-		end += 16 + len(e.Payload)
+		end += 16 + s.payloadSize(e)
 		offset := s.first() + uint64(i)
 		if offset%64 == 0 || i+1 == len(s.events) {
 			parts = append(parts, storage.SnapshotPart{Key: start, End: end})

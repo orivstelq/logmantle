@@ -64,6 +64,7 @@ func (n *Node) LookupReceipt(actor, producer string, seq uint64, payload []byte,
 }
 
 type streamState struct {
+	backing                      *payloadIndex
 	evictions                    uint64
 	expired, maxEvents, maxBytes uint64
 	bytes                        int
@@ -157,13 +158,16 @@ func (s *streamState) canAppend(size int) bool {
 		return true
 	}
 	if s.maxEvents != 0 && uint64(count) > s.maxEvents && len(s.events) > 0 {
-		return total-len(s.events[0].Payload) <= limits.StorageBytes
+		return total-s.payloadSize(s.events[0]) <= limits.StorageBytes
 	}
 	return false
 }
 func (s *streamState) trim() {
 	for s.overPolicy() {
-		s.bytes -= len(s.events[0].Payload)
+		s.bytes -= s.payloadSize(s.events[0])
+		if s.backing != nil {
+			delete(s.backing.locations, s.events[0].Index)
+		}
 		s.events[0] = Event{}
 		s.events = s.events[1:]
 		s.expired++
@@ -342,7 +346,12 @@ func (n *Node) fetchApplied(offset uint64, count, byteLimit int) Result {
 	reply := &wire.FetchReply{FirstReadableOffset: first, HighWater: high, NextOffset: offset}
 	eventBytes := 0
 	for i := offset; i <= high && len(reply.Events) < count; i++ {
-		e := &wire.Event{Offset: i, Payload: []byte(n.stream.events[i-first].Payload)}
+		event := n.stream.events[i-first]
+		payload, err := n.stream.payload(event)
+		if err != nil {
+			return Result{Err: err}
+		}
+		e := &wire.Event{Offset: i, Payload: payload}
 		nextBytes := eventBytes + protowire.SizeTag(1) + protowire.SizeBytes(proto.Size(e))
 		header := &wire.FetchReply{FirstReadableOffset: first, HighWater: high, NextOffset: i + 1}
 		if nextBytes+proto.Size(header) > byteLimit {

@@ -144,3 +144,36 @@ func TestPackedPublicationInterruptions(t *testing.T) {
 		}
 	}
 }
+
+func TestPackedRangeBoundaries(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "voter")
+	s, _, next, parts := startPacked(t, dir, nil)
+	old, err := s.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, start := range []int{0, 7, 16, 8172, 8192} {
+		got := make([]byte, len(old.Data)-start)
+		if err := s.ReadPacked(3, start, got); err != nil || !bytes.Equal(got, old.Data[start:]) {
+			t.Fatal(start, err)
+		}
+		clear(got)
+	}
+	if err := s.CompactParts(next, parts); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []struct {
+		index uint64
+		start int
+	}{
+		{3, 0}, {4, -1}, {4, 8192}, {5, 0},
+	} {
+		if err := s.ReadPacked(bad.index, bad.start, make([]byte, 1)); !errors.Is(err, storage.ErrRange) {
+			t.Fatal(bad, err)
+		}
+	}
+	got := make([]byte, len(next.Data))
+	if err := s.ReadPacked(4, 0, got); err != nil || !bytes.Equal(got, next.Data) {
+		t.Fatal("stale range", err)
+	}
+}

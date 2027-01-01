@@ -16,6 +16,7 @@ import (
 )
 
 type testNetwork struct {
+	packed          bool
 	snapshotEntries uint64
 	nodes           [4]*Node
 	disks           [4]*faultfs.FS
@@ -41,7 +42,7 @@ func (c *testNetwork) Send(p Packet) error {
 
 func (c *testNetwork) restart(t *testing.T, id uint64) {
 	t.Helper()
-	opts := Options{V2: c.snapshotEntries != 0, SnapshotEntries: c.snapshotEntries,
+	opts := Options{V2: c.snapshotEntries != 0, Packed: c.packed, SnapshotEntries: c.snapshotEntries,
 		Identity: config.Config{ClusterID: "integration", NodeID: id},
 		FS:       c.disks[id], Transport: c, Logger: quietLogger(),
 		Boundary: func(phase Phase, status Status) error {

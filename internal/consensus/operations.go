@@ -11,6 +11,7 @@ import (
 	"slices"
 
 	"github.com/orivstelq/logmantle/internal/limits"
+	"github.com/orivstelq/logmantle/internal/storage"
 	"github.com/orivstelq/logmantle/internal/wire"
 	"go.etcd.io/raft/v3"
 	"go.etcd.io/raft/v3/raftpb"
@@ -259,6 +260,13 @@ func (n *Node) resolve() {
 		result := op.result
 		if op.read && op.done != nil {
 			result = op.readResult()
+			if n.stopped != nil {
+				return
+			}
+			if errors.Is(result.Err, storage.ErrFailed) || errors.Is(result.Err, storage.ErrCorrupt) || errors.Is(result.Err, storage.ErrRange) {
+				n.stop(result.Err)
+				return
+			}
 		}
 		result.Index, result.Applied, result.Term = op.index, n.applied, op.term
 		op.complete(result)
