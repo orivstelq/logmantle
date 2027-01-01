@@ -12,7 +12,7 @@ audit = gate["check"]
 class EvidenceTests(unittest.TestCase):
     def test_planned_set(self):
         names = gate["ids"]()
-        self.assertEqual(len(names), 986)
+        self.assertEqual(len(names), 1230)
         rows = [dict(id=n) for n in names]
         gate["verify_sets"](rows, rows, names)
         for invalid in (rows[:-1], rows+[rows[0]], rows+[dict(id="extra")]):
@@ -29,6 +29,38 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             gate["dependencies"](jobs)
 
+    def test_positive_integrity_never_promotes(self):
+        jobs = {k: dict(result="success") for k in gate["jobs"]}
+        report = gate["hosted"](jobs)
+        self.assertEqual(report["hosted_suite_integrity"], "dependencies succeeded")
+        self.assertFalse(report["release_credit"])
+        self.assertEqual(report["status"], "HOLD")
+        for k in jobs:
+            with self.assertRaises(ValueError):
+                gate["hosted"]({j: v for j, v in jobs.items() if j != k})
+            bad = dict(jobs, **{k: dict(result="skipped")})
+            self.assertEqual(gate["hosted"](bad)["failed_or_unavailable"], [k])
+
+    def test_frozen_inputs(self):
+        binaries = {rev: "1"*64 for rev, tree in gate["matrix"]["sources"].values()}
+        binaries.update({"a"*40: "2"*64, "c2": "3"*64, "c5": "4"*64})
+        p = gate["frozen_plan"]("a"*40, "b"*40, "c"*64, binaries)
+        gate["validate_plan"](p)
+        args = runpy.run_path("scripts/reference-plan.py")["arguments"]
+        commands = {s["id"]: args(s) for s in p["trials"]}
+        self.assertEqual(sum("-supplement-512" in a for a in commands.values()), 120)
+        self.assertEqual(sum("-extended-window" in a for a in commands.values()), 4)
+        self.assertNotIn("-packed-snapshots", commands["soak"])
+        for k in p:
+            with self.assertRaises((ValueError, KeyError)):
+                gate["validate_plan"]({j: v for j, v in p.items() if j != k})
+        for change in (dict(Batch=1), dict(driver="5"*64), dict(Size=0), dict(minimum_ns=False)):
+            bad = dict(p, trials=[dict(p["trials"][0], **change)] + p["trials"][1:])
+            with self.assertRaises(ValueError):
+                gate["validate_plan"](bad)
+        with self.assertRaises(ValueError):
+            gate["validate_plan"](dict(p, synthetic=True))
+
     def test_raw(self):
         with tempfile.TemporaryDirectory() as temp:
             digest = hashlib.sha256(b"{}").hexdigest()
@@ -39,6 +71,28 @@ class EvidenceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 gate["verify_raw"](Path(temp), digest)
 
+    def test_trial_log(self):
+        import contextlib
+        import io
+        from trial_evidence import approved, emit, extract
+        from unittest.mock import patch
+        for value in ("file/path", "a token", "diagnostic: unknown", float("inf")):
+            self.assertFalse(approved(dict(Status=[dict(Err=value)])))
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)/"trial"
+            path.write_bytes(b'{"Success":42,"Stage":"ready"}')
+            output = io.StringIO()
+            with patch.dict("os.environ", GITHUB_REPOSITORY="orivstelq/logmantle",
+                            RUNNER_ENVIRONMENT="github-hosted"), contextlib.redirect_stdout(output):
+                self.assertTrue(emit("fixture", path))
+            log = Path(temp)/"log"
+            log.write_text(output.getvalue())
+            key, = extract(log, temp)
+            self.assertEqual((Path(temp)/key).read_bytes(), path.read_bytes())
+            log.write_text(output.getvalue().splitlines()[0])
+            with self.assertRaises(ValueError):
+                extract(log, temp)
+
     def test_conditions(self):
         spec = {k: "a"*(40 if k in ("source", "tree") else 64)
                 for k in ("source", "tree", "driver", "binary", "checker", "protocol")}
@@ -46,6 +100,9 @@ class EvidenceTests(unittest.TestCase):
         row = dict(spec, states=["planned", "running", "completed"], machine="a"*64,
                    elapsed_ns=60*10**9, exit=0, traits=gate["traits"], raw="a"*64, timed_out=False)
         gate["validate_row"](spec, row, "a"*64)
+        for missing in set(row)-{"minimum_ns"}:
+            with self.assertRaises((ValueError, KeyError)):
+                gate["validate_row"](spec, {k: v for k, v in row.items() if k != missing}, "a"*64)
         for change in (dict(states=["completed"]), dict(exit=1), dict(timed_out=True),
                        dict(elapsed_ns=60*10**9-1), dict(tree="f"*40), dict(machine="unknown"),
                        dict(traits=dict(row["traits"], quiet=False)), dict(raw="0"*64)):

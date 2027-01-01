@@ -16,6 +16,7 @@ sources = {
     "c1": ("469045f05a0b4ce7d3104495047e8ec7aab32177", "bc761e784c2acce03a2891256508198f045d599d"),
     "c2": ("21730fa1525181a8db214ecc36baa016de83ac5f", "c8379edb5cd978284894a365d48a629ffa69a7d5"),
     "c3": ("7c295295afe858b8a055312749c9f6f1b6fbb031", "9181275a0dab726756fc8fcc3422dc9ed539bd79"),
+    "c4": ("6d25e35e8ebc862129518e6e339043ed67721960", "8dd00e479d0051efec6ae9fd1a5ba777dea742c9"),
 }
 
 
@@ -31,7 +32,7 @@ def digest(path):
 def build(root):
     head = git("rev-parse", "HEAD")
     require(head == os.environ["GITHUB_SHA"], "wrong candidate")
-    identities = dict(sources, c4=(head, git("rev-parse", "HEAD^{tree}")))
+    identities = dict(sources, c5=(head, git("rev-parse", "HEAD^{tree}")))
     for arm, (revision, tree) in identities.items():
         require(git("rev-parse", revision+"^{tree}") == tree, "wrong comparator")
         target = root/arm
@@ -40,7 +41,7 @@ def build(root):
         subprocess.run(["git", "archive", "-o", archive, revision], check=True)
         subprocess.run(["tar", "-xf", archive, "-C", target], check=True)
         for binary, package in [("voter", "./cmd/logmantle"), ("driver", "./tools/benchmark")]:
-            if binary == "driver" and arm not in ("c2", "c4"):
+            if binary == "driver" and arm not in ("c2", "c5"):
                 continue
             path = root/(arm+"-"+binary)
             subprocess.run(["go", "build", "-trimpath", "-buildvcs=false", "-o", path, package],
@@ -52,12 +53,15 @@ def build(root):
 def schedule(size, workers):
     prefix = f"{size}-{workers}"
     for rep in range(2):
-        yield f"aa-{prefix}-{rep}", "c4", "c4", "short"
+        yield f"aa-{prefix}-{rep}", "c5", "c5", "short"
     for study, driver, arms, mode in (
             ("original", "c2", ["v1", "c1"], "short"),
             ("matched", "c2", ["v1", "c1", "c2"], "short"),
-            ("short", "c4", [*sources, "c4"], "short"),
-            ("paired", "c4", [*sources, "c4"], "paired")):
+            ("short", "c5", [*sources, "c5"], "short"),
+            ("paired", "c5", [*sources, "c5"], "paired"),
+            ("supplement", "c5", [*sources, "c5"], "paired")):
+        if study == "supplement" and size != 16384:
+            continue
         for rep in range(5):
             shift = rep % len(arms)
             for arm in arms[shift:]+arms[:shift]:
@@ -70,6 +74,8 @@ def run(root, size, workers, cell):
     cmd = [root/(driver+"-driver"), "-binary", root/(arm+"-voter"),
            "-trial", mode, "-size", str(size), "-producers", str(workers),
            "-append-batch-size", "8"]
+    if label.startswith("supplement-"):
+        cmd.append("-supplement-512")
     if arm == "c4":
         cmd.append("-packed-snapshots")
     row = dict(id=label, driver=driver, arm=arm, state="running", release_credit=False)
@@ -78,6 +84,8 @@ def run(root, size, workers, cell):
         result = subprocess.run(cmd, stdout=dest, stderr=subprocess.DEVNULL)
     row.update(state="invalidated", exit=result.returncode, raw=digest(output))
     try:
+        from trial_evidence import emit
+        row["public_raw"] = emit(label, output)
         t = audit["load"](output)
         count, warm = t["Success"], t["Warm"]
         row.update(success=count, attempts=t["Attempts"], warm=warm,
@@ -94,7 +102,14 @@ def run(root, size, workers, cell):
         require(result.returncode == 0 and not t["InvalidOffsets"] and not t["Failed"]
                 and t["Attempts"] == count == len(ordered) and count > 0
                 and not t["Missed"] and t["Syncs"] > 0, "unsuccessful trial")
-        if mode == "short":
+        supplemental = label.startswith("supplement-")
+        if driver == "c5":
+            require(t["PackedSnapshots"] is (arm in ("c4", "c5"))
+                    and t["Supplement"] is supplemental, "configuration")
+        if supplemental:
+            require(not t["CapacityLimited"] and t["WarmNS"] >= 2*10**9 and size == 16384
+                    and count == 512 and (warm+count)*size <= 30*2**20, "supplement")
+        elif mode == "short":
             require(count == 128 and warm == 8, "short")
         else:
             require(not t["CapacityLimited"] and t["WarmNS"] >= 2*10**9
@@ -106,7 +121,7 @@ def run(root, size, workers, cell):
                     and all(v["ID"] == i+1 and v["Events"] == events and
                             v["Applied"] == v["Commit"] and not v["Stopped"]
                             for i, v in enumerate(status)), "status")
-        if driver == "c4":
+        if driver == "c5":
             audit["history"](t)
             audit["rss"](t)
             require(all(not o["Errors"] for o in (t["Series"] or [])+[t["Foreground"]]),
@@ -123,8 +138,8 @@ def main():
     require(size in (128, 1024, 16384) and workers in (1, 4, 16, 64), "invalid cell")
     cells = list(schedule(size, workers))
     planned = {cell[0] for cell in cells}
-    require(len(cells) == len(planned) == 77, "duplicate cell")
-    print(json.dumps(dict(planned=sorted(planned), protocol=4, release_credit=False)), flush=True)
+    require(len(cells) == len(planned) == (117 if size == 16384 else 87), "duplicate cell")
+    print(json.dumps(dict(planned=sorted(planned), protocol=5, release_credit=False)), flush=True)
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         build(root)
@@ -132,8 +147,8 @@ def main():
         failed = [r["id"] for r in rows if r["state"] != "completed"]
         require({r["id"] for r in rows} == planned, "incomplete plan")
         require(len({r["raw"] for r in rows}) == len(planned), "repeated evidence")
-        for study in ("original", "matched", "short", "paired"):
-            for arm in [*sources, "c4"]:
+        for study in ("original", "matched", "short", "paired", "supplement"):
+            for arm in [*sources, "c5"]:
                 data = [r for r in rows if r["arm"] == arm and r["id"].startswith(study+"-")]
                 if len(data) != 5 or any(r["state"] != "completed" for r in data):
                     continue
