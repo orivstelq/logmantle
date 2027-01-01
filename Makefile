@@ -33,7 +33,7 @@ fuzz:
 	go test ./internal/peer -run '^$$' -fuzz '^FuzzPeerFraming$$' -fuzztime $(FUZZ_TIME) -parallel 2
 
 coverage:
-	go test -coverpkg=./... -coverprofile=coverage.out ./...
+	go test -p=1 -coverpkg=./... -coverprofile=coverage.out ./...
 	go tool cover -func=coverage.out
 
 .PHONY: simulation

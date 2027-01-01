@@ -115,10 +115,13 @@ func Backup(path string, dirs []string) (Report, error) {
 		if i == 0 {
 			version = r.Version
 		}
+		if r.Version < 1 || r.Version > 3 {
+			return zero, errors.New("unknown storage version")
+		}
 		if version != r.Version {
 			return zero, errors.New("mixed storage versions")
 		}
-		if version == 2 {
+		if version == 2 || version == 3 {
 			// Compacted voters may differ in how much history remains. Require
 			// byte agreement for every overlapping entry and the entire image.
 			if i > 0 {
@@ -150,7 +153,7 @@ func Backup(path string, dirs []string) (Report, error) {
 			return zero, errors.New("source cluster or committed logs disagree")
 		}
 	}
-	if version == 2 {
+	if version == 2 || version == 3 {
 		r, err := reportV2(image)
 		if err != nil {
 			return zero, err
