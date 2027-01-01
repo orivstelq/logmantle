@@ -289,6 +289,12 @@ function drawLifecycle(active) {
     const d=s.Diagnostics;
     return [s.ID,s.Commit-s.Applied,s.StorageSegments,s.SnapshotIndex||0,s.FirstReadableOffset||"Unavailable",s.Events,fmt(s.RetainedBytes??(d?0:null)),fmt(d?.Compactions),fmt(d?.ReclaimedBytes),s.Installing?"Receiving":d?fmt(d.TransferReceived)+" B received":"Unavailable"];
   })), element("p","Events live in the applied image and WAL suffix. Each row is sampled separately."),
+  element("h2","Compaction and memory"),
+  table(["Voter","WAL B","Image B","Reused B","Rewritten B","Installs","Go managed B","Heap in use B","Stack B"],active.map(s=>{
+    const d=s.Diagnostics;
+    return [s.ID,fmt(s.StorageBytes),fmt(s.SnapshotBytes??(s.SnapshotIndex?null:0)),fmt(d?.SuffixReusedBytes),fmt(d?.SuffixRewrittenBytes),fmt(d?.Installs),fmt(d?.ManagedBytes),fmt(d?.HeapInUse),fmt(d?.StackBytes)];
+  })),
+  element("p","Reuse and rewrite totals count WAL suffix bytes since startup. Rewrites already count toward WAL writes. Go memory includes overlapping classes and differs from process RSS."),
   element("h2","Sync calls by duration"),
   table(["Voter","≤1 ms","1 to 5 ms","5 to 10 ms","10 to 25 ms",">25 ms","Waiting","Pending","Requests / group"],active.map(s=>{
     const d=s.Diagnostics;

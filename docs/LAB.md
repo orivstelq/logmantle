@@ -34,3 +34,17 @@ the fresh lab directory. A new invocation creates a new identity set.
 If the controller itself is forcibly killed, automatic cleanup is not
 guaranteed. Never repurpose this data as a real cluster. Do not point
 external clients at the disposable services.
+
+### Reading the compaction table
+
+Compare WAL and image bytes at the same voter. The first is the current
+manifest's referenced WAL length. The second is the selected application
+image. Reused and rewritten bytes accumulate across successful local
+compactions until restart. A shared suffix can be counted as reused at
+several cuts. Rewrites already enter the WAL counter. An incoming install
+has its own count. A zero after restart does not establish a quiet interval.
+
+The managed memory estimate subtracts released heap from the Go runtime's
+system bytes. Stack and in-use heap overlap this estimate. The console
+samples voters separately. Use synchronized operating-system samples for
+the cluster RSS gate. A missing voter or unavailable counter leaves a gap.

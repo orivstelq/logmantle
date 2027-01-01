@@ -57,7 +57,9 @@
         <p>Three voters keep one ordered stream. A leader confirms a fresh quorum and waits for application before serving a read. The snapshot replaces a committed prefix. A retained event keeps its application offset.</p>
         <p>After an ambiguous append, look up the same principal, producer, sequence and payload. An absent receipt leaves the outcome unresolved. Consumer side effects still require application-level deduplication.</p>
         <h2>Local comparison</h2>
-        <p>On a shared Apple M2 with three voters, 1 KiB events and 16 producers, v1 reached 41.37 appends/s and the first v2 candidate reached 51.02. Single-producer p95 fell from 75.36 to 69.00 ms. These are medians of five short 128-call trials. Sustained qualification remains open.</p>
+        <p>On a shared Apple M2 with three voters, 1 KiB events and 16 producers, v1 reached 41.37 appends/s and the first v2 candidate reached 51.02. Single-producer p95 fell from 75.36 to 69.00 ms. These are medians of five short 128-call trials.</p>
+        <p>In a separate repeat under the same workload, v1, Cycle 1 and Cycle 2 reached 46.29, 54.82 and 51.80 appends/s. The single-producer p95 values were 56.10, 48.11 and 45.32 ms. Trial variation makes the small differences between candidates hard to interpret.</p>
+        <p>Cycle 2 reached a median 52.96 appends/s across five eligible 60-second runs. Three eligible single-producer runs had a median p95 of 47.05 ms. Both missed their targets of 400 appends/s and 30 ms. Cycle 3 remains under review. The stable release is v1.0.0.</p>
         <h2>Try the development build locally</h2>
         <pre><code>go build -o bin/logmantle ./cmd/logmantle
 bin/logmantle lab</code></pre>
