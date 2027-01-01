@@ -60,6 +60,9 @@ class EvidenceTests(unittest.TestCase):
                 gate["validate_plan"](bad)
         with self.assertRaises(ValueError):
             gate["validate_plan"](dict(p, synthetic=True))
+        for k in binaries:
+            with self.assertRaises(ValueError):
+                gate["validate_plan"](dict(p, binaries={a: b for a, b in binaries.items() if a != k}))
 
     def test_raw(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -147,6 +150,25 @@ class EvidenceTests(unittest.TestCase):
                        dict(PostKill=[dict(obs, Errors=["missing"])]), dict(RecoveredProbe=0)):
             with self.assertRaises(ValueError):
                 audit["recovery"](dict(t, **change))
+
+    def test_complete_synthetic_history(self):
+        def attempt(worker, seq, index):
+            return dict(Worker=worker, Sequence=seq, Offset=index+1, Channel=0,
+                        StartNS=index*10, EndNS=index*10+5, Outcome="receipt")
+        t = dict(synthetic=True, Mode="short", Producers=1, Warm=8, DurationNS=1360,
+                 History=[attempt(0, i+1, i+8) for i in range(128)],
+                 WarmHistory=[attempt(i+64, 1, i) for i in range(8)],
+                 Startup=dict(Stage="ready", WarmIssued=8, BarrierNS=[10]),
+                 ListenerSlots=8, DedicatedChannels=False, Failed=[], InvalidOffsets=False,
+                 CapacityLimited=False, Success=128, Attempts=128, LatencyNS=[5]*128,
+                 ServiceNS=[5]*128, Accounting=dict(Issued=128, Receipts=128,
+                 Rejected=0, Pending=0, Unknown=0, Outstanding=640/1360))
+        self.assertEqual(audit["history"](t)[0], 128)
+        for change in (dict(History=t["History"][:-1]), dict(InvalidOffsets=True),
+                       dict(CapacityLimited=True), dict(Attempts=127), dict(ListenerSlots=7),
+                       dict(ServiceNS=[4]*128), dict(Accounting=dict(t["Accounting"], Unknown=1))):
+            with self.assertRaises(ValueError):
+                audit["history"](dict(t, **change))
 
     def test_identity(self):
         t = dict(VoterPIDs=[1, 2, 3], SamplePIDs=[[1, 2, 3]]*2, SampleFailures=[],

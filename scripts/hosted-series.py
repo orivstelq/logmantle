@@ -73,7 +73,12 @@ def collect(folder, cell, identity, tick=0):
             period = 10**9//phase
             skipped = t["SlotMisses"] or []
             blocked = sum(m["AvailableNS"] > (m["Slot"]+1)*period for m in skipped)
-            row.update(worker_busy=blocked, wake_late=len(skipped)-blocked,
+            account = t["Accounting"]
+            row.update(issued=account["Issued"], confirmed=account["Receipts"],
+                       rejected=account["Rejected"], ambiguous=account["Unknown"],
+                       pending=account["Pending"], late=sum(v > 3*10**9 for v in t["LatencyNS"]),
+                       start_after_slot=sum(v > period for v in lag),
+                       worker_busy=blocked, wake_late=len(skipped)-blocked,
                        service_p95_ms=sorted(t["ServiceNS"])[math.ceil(.95*t["Success"])-1]/1e6,
                        offered=phase*10, enqueue_ms=[lag[math.ceil(p*len(lag))-1]/1e6
                        for p in (.5, .95, .99, 1)], drain_ns=t["DurationNS"]-10**10)
@@ -152,6 +157,8 @@ def main():
         trials = [(dict(id=r["id"], states=["planned", "running", "completed"], **identity),
                    audit["load"](root/(r["id"]+".json"))) for r in rows]
         result = audit["series"](trials)
+        if any(not r.get("public_raw") for r in all_rows):
+            result["failures"].append(["evidence", "public raw withheld"])
         print(json.dumps(result, allow_nan=False, sort_keys=True), flush=True)
         print(json.dumps(dict(measured_performance=result["metrics"],
                               candidate_failures=result["failures"], control_failed=controls_failed,

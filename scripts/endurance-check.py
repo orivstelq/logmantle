@@ -37,7 +37,7 @@ def main():
                    device_reclaim_verified=False, release_credit=False,
                    failures=check["gates"](metrics))
     print(json.dumps(results, sort_keys=True, allow_nan=False))
-    return int(bool(results["failures"]))
+    return int(bool(results["failures"]) or not preserved)
 
 
 if __name__ == "__main__":

@@ -88,7 +88,8 @@ def run(root, size, workers, cell):
         row["public_raw"] = emit(label, output)
         t = audit["load"](output)
         count, warm = t["Success"], t["Warm"]
-        row.update(success=count, attempts=t["Attempts"], warm=warm,
+        row.update(supplement=t.get("Supplement", False),
+                   success=count, attempts=t["Attempts"], warm=warm,
                    limited=t["CapacityLimited"], elapsed=t["DurationNS"],
                    stage=t.get("Startup", {}).get("Stage"), missed=t["Missed"],
                    rss=t["RSSKiB"], syncs=t["Syncs"], cpu=t["CPUSeconds"],
@@ -104,6 +105,10 @@ def run(root, size, workers, cell):
                 and not t["Missed"] and t["Syncs"] > 0, "unsuccessful trial")
         supplemental = label.startswith("supplement-")
         if driver == "c5":
+            if arm == "c5":
+                require(all(v["Diagnostics"]["Packed"] and v["Diagnostics"]["TickMS"] == 50
+                            and not v["Diagnostics"]["Extended"] for v in t["After"]["Status"]),
+                        "unexpected defaults")
             require(t["PackedSnapshots"] is (arm in ("c4", "c5"))
                     and t["Supplement"] is supplemental, "configuration")
         if supplemental:

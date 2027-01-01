@@ -147,6 +147,8 @@ def spec_for(key, candidate, tree, binaries):
 
 
 def frozen_plan(candidate, tree, machine, binaries):
+    expected = {candidate, "c2", "c5"} | {rev for rev, tree_id in matrix["sources"].values()}
+    require(set(binaries) == expected and len(expected) == 8, "binary inventory")
     return dict(version=5, candidate=digest(candidate, 40), tree=digest(tree, 40),
                 reference_machine=digest(machine), binaries=binaries,
                 verifier=file_hash(base/"evaluate-candidate.py"),
@@ -187,6 +189,16 @@ def evaluate(root, freeze):
         require("synthetic" not in t and "release_credit" not in t, "untrusted raw")
         require(t.get("VariedPayload", False) is False, "diagnostic payload")
         verify_cell(key, t, row, candidate, digest(plan["tree"], 40))
+        if row["source"] == candidate:
+            require(t["Supplement"] is key.startswith("supplement-"), "missing budget")
+            for point in (t["Before"], t["After"]):
+                require(len(point["Status"]) == 3 and all(
+                    s["Diagnostics"]["Packed"] is True and
+                    s["Diagnostics"]["Extended"] is (spec["WindowMiB"] >= 64) and
+                    number(s["Diagnostics"]["TickMS"]) == 50
+                    for s in point["Status"]), "candidate settings")
+            if t["Mode"] == "scheduled":
+                require("SlotMisses" in t, "missing slot coverage")
         require(t["DurationNS"] == row["elapsed_ns"] and
                 all(t.get(k, 0) == spec[k] for k in ("Mode", "Size", "Producers", "Phase", "Batch", "WindowMiB")),
                 "wrong workload")

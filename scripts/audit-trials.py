@@ -322,6 +322,7 @@ def audit(t, strict=True):
     return dict(mode=mode, count=count, per_second=count*SECOND/duration,
                 p95_ms=sorted(t["LatencyNS"])[math.ceil(.95*count)-1]/1e6,
                 outstanding=active, peak_kib=peak, gap_ms=gap/1e6, writes=ratios,
+                cluster_writes=sum(ratios), worst_voter=max(ratios),
                 local=local, removed=removed, turns=turns, release_credit=False)
 
 
