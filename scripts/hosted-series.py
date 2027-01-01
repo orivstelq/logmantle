@@ -55,7 +55,8 @@ def collect(folder, cell, identity, tick=0):
             if d["TickMS"] != (tick or 100) or b["ID"] != a["ID"]:
                 raise ValueError("runtime mismatch")
             return dict(tick=d["TickMS"], id=b["ID"], sync=d["SyncBuckets"],
-                        rtt=d["PeerRTT"], tick_late_ms=d["TickDelayNS"]/1e6,
+                        rtt=d["PeerRTT"], queue_peak=d["QueuePeak"], wait_ns=d["QueueWaitNS"],
+                        grouped=d["GroupAppends"], groups=d["Groups"], tick_late_ms=d["TickDelayNS"]/1e6,
                         scheduler_ms=d["SchedulerP99NS"]/1e6,
                         writes={k: b["Written"][k]-v for k, v in a["Written"].items()})
         row["observations"] = [observation(a, b) for a, b in zip(
@@ -67,7 +68,12 @@ def collect(folder, cell, identity, tick=0):
                                for p in (.5, .95, .99, 1)])
         if mode == "scheduled":
             lag = sorted(audit["arrivals"](t))
-            row.update(offered=phase*10, enqueue_ms=[lag[math.ceil(p*len(lag))-1]/1e6
+            period = 10**9//phase
+            skipped = t["SlotMisses"] or []
+            blocked = sum(m["AvailableNS"] > (m["Slot"]+1)*period for m in skipped)
+            row.update(worker_busy=blocked, wake_late=len(skipped)-blocked,
+                       service_p95_ms=sorted(t["ServiceNS"])[math.ceil(.95*t["Success"])-1]/1e6,
+                       offered=phase*10, enqueue_ms=[lag[math.ceil(p*len(lag))-1]/1e6
                        for p in (.5, .95, .99, 1)], drain_ns=t["DurationNS"]-10**10)
         if mode.endswith("kill"):
             row.update(recovered_high=t["RecoveredHigh"], first_append=t["FirstAppend"],
@@ -95,6 +101,15 @@ def main():
         identity = dict(source=os.environ["GITHUB_SHA"], binary=sha(root/"voter"),
                         driver=sha(root/"driver"), machine=os.environ["GITHUB_RUN_ID"],
                         durability="synchronous")
+        if sys.argv[1:] == ["--focus"]:
+            cells = [(mode, 16, p, 0) for mode in ("steady-kill", "turnover-kill")
+                     for p in (0, 6, 11, 19)]
+            rows = [collect(root, c, identity, tick) for c in cells
+                    for tick in ((100, 50) if c[2]%2 == 0 else (50, 100))]
+            rows += [collect(root, ("scheduled", 16, rate, 0), identity, 50)
+                     for rate in (10, 50, 100, 400, 1000)]
+            return int(any(r["state"] != "completed" or r["failures"]
+                           or r.get("read_ms", 0) > 900 or r["missed"] for r in rows))
         if sys.argv[1:] == ["--baseline"]:
             planned = [(mode, 16, phase, 0)
                        for mode in ("steady-kill", "turnover-kill")

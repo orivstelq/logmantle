@@ -1,0 +1,59 @@
+package main
+
+import (
+	"os"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestCommonPayloadReservations(t *testing.T) {
+	for warm := 0; warm <= 1921; warm++ {
+		n := pairBudget(16384, warm)
+		if n != max(0, 1920-warm) || pairBudget(1024, warm) != 2048 {
+			t.Fatal(warm, n)
+		}
+		for _, workers := range []int{1, 4, 16, 64} {
+			total := 0
+			for worker := range workers {
+				for i := worker; i < n; i += workers {
+					total++
+				}
+			}
+			if total != n || !exhausted(n, n, false) || exhausted(n, n-1, false) {
+				t.Fatal("reservation mismatch", warm, n, workers, total)
+			}
+		}
+	}
+	if exhausted(512, 512, true) || !exhausted(511, 511, true) || exhausted(2048, 2048, false) {
+		t.Fatal("wrong workload classification")
+	}
+}
+
+func TestGeneratorCalibration(t *testing.T) {
+	if os.Getenv("LOGMANTLE_CALIBRATE") != "1" {
+		t.Skip("isolated scheduler calibration only")
+	}
+	for _, rate := range []int{10, 50, 100, 400, 1000} {
+		var late [16]int
+		var wg sync.WaitGroup
+		start := time.Now()
+		for worker := range late {
+			wg.Go(func() {
+				for slot := worker; slot < 10*rate; slot += len(late) {
+					at := start.Add(time.Duration(slot) * time.Second / time.Duration(rate))
+					if _, miss := awaitSlot(start, at, slot, rate); miss {
+						late[worker]++
+					}
+				}
+			})
+		}
+		wg.Wait()
+		time.Sleep(time.Until(start.Add(10 * time.Second)))
+		misses := 0
+		for _, n := range late {
+			misses += n
+		}
+		t.Logf("calibration rate=%d slots=%d late=%d elapsed_ns=%d", rate, rate*10, misses, time.Since(start))
+	}
+}

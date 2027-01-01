@@ -22,6 +22,8 @@ import (
 )
 
 var (
+	supplement = flag.Bool("supplement-512", false, "Unscored 512-call 16 KiB capacity comparison")
+
 	controlBytes  = flag.Bool("varied-payload", false, "Diagnostic deterministic payloads, ineligible for scoring")
 	trialTick     = flag.Int("trial-tick-ms", 0, "Runtime tick on each voter, zero for production default")
 	extendedTrial = flag.Bool("extended-window", false, "Require LMS3 packed storage and 64 or 128 MiB retention")
@@ -50,6 +52,9 @@ type failure struct {
 
 // No event data, credentials, addresses or storage paths enter the result.
 type trialResult struct {
+	Supplement bool
+	SlotMisses []missedSlot
+
 	ScheduledSlots []int
 	RecoveredHigh  uint64
 	FirstAppend    uint64
@@ -170,6 +175,7 @@ func (g *trialGroup) run(t *trialResult, cap int, duration time.Duration) {
 		slots        []int
 		fail         *failure
 		missed       int
+		skip         []missedSlot
 	}
 	rows := make([]row, t.Producers)
 	var wg sync.WaitGroup
@@ -182,7 +188,7 @@ func (g *trialGroup) run(t *trialResult, cap int, duration time.Duration) {
 					r.missed++
 					break
 				}
-				if (cap > 0 && slot >= cap) || (duration > 0 && time.Since(start) >= duration) || g.ctx.Err() != nil {
+				if (cap > 0 && slot >= cap) || (duration > 0 && t.Mode != "scheduled" && time.Since(start) >= duration) || g.ctx.Err() != nil {
 					break
 				}
 				intended := time.Now()
@@ -191,12 +197,12 @@ func (g *trialGroup) run(t *trialResult, cap int, duration time.Duration) {
 					if intended.Sub(start) >= duration {
 						break
 					}
-					if time.Until(intended) < -time.Second/time.Duration(t.Phase) {
+					if miss, late := awaitSlot(start, intended, slot, t.Phase); late {
 						r.missed++
+						r.skip = append(r.skip, miss)
 						continue
 					}
 					r.slots = append(r.slots, slot)
-					time.Sleep(time.Until(intended))
 				}
 				sent := time.Now()
 				a, err := g.issue(worker, seq, start)
@@ -232,6 +238,7 @@ func (g *trialGroup) run(t *trialResult, cap int, duration time.Duration) {
 		t.ScheduledSlots = append(t.ScheduledSlots, r.slots...)
 		t.ServiceNS = append(t.ServiceNS, r.service...)
 		t.Missed += r.missed
+		t.SlotMisses = append(t.SlotMisses, r.skip...)
 		offsets = append(offsets, r.offsets...)
 		if r.fail != nil {
 			t.Failed = append(t.Failed, *r.fail)
@@ -367,6 +374,10 @@ func (g *trialGroup) kill(t *trialResult) error {
 func qualification(binary string, batch int) (t trialResult, err error) {
 	if *controlBytes && (*trialMode != "large" && *trialMode != "window" || *extendedTrial) {
 		return t, errors.New("payload control requires the large or original window workload")
+	}
+	t.Supplement = *supplement
+	if t.Supplement && (*trialMode != "paired" || *trialSize != 16384) {
+		return t, errors.New("supplement requires 16 KiB paired mode")
 	}
 	t.VariedPayload = *controlBytes
 	if *extendedTrial && (!*packedTrial || *trialMode != "window" || (*windowMiB != 64 && *windowMiB != 128) || *trialSize != 16384 || *trialWorkers != 64 || batch != 64) {
@@ -532,6 +543,10 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 	t.Startup.Stage = "warmup"
 	start := time.Now()
 	for t.Warm < 8 || (t.Mode != "short" && t.Mode != "large" && t.Mode != "rotation" && time.Since(start) < 2*time.Second) {
+		if t.Mode == "paired" && pairBudget(t.Size, t.Warm) == 0 {
+			t.CapacityLimited = true
+			return t, errors.New("warmup exhausted common payload budget")
+		}
 		if err = g.warm(&t, 64+t.Warm%8, 1+t.Warm/8); err != nil {
 			return t, err
 		}
@@ -565,7 +580,10 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 	// Keep headroom for the bounded v1 WAL and the v2 event limit.
 	// A capacity stop never qualifies as a 30 second or 2048 call cell.
 	if t.Mode == "paired" && t.Size >= 16384 {
-		cap = (30<<20)/t.Size - t.Warm
+		cap = pairBudget(t.Size, t.Warm)
+		if t.Supplement {
+			cap = min(cap, 512)
+		}
 		if cap < 1 {
 			return t, errors.New("no common log capacity")
 		}
@@ -589,7 +607,9 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 		}
 	}()
 	g.run(&t, cap, duration)
-	t.CapacityLimited = t.Mode == "paired" && t.Success == cap && cap < 2048 && t.DurationNS < int64(duration)
+	// The final request may complete after the clock boundary. If the
+	// last reservation exhausted the budget, draining adds no capacity.
+	t.CapacityLimited = t.Mode == "paired" && exhausted(cap, t.Attempts, t.Supplement)
 	close(stop)
 	<-done
 	t.Foreground = g.observe(0)

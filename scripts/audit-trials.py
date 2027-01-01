@@ -208,6 +208,17 @@ def arrivals(t):
     require(len(slots) == len(set(slots)) == len(t["History"]) == t["Success"]
             == len(t["LatencyNS"]) == len(t["ServiceNS"])
             and len(slots)+number(t["Missed"]) == 10*rate, "scheduled slots")
+    if "SlotMisses" in t:
+        misses = t["SlotMisses"] or []
+        skipped = set()
+        for m in misses:
+            k = number(m["Slot"])
+            require(k < 10*rate and k not in skipped
+                    and number(m["AvailableNS"]) <= number(m["WakeNS"]) <= t["DurationNS"]
+                    and m["WakeNS"] > (k+1)*SECOND//rate, "invalid skipped slot")
+            skipped.add(k)
+        require(len(skipped) == t["Missed"] and not skipped.intersection(slots),
+                "incomplete miss evidence")
     lag, previous = [], {}
     for i, (slot, a) in enumerate(zip(slots, t["History"])):
         w = number(a["Worker"])
