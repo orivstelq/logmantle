@@ -85,6 +85,7 @@ type accepted struct {
 
 type Host struct {
 	tickMS, tickDelayNS uint64
+	extended            bool
 
 	cluster         string
 	appendBatchSize int
@@ -146,7 +147,7 @@ func StartLogged(ctx context.Context, cfg config.Config, events *slog.Logger) (*
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	h := &Host{cluster: cfg.ClusterID, tickMS: uint64(r.TickMS),
+	h := &Host{cluster: cfg.ClusterID, tickMS: uint64(r.TickMS), extended: r.Extended,
 		appendBatchSize: *r.AppendBatchSize,
 		inbox:           make(chan request, limits.Operations), done: make(chan struct{}),
 		cancel: cancel, transport: transport, closing: make(chan struct{}), metrics: metrics, log: events, streamEnabled: stream != nil,
@@ -190,6 +191,10 @@ func (h *Host) run(ctx context.Context, n *consensus.Node, interval time.Duratio
 	clients := make(map[uint64]context.Context)
 	var peerStates [4]int32
 	var lastLog [4]uint64
+	var pacing lagPacer
+	wake := time.NewTimer(time.Hour)
+	wake.Stop()
+	defer wake.Stop()
 	for ctx.Err() == nil {
 		now := uint64(time.Since(start) / time.Millisecond)
 		if err := n.Elapse(now); err != nil {
@@ -204,7 +209,18 @@ func (h *Host) run(ctx context.Context, n *consensus.Node, interval time.Duratio
 			}
 		}
 		var err error
+		requests := h.inbox
+		var resume <-chan time.Time
+		if h.extended {
+			if delay := pacing.wait(time.Now(), h.view.Load()); delay > 0 {
+				requests = nil
+				wake.Reset(delay)
+				resume = wake.C
+			}
+		}
 		select {
+		case <-resume:
+			continue
 		case <-ctx.Done():
 			return nil
 		case failure := <-h.transport.Failure():
@@ -260,7 +276,7 @@ func (h *Host) run(ctx context.Context, n *consensus.Node, interval time.Duratio
 			if errors.Is(err, consensus.ErrPeer) {
 				err = nil
 			}
-		case req := <-h.inbox:
+		case req := <-requests:
 			err = h.admitBatch(ctx, n, req, start, clients)
 		}
 		if err != nil {

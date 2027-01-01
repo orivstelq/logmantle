@@ -162,5 +162,8 @@ func restoreExtended(root, target, digest string, r Report, source storage.Image
 			return errors.Join(err, errors.New("extended voter readback mismatch"))
 		}
 	}
-	return syncDir(stage)
+	if err := syncDir(stage); err != nil {
+		return err
+	}
+	return finish(stage, root)
 }

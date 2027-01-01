@@ -18,9 +18,16 @@ import (
 )
 
 func TestNetworkOnlineRestore(t *testing.T) {
+	t.Run("inline", func(t *testing.T) { networkRestore(t, false, false) })
+	t.Run("packed", func(t *testing.T) { networkRestore(t, true, false) })
+	t.Run("extended", func(t *testing.T) { networkRestore(t, true, true) })
+}
+
+func networkRestore(t *testing.T, packed, extended bool) {
 	cfg, auth, other := testkit.StreamConfigs(t, "online")
 	var nodes [4]*nodehost.Host
 	for _, c := range cfg[1:] {
+		c.Runtime.PackedSnapshots, c.Runtime.Extended = packed, extended
 		c.Runtime.OperatorPrincipal = "operator"
 		c.Runtime.SnapshotEntries = 5
 		c.Runtime.TickMS = 100
@@ -109,7 +116,11 @@ func TestNetworkOnlineRestore(t *testing.T) {
 	if e := <-done; e != nil {
 		t.Fatal(e)
 	}
-	if err != nil || r.HighWater < 6 || r.HighWater > 20 || r.First != r.HighWater-3 || r.Version != 2 {
+	version := 2
+	if extended {
+		version = 3
+	}
+	if err != nil || r.HighWater < 6 || r.HighWater > 20 || r.First != r.HighWater-3 || r.Version != version {
 		t.Fatal(r, err)
 	}
 	if check, err := Verify(path); err != nil || r != check {
@@ -119,7 +130,10 @@ func TestNetworkOnlineRestore(t *testing.T) {
 	if _, err = Restore(path, dest, "fresh", r.SHA256); err != nil {
 		t.Fatal(err)
 	}
-	restored, dirs := openGroup(t, dest, "fresh", true)
+	if _, err = Restore(path, dest, "fresh", r.SHA256); err == nil {
+		t.Fatal("replaced a published group")
+	}
+	restored, dirs := openFormatGroup(t, dest, "fresh", true, extended, extended)
 	n := restored.nodes[1]
 	a, err := n.LookupReceipt("operator", "p", r.HighWater, bytes.Repeat([]byte{byte(r.HighWater)}, 48000), 100)
 	if restored.result(t, a, err).Offset != r.HighWater {

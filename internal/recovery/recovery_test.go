@@ -48,6 +48,11 @@ func openGroup(t *testing.T, root, cluster string, existing bool) (*group, []str
 
 func openStorageGroup(t *testing.T, root, cluster string, existing, packed bool) (*group, []string) {
 	t.Helper()
+	return openFormatGroup(t, root, cluster, existing, packed, false)
+}
+
+func openFormatGroup(t *testing.T, root, cluster string, existing, packed, extended bool) (*group, []string) {
+	t.Helper()
 	g := new(group)
 	var threshold uint64
 	if packed {
@@ -56,7 +61,7 @@ func openStorageGroup(t *testing.T, root, cluster string, existing, packed bool)
 	var dirs []string
 	for id := 1; id <= 3; id++ {
 		dir := filepath.Join(root, fmt.Sprintf("node-%d", id))
-		n, err := consensus.Open(dir, consensus.Options{RequireExisting: existing, V2: packed, Packed: packed, SnapshotEntries: threshold, Identity: config.Config{ClusterID: cluster, NodeID: uint64(id)}, Transport: g})
+		n, err := consensus.Open(dir, consensus.Options{RequireExisting: existing, V2: packed, Packed: packed, Extended: extended, SnapshotEntries: threshold, Identity: config.Config{ClusterID: cluster, NodeID: uint64(id)}, Transport: g})
 		if err != nil {
 			t.Fatal(err)
 		}
