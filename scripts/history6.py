@@ -30,6 +30,12 @@ def read(job, token, raw):
             seq = parts.setdefault(sha, [])
             require(len(seq) == int(n), "chunk")
             seq.append(fragment)
+        # Both older endurance drivers ran sha256sum before printing
+        # their summary. Bind only the generated observations file.
+        if not raw and job in (164466444534, 164481918998):
+            match = re.fullmatch(r"([0-9a-f]{64})  [^ ]+/observations\.json", line)
+            if match:
+                records.append(("soak", match[1]))
         if not line.startswith("{"):
             continue
         try:
