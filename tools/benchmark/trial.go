@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -31,8 +32,10 @@ var (
 )
 
 type observation struct {
-	AtNS   int64
-	Status [3]consensus.Status
+	StartedNS int64
+	Errors    []string
+	AtNS      int64
+	Status    [3]consensus.Status
 }
 type failure struct {
 	Worker, Sequence int
@@ -43,6 +46,10 @@ type failure struct {
 
 // No event data, credentials, addresses or storage paths enter the result.
 type trialResult struct {
+	SamplePIDs           [][3]int
+	SampleFailures       []int64
+	FirstSampleError     string
+	Alignment            observation
 	ListenerSlots        int
 	Startup              startup
 	WindowMiB            int
@@ -86,23 +93,60 @@ type trialGroup struct {
 	http    http.Client
 }
 
+func readStatus(client *http.Client, addr string, id uint64, out *consensus.Status) error {
+	resp, err := client.Get("http://" + addr + "/status")
+	if err != nil {
+		return errors.New("status request failed")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("status HTTP %d", resp.StatusCode)
+	}
+	const limit = 1 << 20
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil || len(data) > limit {
+		return errors.New("incomplete or oversized status")
+	}
+	var value consensus.Status
+	if json.Unmarshal(data, &value) != nil || value.ID != id || value.Stopped {
+		return errors.New("invalid status")
+	}
+	// Require the common v1/v2 fields even when their true value is zero.
+	// Missing and null must not turn into a plausible zero watermark.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return errors.New("malformed status")
+	}
+	for _, key := range []string{
+		"ID", "Term", "Leader", "IsLeader", "Last", "Commit", "Applied", "Events",
+		"Stopped", "MutationCapacity", "StorageBytes", "StorageSegments", "Pending",
+	} {
+		if v := fields[key]; len(v) == 0 || string(v) == "null" {
+			return fmt.Errorf("missing status field %s", key)
+		}
+	}
+	if value.Last < value.Commit || value.Commit < value.Applied || value.Applied < value.SnapshotIndex {
+		return errors.New("inconsistent status watermarks")
+	}
+	*out = value
+	return nil
+}
+
 func (g *trialGroup) observe(skip uint64) observation {
-	var s observation
+	s := observation{StartedNS: time.Since(g.start).Nanoseconds()}
 	for i, addr := range g.ports[6:] {
 		if uint64(i+1) == skip {
 			continue
 		}
-		resp, err := g.http.Get("http://" + addr + "/status")
-		if err == nil {
-			if resp.StatusCode == 200 {
-				_ = json.NewDecoder(resp.Body).Decode(&s.Status[i])
-			}
-			resp.Body.Close()
+		err := readStatus(&g.http, addr, uint64(i+1), &s.Status[i])
+		if err != nil {
+			s.Errors = append(s.Errors, fmt.Sprintf("voter %d: %v", i+1, err))
 		}
 	}
 	s.AtNS = time.Since(g.start).Nanoseconds()
 	return s
 }
+
 func (g *trialGroup) run(t *trialResult, cap int, duration time.Duration) {
 	type row struct {
 		lat, service []int64
@@ -215,8 +259,12 @@ func (g *trialGroup) kill(t *trialResult) error {
 	}
 	for time.Since(start) < 12*time.Second {
 		s := g.observe(killed)
-		s.AtNS = time.Since(start).Nanoseconds()
+		s.StartedNS -= start.Sub(g.start).Nanoseconds()
+		s.AtNS -= start.Sub(g.start).Nanoseconds()
 		t.PostKill = append(t.PostKill, s)
+		if len(s.Errors) > 0 {
+			return errors.New("incomplete successor observation")
+		}
 		for _, v := range s.Status {
 			if !v.IsLeader || v.Term <= prev.Term || v.ID < 1 || v.ID > 3 {
 				continue
@@ -405,11 +453,35 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 		t.VoterPIDs[i] = nodes[i+1].cmd.Process.Pid
 	}
 	var rss [][2]int64
+	var misses []int64
+	var firstFailure string
+	var identities [][3]int
+	pids := t.VoterPIDs
 	_, endRSS := observeRSS(ctx, nodes, func(kib uint64, perVoter [3]uint64) {
 		voters = append(voters, perVoter)
+		identities = append(identities, pids)
 		rss = append(rss, [2]int64{time.Since(g.start).Nanoseconds(), int64(kib)})
+	}, func(reason string) {
+		if len(misses) == 0 {
+			firstFailure = reason
+		}
+		misses = append(misses, time.Since(g.start).Nanoseconds())
 	})
-	defer func() { t.RSSKiB, t.Samples = endRSS(); t.RSSSeries = rss; t.VoterRSSKiB = voters }()
+	// Finish the three-process interval before the intentional leader kill.
+	finishRSS := sync.OnceFunc(func() {
+		t.RSSKiB, t.Samples = endRSS()
+		t.RSSSeries = rss
+		t.VoterRSSKiB = voters
+		t.SamplePIDs = identities
+		t.SampleFailures = misses
+		t.FirstSampleError = firstFailure
+	})
+	defer func() {
+		finishRSS()
+		if len(t.SampleFailures) > 0 || t.Samples < 2 {
+			err = errors.Join(err, errors.New("incomplete RSS samples"))
+		}
+	}()
 	if policy != nil {
 		t.Startup.Stage = "policy"
 		inner, stop := context.WithTimeout(ctx, 3*time.Second)
@@ -431,7 +503,11 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 		if _, err = clusterSyncs(ctx, ports, t.Warm+t.Success); err != nil {
 			return t, err
 		}
-		idx := g.observe(0).Status[g.leader-1].Applied
+		t.Alignment = g.observe(0)
+		if len(t.Alignment.Errors) > 0 {
+			return t, errors.New("missing alignment status")
+		}
+		idx := t.Alignment.Status[g.leader-1].Applied
 		for i := 0; i < int(31-idx%32); i++ {
 			if err = g.warm(&t, 72, i+1); err != nil {
 				return t, err
@@ -445,6 +521,9 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 	}
 	t.Startup.Stage = "ready"
 	t.Before = g.observe(0)
+	if len(t.Before.Errors) > 0 {
+		return t, errors.New("missing warmup status")
+	}
 	// Keep headroom for the bounded v1 WAL and the v2 event limit.
 	// A capacity stop never qualifies as a 30 second or 2048 call cell.
 	if t.Mode == "paired" && t.Size >= 16384 {
@@ -513,6 +592,14 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 	}
 	t.Syncs = after - before
 	t.After = g.observe(0)
+	if len(t.Foreground.Errors)+len(t.After.Errors) > 0 {
+		return t, errors.New("missing terminal status")
+	}
+	for _, o := range t.Series {
+		if len(o.Errors) > 0 {
+			return t, errors.New("missing periodic status")
+		}
+	}
 	for i, v := range t.After.Status {
 		if v.ID != uint64(i+1) || v.Events != uint64(t.Warm+t.Success) || v.Applied < v.Commit || t.Before.Status[i].ID != v.ID {
 			return t, errors.New("missing or unconverged status")
@@ -534,6 +621,10 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 		}
 	}
 	if t.Mode == "turnover-kill" || t.Mode == "steady-kill" {
+		finishRSS()
+		if len(t.SampleFailures) > 0 {
+			return t, errors.New("incomplete pre-kill samples")
+		}
 		err = g.kill(&t)
 	}
 	return t, err

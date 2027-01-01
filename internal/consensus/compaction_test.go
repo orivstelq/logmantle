@@ -51,7 +51,14 @@ func TestOfflineAcrossCompactions(t *testing.T) {
 	if base < 35 || n.Status().FirstReadableOffset != 34 {
 		t.Fatal(n.Status())
 	}
-	if _, err := n.view.Term(base - 1); !errors.Is(err, raft.ErrCompacted) {
+	first := n.Status().ReplicationFirst
+	if first != base {
+		t.Fatalf("expected one entry behind published cut %d, first=%d", base, first)
+	}
+	if term, err := n.view.Term(first - 1); err != nil || term == 0 {
+		t.Fatal(term, err)
+	}
+	if _, err := n.view.Term(first - 2); !errors.Is(err, raft.ErrCompacted) {
 		t.Fatal(err)
 	}
 	if _, err := n.view.Term(base); err != nil {
@@ -79,6 +86,9 @@ func TestOfflineAcrossCompactions(t *testing.T) {
 		c.disks[id].PowerLoss()
 		c.restart(t, id)
 		v := c.nodes[id]
+		if v.Status().ReplicationFirst != v.Status().SnapshotIndex+1 {
+			t.Fatal("restored a volatile suffix")
+		}
 		if v.Status().Events != 36 || v.stream.first() != 34 || v.stream.checkpoints[streamKey{"client", "g"}] != 1 {
 			t.Fatal(v.Status())
 		}

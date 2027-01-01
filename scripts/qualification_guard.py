@@ -2,10 +2,13 @@
 
 Call from the repository root. Supply the incremental peak (including
 output), plus the reserve for cancellation latency and competing writes.
-A shared lock prevents more than one reservation by this checkout.
+Serialize cooperating launches on the same host via the temporary directory.
+Also reserve for a historical burst and ordinary loss during detection and
+reaping. These bounds cannot constrain arbitrary other writers.
 """
 import argparse
 import fcntl
+import math
 import os
 from pathlib import Path
 import queue
@@ -17,6 +20,17 @@ import time
 
 FLOOR = 40_000_000_000
 STALE_SECONDS = 2.0
+# Last ordinary reading through the historical post-cancel minimum.
+BURST_BYTES = 40_937_938_944 - 39_861_821_440
+OTHER_BYTES_PER_SECOND = 45_272_529
+REAP_SECONDS = 3.25
+
+
+def external(interval):
+    if not math.isfinite(interval) or not 0 < interval <= 0.2:
+        raise ValueError("invalid capacity interval")
+    return BURST_BYTES + math.ceil(OTHER_BYTES_PER_SECOND *
+                                  (interval + STALE_SECONDS + REAP_SECONDS))
 
 
 class Pause(Exception):
@@ -24,13 +38,14 @@ class Pause(Exception):
 
 
 def required(peak, shutdown, reserved=0):
-    if peak < 0 or shutdown <= 0 or reserved < 0:
+    if (any(type(x) is not int for x in (peak, shutdown, reserved))
+            or peak < 0 or shutdown <= 0 or reserved < 0):
         raise ValueError("invalid reservation")
     return FLOOR + peak + shutdown + reserved + 1
 
 
 def check(free, peak, shutdown, reserved=0, age=0):
-    if not isinstance(free, int) or age < 0 or age > STALE_SECONDS:
+    if type(free) is not int or not math.isfinite(age) or not 0 <= age <= STALE_SECONDS:
         raise Pause("missing or stale capacity sample")
     need = required(peak, shutdown, reserved)
     if free < need:
@@ -41,7 +56,7 @@ def reserve(handle):
     try:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError as exc:
-        raise Pause("another job holds the checkout reservation") from exc
+        raise Pause("another job holds the capacity reservation") from exc
 
 
 def available(paths):
@@ -66,8 +81,13 @@ def cancel(group, grace=2.0):
         except subprocess.TimeoutExpired:
             os.killpg(group.pid, signal.SIGKILL)
         else:
-            groups = subprocess.check_output(
-                ["ps", "-axo", "pgid="], text=True, timeout=1).split()
+            try:
+                groups = subprocess.check_output(
+                    ["ps", "-axo", "pgid="], text=True, timeout=1).split()
+            except (OSError, subprocess.SubprocessError):
+                # The owned group may still have writers.
+                os.killpg(group.pid, signal.SIGKILL)
+                raise
             if str(group.pid) in groups:
                 time.sleep(0.25)
                 os.killpg(group.pid, signal.SIGKILL)
@@ -78,7 +98,9 @@ def cancel(group, grace=2.0):
 
 
 def supervise(paths, peak, shutdown, command, health=lambda: None,
-              record=lambda **kw: None, probe=available, interval=0.2):
+              record=lambda **kw: None, probe=available, interval=0.2, reserved=0):
+    required(peak, shutdown, reserved)
+    allowance = reserved + external(interval)
     samples = queue.Queue(maxsize=1)
     done = threading.Event()
 
@@ -87,11 +109,17 @@ def supervise(paths, peak, shutdown, command, health=lambda: None,
             start = time.monotonic()
             try:
                 sample = probe(paths)
-                if not sample or len(sample) != len(paths):
+                if (not sample or len(sample) != len(paths)
+                        or any(type(x) is not int or x < 0 for x in sample)):
                     raise Pause("incomplete measurement")
-                samples.put((start, min(sample), sample))
+                samples.put((start, min(sample), sample), timeout=STALE_SECONDS)
+            except queue.Full:
+                return
             except Exception as exc:
-                samples.put((start, None, str(exc)))
+                try:
+                    samples.put((start, None, str(exc)), timeout=STALE_SECONDS)
+                except queue.Full:
+                    pass
                 return
             done.wait(interval)
 
@@ -101,7 +129,7 @@ def supervise(paths, peak, shutdown, command, health=lambda: None,
         except queue.Empty as exc:
             raise Pause("measurement deadline exceeded") from exc
         check(free, 0, 1, age=time.monotonic()-at)
-        return free, values
+        return free, values, at
 
     job = None
     low = None
@@ -109,24 +137,25 @@ def supervise(paths, peak, shutdown, command, health=lambda: None,
     try:
         health()
         threading.Thread(target=observe, daemon=True).start()
-        low, values = read()
-        record(available=values, minimum=required(peak, shutdown))
-        check(low, peak, shutdown)
+        low, values, at = read()
+        record(available=values, minimum=required(peak, shutdown, allowance),
+               reserved=allowance)
+        check(low, peak, shutdown, allowance, time.monotonic()-at)
         if not command:
             return 0
         def interrupt(signum, frame):
             raise Pause(f"interrupted by signal {signum}")
         for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             previous[sig] = signal.signal(sig, interrupt)
-        initial = low
+        initial = values
         job = subprocess.Popen(command, start_new_session=True)
         record(pid=job.pid)
         last = time.monotonic()
         while True:
-            free, _ = read()
+            free, values, at = read()
             low = min(low, free)
-            check(free, 0, shutdown)
-            if initial-free > peak:
+            check(free, 0, shutdown, allowance, time.monotonic()-at)
+            if any(a-b > peak for a, b in zip(initial, values)):
                 raise Pause("growth exceeded active reservation")
             code = job.poll()
             if code is not None:
@@ -152,6 +181,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--peak", required=True, type=int)
     parser.add_argument("--shutdown", required=True, type=int)
+    parser.add_argument("--reserved", default=0, type=int)
     parser.add_argument("--volume", action="append", default=[])
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -161,10 +191,18 @@ def main():
     cmd = args.command
     if cmd and cmd[0] == "--":
         cmd = cmd[1:]
-    with Path(__file__).open("rb") as lock:
-        reserve(lock)
-        return supervise(paths, args.peak, args.shutdown, cmd,
-                         record=lambda **kw: print(kw, file=sys.stderr, flush=True))
+    # All cooperating worktrees on this account use the same parent.
+    # Lock the directory descriptor without creating a file at the floor.
+    fd = os.open(paths[1], os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        reserve(fd)
+        with Path(__file__).open("rb") as lock:
+            reserve(lock)
+            return supervise(paths, args.peak, args.shutdown, cmd,
+                             reserved=args.reserved,
+                             record=lambda **kw: print(kw, file=sys.stderr, flush=True))
+    finally:
+        os.close(fd)
 
 
 if __name__ == "__main__":

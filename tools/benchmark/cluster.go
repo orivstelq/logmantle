@@ -208,7 +208,7 @@ func ready(ctx context.Context, addresses [9]string, exclude uint64) (uint64, er
 }
 
 func collectRSS(ctx context.Context, workers [4]*child) (chan struct{}, func() (uint64, int)) {
-	return observeRSS(ctx, workers, nil)
+	return observeRSS(ctx, workers, nil, nil)
 }
 
 // ps need not enumerate the requested PIDs in voter order. Reject an
@@ -232,7 +232,7 @@ func voterSample(data string, ids []string) (uint64, [3]uint64, bool) {
 	return sum, values, true
 }
 
-func observeRSS(ctx context.Context, workers [4]*child, sample func(uint64, [3]uint64)) (chan struct{}, func() (uint64, int)) {
+func observeRSS(ctx context.Context, workers [4]*child, sample func(uint64, [3]uint64), failed func(string)) (chan struct{}, func() (uint64, int)) {
 	var lock sync.Mutex
 	var peak uint64
 	var samples int
@@ -246,12 +246,25 @@ func observeRSS(ctx context.Context, workers [4]*child, sample func(uint64, [3]u
 		probe, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
 		data, err := exec.CommandContext(probe, "ps", "-o", "pid=,rss=", "-p", strings.Join(ids, ",")).Output()
-		if err != nil {
+		sum, current, valid := voterSample(string(data), ids)
+		if err != nil || !valid {
+			if failed != nil {
+				failed("missing or invalid ps sample")
+			}
 			return
 		}
-		sum, current, valid := voterSample(string(data), ids)
-		if !valid {
-			return
+		for _, worker := range workers {
+			if worker == nil {
+				continue
+			}
+			select {
+			case <-worker.done:
+				if failed != nil {
+					failed("voter exited during sampling")
+				}
+				return
+			default:
+			}
 		}
 		lock.Lock()
 		if sample != nil {

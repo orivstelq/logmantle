@@ -73,6 +73,7 @@ type Diagnostics struct {
 	HeapLive, HeapInUse, HeapGoal, Goroutines, SchedulerP99NS, AssistNS, TurnAgeMS      uint64
 }
 type Status struct {
+	ReplicationFirst                                  uint64             `json:",omitempty"`
 	Diagnostics                                       Diagnostics        `json:",omitzero"`
 	PeakPending, GCPauseNS                            uint64             `json:",omitempty"`
 	Written                                           storage.WriteStats `json:",omitzero"`
@@ -254,7 +255,8 @@ func (n *Node) Status() Status {
 	last, _ := n.disk.LastIndex()
 	usage := n.disk.Usage()
 	first, _ := n.disk.FirstIndex()
-	status := Status{Diagnostics: Diagnostics{Lifecycle: usage.Lifecycle, ReceiptEvictions: n.stream.evictions, SnapshotBuildNS: n.buildNS}, Written: usage.Written, SnapshotBytes: usage.SnapshotBytes, SnapshotIndex: first - 1, FirstReadableOffset: n.stream.first(), RetainedBytes: uint64(n.stream.bytes),
+	replicationFirst, _ := n.view.FirstIndex()
+	status := Status{ReplicationFirst: replicationFirst, Diagnostics: Diagnostics{Lifecycle: usage.Lifecycle, ReceiptEvictions: n.stream.evictions, SnapshotBuildNS: n.buildNS}, Written: usage.Written, SnapshotBytes: usage.SnapshotBytes, SnapshotIndex: first - 1, FirstReadableOffset: n.stream.first(), RetainedBytes: uint64(n.stream.bytes),
 		MutationCapacity: n.stream.canAppend(MaxStreamPayload) && n.hasMutationCapacity(limits.PayloadBytes+32), ID: basic.ID, Term: basic.Term, Leader: basic.Lead, IsLeader: basic.RaftState == raft.StateLeader && n.stopped == nil,
 		Last: last, StorageBytes: usage.Bytes, StorageSegments: usage.Segments, Commit: hard.Commit, Applied: n.applied, Events: n.stream.high(),
 		Pending: len(n.operations), Stopped: n.stopped != nil,

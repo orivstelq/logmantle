@@ -210,7 +210,45 @@ func (n *Node) maybeCompact() error {
 	if _, err = n.view.CreateSnapshot(n.applied, &snap.Metadata.ConfState, snap.Data); err != nil {
 		return err
 	}
-	return n.view.Compact(n.applied)
+	return compactView(n.view, n.applied, limit)
+}
+
+// compactView runs only after durable publication and CreateSnapshot.
+// Preserve a short suffix of already applied normal entries for replication.
+// Disk recovery and ApplySnapshot may discard it at any point. Never use
+// follower progress to pin storage or retain the membership bootstrap.
+func compactView(view *raftStorage, applied, threshold uint64) error {
+	first, err := view.FirstIndex()
+	if err != nil {
+		return err
+	}
+	if first > applied {
+		return nil
+	}
+	const bytes = 2 << 20
+	// Cap both count and encoded bytes. Avoid a large cache on tiny snapshots.
+	count := min(uint64(128), threshold/4, applied-first+1)
+	cut := applied
+	if count > 0 {
+		entries, err := view.Entries(applied-count+1, applied+1, ^uint64(0))
+		if err != nil {
+			return err
+		}
+		left := bytes
+		for j := len(entries) - 1; j >= 0; j-- {
+			e := &entries[j]
+			cost := e.Size() + cap(e.Data) - len(e.Data)
+			if e.Index <= 3 || e.Index != cut || cost > left {
+				break
+			}
+			left -= cost
+			cut--
+		}
+	}
+	if cut < first {
+		return nil
+	}
+	return view.Compact(cut)
 }
 
 // Backup captures an immutable point only after the read barrier applies.

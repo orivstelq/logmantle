@@ -25,7 +25,7 @@ check_job() {
  peak=$1
  shift
  if test "$(uname -s)" = Darwin; then
-  uv run --offline --no-project python scripts/qualification_guard.py \
+  uv run --offline --no-project python -B scripts/qualification_guard.py \
     --peak "$peak" --shutdown 350000000 --volume . -- "$@"
  else
   "$@"
@@ -45,12 +45,12 @@ done
 check_job 250000000 env LOGMANTLE_EXTENDED_SIM=1 go test -count=1 -run '^TestGeneratedSeeds$' ./internal/sim
 check_job 250000000 env LOGMANTLE_CAMPAIGN_SEEDS=4096 go test -count=1 -run '^TestTurnoverCampaign$' ./internal/consensus
 check_job 250000000 env LOGMANTLE_CAMPAIGN_SEEDS=50 LOGMANTLE_LONG_CAMPAIGN=1 go test -count=1 -run '^TestTurnoverCampaign$' ./internal/consensus
-out=$(mktemp -d)
+out=$(check_job 1000000 mktemp -d)
 for d in a b; do
  check_job 700000000 make release-build release-verify DIST="$out/$d" TARGET="$1"
 done
 cmp "$out"/a/*.tar.gz "$out"/b/*.tar.gz
-mkdir "$out/extracted"
+check_job 1000000 mkdir "$out/extracted"
 check_job 160000000 tar -xzf "$out"/a/*.tar.gz -C "$out/extracted"
 export LOGMANTLE_BINARY=$(echo "$out"/extracted/*/logmantle)
 check_job 40000000 "$LOGMANTLE_BINARY" version
