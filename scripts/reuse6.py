@@ -1,9 +1,12 @@
 """Observe fresh, exclusive allocations on the same filesystem as the voter."""
+from contextlib import contextmanager
 import hashlib
 import json
 import os
 from pathlib import Path
+import plistlib
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -104,27 +107,56 @@ def observe(root, process):
     return rows
 
 
+@contextmanager
+def volume(parent):
+    if sys.platform != "darwin":
+        yield parent
+        return
+    # APFS container free space on the shared runner changed by more than
+    # three complete generations. Isolate a new, bounded container.
+    image = parent/"witness.sparseimage"
+    mount = parent/"volume"
+    mount.mkdir()
+    subprocess.run(["hdiutil", "create", "-quiet", "-size", "512m", "-type", "SPARSE",
+                    "-fs", "APFS", "-volname", "LogmantleWitness", image], check=True)
+    subprocess.run(["hdiutil", "attach", "-quiet", "-nobrowse", "-noautoopen",
+                    "-mountpoint", mount, image], check=True)
+    try:
+        info = plistlib.loads(subprocess.check_output(["diskutil", "info", "-plist", mount]))
+        require(info["FilesystemType"].lower() == "apfs" and Path(info["MountPoint"]).samefile(mount)
+                and mount.stat().st_dev != parent.stat().st_dev, "APFS isolation")
+        print("Isolated APFS sparse image, 512 MiB", flush=True)
+        yield mount
+    finally:
+        subprocess.run(["hdiutil", "detach", "-quiet", mount], check=True)
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         binary = root/"probe"
         subprocess.run(["go", "test", "-c", "-o", binary, "./internal/storage"], check=True)
-        s = os.statvfs(root)
-        before = s.f_bavail*s.f_frsize
-        time.sleep(1)
-        background = os.statvfs(root).f_bavail*s.f_frsize-before
-        print("BLOCK6", json.dumps(dict(block=s.f_frsize, baseline=before,
-                                         background=background, tolerance=NOISE)), flush=True)
-        require(abs(background) <= NOISE, "background above budget")
-        env = dict(os.environ, LOGMANTLE_CAPACITY_WITNESS="1", LOGMANTLE_CAPACITY_ROOT=tmp)
-        with subprocess.Popen([binary, "-test.run=^TestCapacityWitness$", "-test.v",
-                               "-test.timeout=3m"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              env=env, text=True) as process:
-            try:
-                verify(observe(root, process), s.f_frsize)
-            finally:
-                if process.poll() is None:
-                    process.terminate()
+        with volume(root) as target:
+            measure(target, binary)
+
+
+def measure(root, binary):
+    s = os.statvfs(root)
+    before = s.f_bavail*s.f_frsize
+    time.sleep(1)
+    background = os.statvfs(root).f_bavail*s.f_frsize-before
+    print("BLOCK6", json.dumps(dict(block=s.f_frsize, baseline=before,
+                                     background=background, tolerance=NOISE)), flush=True)
+    require(abs(background) <= NOISE, "background above budget")
+    env = dict(os.environ, LOGMANTLE_CAPACITY_WITNESS="1", LOGMANTLE_CAPACITY_ROOT=str(root))
+    with subprocess.Popen([binary, "-test.run=^TestCapacityWitness$", "-test.v",
+                           "-test.timeout=3m"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          env=env, text=True) as process:
+        try:
+            verify(observe(root, process), s.f_frsize)
+        finally:
+            if process.poll() is None:
+                process.terminate()
 
 
 if __name__ == "__main__":
