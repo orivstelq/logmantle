@@ -690,7 +690,7 @@ jobs:
           go test -count=20 -race -run 'Test(StalledOwnerReceiptBarrier|HeartbeatStallBudget|BothFollowersStalled|PortableSeal|PackedPublicationInterruptions)$' ./internal/consensus ./internal/storage
           go test -count=1 ./tools/benchmark
   read_stops:
-    if: contains(github.event.head_commit.message, '[triage6]')
+    if: contains(github.event.head_commit.message, '[triage6]') || contains(github.event.head_commit.message, '[pressure6]')
     permissions:
       actions: read
       contents: read
@@ -715,7 +715,13 @@ jobs:
       - name: Read interrupted intervals and verify observation boundaries
         env:
           LOG_READER: ${{ github.token }}
+        if: contains(github.event.head_commit.message, '[triage6]')
         run: python3 -B scripts/triage6.py
+      - name: Check pressure arms on both standard images
+        if: contains(github.event.head_commit.message, '[pressure6]')
+        env:
+          LOG_READER: ${{ github.token }}
+        run: python3 -B scripts/pressure6.py
   medium:
     if: contains(github.event.head_commit.message, '[triage6]')
     strategy:
@@ -861,12 +867,12 @@ jobs:
     needs: [contract, darwin, capacity, formats]
     if: always() && needs.contract.result == 'success' && !cancelled()
     runs-on: macos-26
-    timeout-minutes: 175
+    timeout-minutes: 280
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
-        shard: ${{ fromJSON(contains(github.event.head_commit.message, '[cycle6]') && '["sustain","arrival","election","retention","extended64","extended128","hour","compare-128-1","compare-128-4","compare-128-16","compare-128-64","compare-1024-1","compare-1024-4","compare-1024-16","compare-1024-64","compare-16384-1","compare-16384-4","compare-16384-16","compare-16384-64"]' || '["check"]') }}
+        shard: ${{ fromJSON(contains(github.event.head_commit.message, '[cycle6]') && '["native-load","native-small","native-wide","native-bulk"]' || '["check"]') }}
     steps:
       - name: Admit checkout and pinned toolchain
         shell: bash
@@ -887,7 +893,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
         run: |
-          if [ "$SHARD" = arrival ]; then
+          if [ "$SHARD" = native-load ]; then
             LOGMANTLE_CALIBRATE=1 go test -count=1 -v -run TestGeneratorCalibration ./tools/benchmark
           fi
           python3 -B scripts/run6.py "$SHARD"

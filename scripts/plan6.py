@@ -11,11 +11,24 @@ matrix = runpy.run_path("scripts/hosted-matrix.py")
 git, digest = matrix["git"], matrix["digest"]
 
 
+def provenance(shard):
+    files = ("decision6.py", "assess6.py", "audit-trials.py", "inspect6.py", "join6.py",
+             "trial_evidence.py", "plan6.py", "run6.py", "pack6.py", "hosted_guard.py",
+             "hosted-matrix.py", "retrieve-public.py", "reuse6.py")
+    # A list preserves execution order even when object keys are sorted.
+    encoded = json.dumps(list(rows(shard).items()), sort_keys=True,
+                         separators=(",", ":"), allow_nan=False).encode()
+    return dict(plan_sha256=hashlib.sha256(encoded).hexdigest(),
+                scripts={name: digest(Path("scripts")/name) for name in files})
+
+
 def contract():
     files = ["docs/cycle-6.json", "docs/cycle-6-plan.json", "docs/CYCLE-6-PROTOCOL.md",
              "scripts/plan6.py", "scripts/run6.py", "scripts/assess6.py", "scripts/audit-trials.py",
              "scripts/trial_evidence.py", "scripts/hosted_guard.py", "scripts/decision6.py",
-             "scripts/join6.py", "scripts/inspect6.py", "scripts/pack6.py", "scripts/reuse6.py"]
+             "scripts/join6.py", "scripts/inspect6.py", "scripts/pack6.py", "scripts/reuse6.py",
+             "scripts/hosted-matrix.py", "scripts/retrieve-public.py",
+             ".github/workflows/native-candidate.yml"]
     return hashlib.sha256(json.dumps({p: digest(Path(p)) for p in files},
                                      sort_keys=True).encode()).hexdigest()
 
@@ -104,8 +117,22 @@ def expand(shard):
         raise ValueError("unknown shard")
 
 
+def workloads(shard):
+    return plan["mac_jobs"].get(shard, [shard])
+
+
+def placements(system):
+    if plan["platforms"][system] == "darwin/arm64":
+        jobs = list(plan["mac_jobs"])
+        require([k for job in jobs for k in workloads(job)] == plan["shards"],
+                "macOS placement must preserve every workload exactly once in order")
+        return jobs
+    return plan["shards"]
+
+
 def rows(shard):
-    return {f"{shard}-{i:03d}-{r['study']}-{r['arm']}": r for i, r in enumerate(expand(shard))}
+    return {f"{key}-{i:03d}-{r['study']}-{r['arm']}": r for key in workloads(shard)
+            for i, r in enumerate(expand(key))}
 
 
 if __name__ == "__main__":

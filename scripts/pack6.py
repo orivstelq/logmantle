@@ -11,7 +11,7 @@ import tempfile
 import time
 
 from decision6 import parse, request
-from plan6 import audit, contract, git, plan, require, rows
+from plan6 import audit, contract, git, plan, provenance, placements, require, rows
 from trial_evidence import approved, extract, unique
 
 
@@ -59,7 +59,8 @@ def prepare(root, job, system, shard, key):
     require(re.fullmatch("[a-zA-Z0-9_/-]{1,40}", guard["filesystem"]), "filesystem")
     public = dict(job=job["id"], system=system, shard=shard, source=env["source"], tree=env["tree"],
                   version=6, run=env["run"], attempt=env["attempt"], protocol=env["protocol"],
-                  host=env["host"], binaries=env["binaries"], filesystem=guard["filesystem"])
+                  provenance=provenance(shard), host=env["host"], binaries=env["binaries"],
+                  filesystem=guard["filesystem"])
     ends = {r["label"]: r for r in parse(data.decode(), "END6 ")}
     archive = root/"rows.gz"
     with archive.open("xb") as out, gzip.GzipFile(filename="", fileobj=out, mode="wb",
@@ -88,7 +89,7 @@ def main():
     require(len(by_name) == jobs["total_count"], "job inventory")
     total, failures = 0, []
     for system in plan["platforms"]:
-        for shard in plan["shards"]:
+        for shard in placements(system):
             try:
                 job = by_name[f"measure {system} {shard}"]
                 require(job["head_sha"] == os.environ["GITHUB_SHA"] and

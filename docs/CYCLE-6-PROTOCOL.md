@@ -47,6 +47,19 @@ comparison and recovery settings, all controls and every numerical gate.
 Record per-voter observation durations and reconcile warmup failures by
 read-only lookup after stopping. An error still disqualifies the trial.
 
+## Scheduling and evidence
+
+For macOS 26 only, execute the same 19 workloads in four ordered serial
+jobs defined by mac_jobs. Start each trial with an independent cluster.
+No split intervals, overlapping sets or row substitutions. Run scheduling
+calibration before native-load. Evaluate each logical series separately.
+Two simultaneous macOS measurement VMs, 280 minutes per job, independent
+scratch admission and no cache. Linux retains one job per workload.
+Reject even a permutation of the 1921 original trial IDs or inputs on
+either system. Raw shard headers carry hashes of the ordered inputs and
+verifier scripts. A superseded image and protocol can only be read as
+historical evidence.
+
 ## Workloads
 
 * Run 12 size and concurrency combinations. Each has two A/A trials, five

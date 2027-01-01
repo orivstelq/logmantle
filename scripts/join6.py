@@ -5,7 +5,7 @@ import os
 
 from decision6 import bound, parse, request
 from inspect6 import recover
-from plan6 import contract, git, plan, require, rows
+from plan6 import contract, git, plan, placements, require, rows
 
 
 def main():
@@ -31,7 +31,7 @@ def main():
         result, = parse(data, "REPLAY6 ")
         evidence = list(parse(data, "ROW6 "))
         expected = []
-        for shard in plan["shards"]:
+        for shard in placements(system):
             job = jobs[f"measure {system} {shard}"]
             bound(job, identity, system)
             expected.extend((job["id"], label) for label in rows(shard))

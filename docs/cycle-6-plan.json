@@ -54,6 +54,35 @@
     "compare-16384-16",
     "compare-16384-64"
   ],
+  "mac_jobs": {
+    "native-load": [
+      "sustain",
+      "arrival",
+      "election",
+      "retention",
+      "extended64",
+      "extended128",
+      "hour"
+    ],
+    "native-small": [
+      "compare-128-1",
+      "compare-128-4",
+      "compare-128-16",
+      "compare-128-64",
+      "compare-1024-1",
+      "compare-1024-4",
+      "compare-1024-16",
+      "compare-1024-64"
+    ],
+    "native-wide": [
+      "compare-16384-1",
+      "compare-16384-4"
+    ],
+    "native-bulk": [
+      "compare-16384-16",
+      "compare-16384-64"
+    ]
+  },
   "rounds": 5,
   "groups": 20,
   "paired16": {

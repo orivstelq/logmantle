@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 import assess6
-from plan6 import audit, contract, digest, git, plan, require, rows
+from plan6 import audit, contract, digest, git, plan, placements, require, rows, workloads
 import reuse6
 import run6
 from trial_evidence import approved, extract, unique
@@ -63,7 +63,7 @@ def read_shard(root, log, identity, system, shard, builds, job):
     manifest = extract(path, root)
     ends = list(parse(data, "END6 "))
     inventory(cells, list(parse(data, "BEGIN6 ")), ends, manifest)
-    pairs, issues, checksums = [], [], []
+    pairs, issues, checksums = {}, [], []
     for item in ends:
         sha, label = item["sha"], item["label"]
         try:
@@ -83,7 +83,7 @@ def read_shard(root, log, identity, system, shard, builds, job):
                       flush=True)
                 raise ValueError("nonzero driver")
             result = assess6.evaluate(cells[label], t)
-            pairs.append((cells[label], result))
+            pairs[label] = (cells[label], result)
             checksums.append(sha)
             print("ROW6", json.dumps(dict(label=label, sha=sha, job=job, result=result),
                                      allow_nan=False, sort_keys=True), flush=True)
@@ -92,10 +92,17 @@ def read_shard(root, log, identity, system, shard, builds, job):
         except (KeyError, IndexError, ValueError, ArithmeticError, TypeError) as exc:
             print("INVALID6", label, sha, type(exc).__name__, str(exc)[:100], flush=True)
             issues.append(label)
+    for key in workloads(shard):
+        group = rows(key)
+        if any(label not in pairs for label in group):
+            print("MISSING6", key, [label for label in group if label not in pairs], flush=True)
+            continue
+        stats, failures = assess6.series(key, [pairs[label] for label in group])
+        print("SERIES6", key, json.dumps(stats), [k for k in group if k in issues],
+              failures, flush=True)
+        issues.extend(failures)
     require(len(pairs) == len(cells), "incomplete rows")
-    stats, failures = assess6.series(shard, pairs)
-    print("SERIES6", shard, json.dumps(stats), issues, failures, flush=True)
-    require(not issues and not failures, "binding measurement")
+    require(not issues, "binding measurement")
     return checksums
 
 
@@ -130,7 +137,7 @@ def main(system, mode):
     jobs = request(f"runs/{run}/attempts/{identity['attempt']}/jobs?per_page=100", token)
     by_name = {j["name"]: j for j in jobs["jobs"]}
     require(len(by_name) == len(jobs["jobs"]) == jobs["total_count"], "jobs")
-    shards = plan["shards"] if mode == "full" else ["check"]
+    shards = placements(system) if mode == "full" else ["check"]
     cells = {k: c for shard in shards for k, c in rows(shard).items()}
     with tempfile.TemporaryDirectory() as path:
         hashes = run6.build(Path(path), cells)

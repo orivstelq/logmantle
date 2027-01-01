@@ -9,7 +9,7 @@ import os
 import re
 import sys
 
-from plan6 import plan, require, rows
+from plan6 import plan, provenance, placements, require, rows
 from trial_evidence import approved, unique
 
 
@@ -43,9 +43,11 @@ def inspect(data, identity, system, shard, job, report=None, *, historical=False
         require(all(env[k] == v for k, v in identity.items()) and env["system"] == system
                 and env["host"]["platform"] == platforms[system] and env["version"] == 6
                 and env["job"] == job and env["shard"] == shard, "archive source")
+        if not historical:
+            require(env.get("provenance") == provenance(shard), "verifier or workload mismatch")
         for label in rows(shard):
             h = json.loads(src.readline(2048), object_pairs_hook=unique)
-            require(h["label"] == label and type(h["size"]) is int
+            require(h["label"] == label and type(h["exit"]) is int and type(h["size"]) is int
                     and 0 < h["size"] < 160_000_000, "archive framing")
             raw = src.read(h["size"])
             require(len(raw) == h["size"] and hashlib.sha256(raw).hexdigest() == h["sha"]
@@ -58,8 +60,8 @@ def inspect(data, identity, system, shard, job, report=None, *, historical=False
 
 def recover(parts, identity, system, key):
     items = [v for v in parts if v["system"] == system]
-    require({v["shard"] for v in items} == set(plan["shards"]), "missing retained shard")
-    for shard in plan["shards"]:
+    require({v["shard"] for v in items} == set(placements(system)), "missing retained shard")
+    for shard in placements(system):
         group = [v for v in items if v["shard"] == shard]
         require([v["part"] for v in group] == list(range(len(group))) and
                 len({v["job"] for v in group}) == 1, "piece order")

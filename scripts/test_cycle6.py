@@ -8,7 +8,7 @@ import unittest
 from assess6 import evaluate, quantiles, series, verify_recovery
 from decision6 import bound, check_env, inventory
 from inspect6 import inspect
-from plan6 import cell, plan, rows
+from plan6 import cell, plan, placements, provenance, rows
 
 
 def fixture():
@@ -111,7 +111,7 @@ class Contract(unittest.TestCase):
     def test_persisted_bytes(self):
         identity = dict(source="a"*40, tree="b"*40, protocol="c"*64, run="1", attempt="1")
         env = dict(identity, system="ubuntu-26.04", shard="hour", job=1, version=6,
-                   host=dict(platform="linux/amd64"))
+                   host=dict(platform="linux/amd64"), provenance=provenance("hour"))
         raw = json.dumps(fixture(), sort_keys=True).encode()
         sha = hashlib.sha256(raw).hexdigest()
         label, = rows("hour")
@@ -122,10 +122,31 @@ class Contract(unittest.TestCase):
             return list(inspect(gzip.compress(data), identity, "ubuntu-26.04", "hour", 1))
 
         self.assertEqual(read(prefix+raw), [(1, label, sha, 1)])
+        for attr in ("scripts", "plan_sha256"):
+            altered = copy.deepcopy(env)
+            del altered["provenance"][attr]
+            with self.assertRaises(ValueError):
+                read((json.dumps(altered)+"\n"+json.dumps(meta)+"\n").encode()+raw)
         for bad in (prefix+raw[:-1], prefix+raw+b"x", prefix+raw*2,
                     prefix.replace(sha.encode(), b"e"*64)+raw):
             with self.assertRaises(ValueError):
                 read(bad)
+
+    def test_placement(self):
+        expected = [row for k in plan["shards"] for row in rows(k).items()]
+        self.assertEqual(len(expected), 1921)
+        self.assertEqual(len(dict(expected)), 1921)
+        for system in plan["platforms"]:
+            actual = [r for j in placements(system) for r in rows(j).items()]
+            self.assertEqual(actual, expected)
+        for job, group in plan["mac_jobs"].items():
+            for wrong in (group[:-1], group*2, group[::-1]):
+                plan["mac_jobs"][job] = wrong
+                try:
+                    with self.assertRaises(ValueError):
+                        placements("macos-26")
+                finally:
+                    plan["mac_jobs"][job] = group
 
     def test_numerical(self):
         self.assertEqual(quantiles(list(range(1, 101))), [50, 95, 99, 100])
