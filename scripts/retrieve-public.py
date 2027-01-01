@@ -55,6 +55,9 @@ def request(path, key, binary=False):
 
 
 def expected(job):
+    if job == "extended":
+        return {f"window-128-packed-{rep}{suffix}" for rep in range(4)
+                for suffix in ("", "-reread")}
     if job == "timing":
         return ({f"{mode}-16-{phase}-0{suffix}" for mode in modes for phase in range(20)
                  for suffix in ("", "-tick100")} |
@@ -75,7 +78,7 @@ def recover(log, root, name, rev):
     for line in log.read_text(encoding="utf-8-sig").splitlines():
         line = re.sub(r"^\d{4}-\d\d-\d\dT\S+\s+", "", line)
         if line.startswith("TRIAL5 "):
-            chunks = line.split()
+            chunks = line.strip().split()
             if len(chunks) != 4 or not chunks[2].isdecimal():
                 malformed += 1
                 continue
@@ -112,6 +115,9 @@ def recover(log, root, name, rev):
         try:
             require(re.fullmatch("[a-f0-9]{64}", sha) and sha not in index.values(), "digest")
             blocks = parts[sha]
+            missing = set(range(meta["chunks"]))-set(blocks)
+            if missing:
+                print(json.dumps(dict(label=label, lost_indices=sorted(missing), chunks=meta["chunks"])))
             require(set(blocks) == set(range(meta["chunks"])), "missing part")
             wire = "".join(blocks[i] for i in range(len(blocks))).encode("ascii")
             require(hashlib.sha256(wire).hexdigest() == meta["encoded_sha256"], "wire")
@@ -133,6 +139,15 @@ def recover(log, root, name, rev):
         r = record.get(label, {})
         summary = {k: r[k] for k in ("read_ms", "success", "attempts", "warm", "missed", "elapsed",
                    "limited", "rate", "exit") if type(r.get(k)) in (int, float, bool)}
+        metrics = r.get("metrics", {})
+        if type(r.get("cpu")) in (float, int):
+            summary["cpu"] = r["cpu"]
+        if type(r.get("peak_kib")) is int:
+            summary["peak_kib"] = r["peak_kib"]
+        if type(metrics.get("per_second")) in (int, float):
+            summary["rate"] = metrics["per_second"]
+        if type(metrics.get("p95_ms")) in (int, float):
+            summary["p95_ms"] = metrics["p95_ms"]
         print(json.dumps(dict(unverified_summary=label, **summary)))
     invalid = []
     for label, sha in sorted(index.items()):
@@ -142,7 +157,16 @@ def recover(log, root, name, rev):
                      attempted=t["Attempts"], missed=t["Missed"], limited=t["CapacityLimited"],
                      warm=t["Warm"], unknown=t["Accounting"]["Unknown"])
         try:
-            if name != "endurance":
+            if name == "extended":
+                require(row["evidence"] == sha and row["sha"] == rev
+                        and t["Mode"] == "window" and t["WindowMiB"] == 128, "window")
+                stats.update(cpu=t["CPUSeconds"], elapsed=t["DurationNS"], peak=t["RSSKiB"],
+                             restored=t["ExtendedCheck"]["Stage"] == "complete",
+                             terms=[v.get("Term") for v in t["Foreground"]["Status"]],
+                             tick_ms=[v.get("Diagnostics", {}).get("TickDelayNS", 0)/1e6
+                                      for v in t["Foreground"]["Status"]])
+                require(row["exit"] == 0 and not row.get("failures"), "incomplete window")
+            elif name != "endurance":
                 require(row["raw"] == sha and row["exit"] == 0 and row["state"] == "completed",
                         "unfinished")
             if name == "timing":
@@ -168,12 +192,12 @@ def recover(log, root, name, rev):
                 _, arm, size, num, rep = label.split("-")
                 require((t["Mode"], t["Size"], t["Producers"]) ==
                         ("paired", int(size), int(num)), "pair identity")
-            else:
+            elif name == "endurance":
                 require(t["Mode"] == "soak", "wrong soak")
             values = sorted(t["LatencyNS"])
             stats["ms"] = [values[math.ceil(len(values)*q)-1]/1e6 for q in (.5, .95, .99, 1)]
             audit["rss"](t)
-            metrics = audit["audit"](t, strict=name != "endurance")
+            metrics = audit["audit"](t, strict=name not in ("endurance", "extended"))
             stats.update(rate=metrics["per_second"], peak_kib=metrics["peak_kib"],
                          worst=max(metrics["writes"]), local=metrics["local"],
                          removed=metrics["removed"], turns=metrics["turns"])
@@ -192,7 +216,8 @@ def main():
     key = os.environ.pop("LOG_READER")
     run, attempt, rev = os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"], os.environ["GITHUB_SHA"]
     if sys.argv[1:] == ["--previous"]:
-        sources = [("53127507648", "1", "053e7b4012a3bb9f1149d201e64cf9916bf3fad4")]
+        sources = [("53129415847", "1", "a6d766d0099415831039bbe4249e2c66aecdad4d"),
+                   ("53128684911", "1", "41620952656aed77888a0ae22bf2aa4fbe69b745")]
     elif sys.argv[1:] == ["--archive"]:
         sources = [("53127507648", "1", "053e7b4012a3bb9f1149d201e64cf9916bf3fad4"),
                    ("53128684911", "1", "41620952656aed77888a0ae22bf2aa4fbe69b745")]
@@ -202,7 +227,8 @@ def main():
     ok = True
     for run, attempt, rev in sources:
         jobs = request(f"runs/{run}/attempts/{attempt}/jobs?per_page=100", key)["jobs"]
-        for name in ("timing", "diagnostics (pairs)", "endurance"):
+        names = ("extended",) if run == "53129415847" else ("timing", "diagnostics (pairs)", "endurance")
+        for name in names:
             if name == "endurance" and sys.argv[1:] == ["--previous"]:
                 continue
             try:

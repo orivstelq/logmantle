@@ -63,6 +63,8 @@ type failure struct {
 
 // No event data, credentials, addresses or storage paths enter the result.
 type trialResult struct {
+	Reconciliation []observation
+
 	ProbeCode       uint32
 	ProbeDetailHash [32]byte
 
@@ -410,6 +412,18 @@ func (g *trialGroup) kill(t *trialResult) error {
 // reachable quorum can still confirm the exact producer and bytes.
 // These diagnostic reads occur after measurement. Never resend a write.
 func (g *trialGroup) reconcileFailures(t *trialResult) {
+	// A term change can span the last timed observation. Preserve
+	// that observation. Wait separately for a possible read target.
+	// Only LookupReceipt can establish the original offset.
+	deadline := time.Now().Add(5 * time.Second)
+	for g.ctx.Err() == nil && time.Now().Before(deadline) {
+		obs := g.observe(0)
+		t.Reconciliation = append(t.Reconciliation, obs)
+		if lookupCandidate(obs) != 0 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	for id := uint64(1); id <= 3; id++ {
 		c, err := streamclient.Dial(g.ports[id+2], benchCluster, id, demokit.TLSFiles(filepath.Join(g.dir, "client"), "stream"))
 		for i := range t.Failed {
@@ -439,6 +453,20 @@ func (g *trialGroup) reconcileFailures(t *trialResult) {
 		f := &t.Failed[i]
 		f.ResolvedOffset = consistentReceipt(f.Receipts)
 	}
+}
+
+func lookupCandidate(obs observation) uint64 {
+	for _, v := range obs.Status {
+		if v.ID == 0 || v.ID > 3 || v.Term == 0 || v.Stopped || !v.IsLeader || v.Leader != v.ID || v.Applied != v.Commit {
+			continue
+		}
+		for _, peer := range obs.Status {
+			if peer.ID != 0 && peer.ID <= 3 && peer.ID != v.ID && !peer.Stopped && peer.Term == v.Term && peer.Leader == v.ID {
+				return v.ID
+			}
+		}
+	}
+	return 0
 }
 
 func consistentReceipt(receipts [3]uint64) uint64 {

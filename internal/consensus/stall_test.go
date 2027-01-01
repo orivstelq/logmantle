@@ -1,6 +1,9 @@
 package consensus
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 // Withhold the leader's Ready work and all outbound traffic while
 // followers tick. No local persistence or quorum ack may be inferred
@@ -40,5 +43,44 @@ func TestHeartbeatStallBudget(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// A stalled pair of followers cannot be counted as a majority.
+// Reproduce a full pending group across two quorum check intervals.
+func TestBothFollowersStalled(t *testing.T) {
+	c := newNetwork(t)
+	c.elect(t, 1)
+	leader := c.nodes[1]
+	term := leader.Status().Term
+	c.blocked[1] = true
+	var pending [64]Ticket
+	for i := range pending {
+		pending[i] = c.append(t, 1, "pending")
+		c.pump(t)
+		noReceipt(t, pending[i])
+	}
+	for range 2 * ElectionTicks {
+		if err := leader.Tick(); err != nil {
+			t.Fatal(err)
+		}
+		if err := leader.Drain(); err != nil {
+			t.Fatal(err)
+		}
+		c.pump(t)
+	}
+	if s := leader.Status(); s.IsLeader || s.Term != term || s.Events != 0 || s.Last <= s.Commit {
+		t.Fatal("expected isolated owner to lose quorum without a higher term", s)
+	}
+	for _, ticket := range pending {
+		if r := receipt(t, ticket); !errors.Is(r.Err, ErrUnknown) || !errors.Is(r.Err, ErrNotLeader) {
+			t.Fatal("missing ambiguity after quorum loss", r)
+		}
+	}
+	c.elect(t, 2)
+	next := c.append(t, 2, "confirmed")
+	c.pump(t)
+	if r := receipt(t, next); r.Err != nil || r.Offset != 1 {
+		t.Fatal("successor offset", r)
 	}
 }

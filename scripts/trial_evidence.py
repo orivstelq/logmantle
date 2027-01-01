@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import time
 
 labels = set("""short paired sustained scheduled large steady-kill turnover-kill window soak
     ready launch operator-ready client-construction policy authenticated-fetch warmup
@@ -51,14 +52,19 @@ def emit(label, path):
     if not clean:
         print(json.dumps(dict(withheld=label, sha256=sha, reason="outside public schema")), flush=True)
         return False
-    data = base64.b64encode(gzip.compress(raw, compresslevel=3, mtime=0))
+    data = base64.b64encode(gzip.compress(raw, compresslevel=6, mtime=0))
     if gzip.decompress(base64.b64decode(data, validate=True)) != raw:
         raise ValueError("lossy encoding")
     print(json.dumps(dict(evidence_id=label, sha256=sha, size=len(raw),
                           encoded_sha256=hashlib.sha256(data).hexdigest(),
-                          chunks=(len(data)+5999)//6000)), flush=True)
-    for i in range(0, len(data), 6000):
-        print("TRIAL5", sha, i//6000, data[i:i+6000].decode("ascii"))
+                          chunks=(len(data)+2999)//3000)), flush=True)
+    # The child has already exited. Keep each log record below a
+    # single pipe write and bound bursts during evidence transfer.
+    for i in range(0, len(data), 3000):
+        if i and i % 120000 == 0:
+            sys.stdout.flush()
+            time.sleep(.04)
+        print(f"TRIAL5 {sha} {i//3000} {data[i:i+3000].decode('ascii')}", flush=True)
     sys.stdout.flush()
     return True
 

@@ -41,6 +41,24 @@ func TestExpiredSlotCannotStartRPC(t *testing.T) {
 	}
 }
 
+func TestPostFailureObservation(t *testing.T) {
+	var obs observation
+	v, peer := &obs.Status[0], &obs.Status[1]
+	v.ID, v.Leader, v.Term, v.Commit, v.Applied, v.IsLeader = 1, 1, 4, 12, 12, true
+	peer.ID, peer.Leader, peer.Term = 2, 1, 3
+	if lookupCandidate(obs) != 0 {
+		t.Fatal("stale term")
+	}
+	peer.Term++
+	if lookupCandidate(obs) != 1 {
+		t.Fatal("no read target")
+	}
+	v.Applied--
+	if lookupCandidate(obs) != 0 {
+		t.Fatal("pending application")
+	}
+}
+
 func TestFailureReceiptEvidence(t *testing.T) {
 	for _, tc := range []struct {
 		offsets [3]uint64
