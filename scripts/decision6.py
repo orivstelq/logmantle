@@ -50,6 +50,13 @@ def inventory(cells, starts, ends, manifest):
             [row["sha"] for row in ends] == list(manifest), "wrong raw set")
 
 
+def extended_target(t):
+    views = [t["Before"], t["After"]]
+    views.extend(t["ExtendedCheck"][k] for k in ("Rejoin", "BeforeCold", "Cold"))
+    require(all(len(o["Status"]) == 3 and all(v["Diagnostics"]["MemoryTarget"] == 52*1024**2
+                for v in o["Status"]) for o in views), "extended runtime target")
+
+
 def read_shard(root, log, identity, system, shard, builds, job):
     path = root/"log"
     path.write_bytes(log)
@@ -83,6 +90,8 @@ def read_shard(root, log, identity, system, shard, builds, job):
                       flush=True)
                 raise ValueError("nonzero driver")
             result = assess6.evaluate(cells[label], t)
+            if cells[label]["window"] > 32:
+                extended_target(t)
             pairs[label] = (cells[label], result)
             checksums.append(sha)
             print("ROW6", json.dumps(dict(label=label, sha=sha, job=job, result=result),

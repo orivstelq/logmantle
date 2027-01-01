@@ -6,7 +6,7 @@ import json
 import unittest
 
 from assess6 import evaluate, quantiles, series, verify_recovery
-from decision6 import bound, check_env, inventory
+from decision6 import bound, check_env, extended_target, inventory
 from inspect6 import inspect
 from plan6 import cell, plan, placements, provenance, rows
 
@@ -131,6 +131,19 @@ class Contract(unittest.TestCase):
                     prefix.replace(sha.encode(), b"e"*64)+raw):
             with self.assertRaises(ValueError):
                 read(bad)
+
+    def test_extended_target(self):
+        def view():
+            return dict(Status=[dict(Diagnostics=dict(MemoryTarget=52*1024**2)) for _ in range(3)])
+        life = dict(Rejoin=view(), BeforeCold=view(), Cold=view())
+        t = dict(Before=view(), After=view(), ExtendedCheck=life)
+        extended_target(t)
+        for obs in [t["Before"], t["After"], *life.values()]:
+            for voter in obs["Status"]:
+                voter["Diagnostics"]["MemoryTarget"] = 0
+                with self.assertRaises(ValueError):
+                    extended_target(t)
+                voter["Diagnostics"]["MemoryTarget"] = 52*1024**2
 
     def test_placement(self):
         expected = [row for k in plan["shards"] for row in rows(k).items()]

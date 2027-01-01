@@ -76,6 +76,7 @@ type Diagnostics struct {
 	LagWaits, LagExpirations uint64
 
 	TickMS, TickDelayNS uint64
+	MemoryTarget        uint64
 	PeerRTT             [5]uint64
 	Phases              ElectionPhases
 

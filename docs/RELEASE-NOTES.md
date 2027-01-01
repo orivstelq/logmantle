@@ -13,6 +13,10 @@ membership, synchronous persistence and applied read barrier remain.
 | Packed 32 MiB | Recognize the current manifest and use matching options on every voter. | Restore a verified backup to an isolated compatible group. |
 | Extended | Enable packed and extended settings together on a fresh group. | Keep an extended-capable binary and compatible backups. |
 
+Standalone extended voters default to a 52 MiB Go memory target per voter.
+An explicit GOMEMLIMIT takes precedence. Monitor RSS and collection work
+during compaction. This soft target does not limit retained bytes.
+
 Omitted settings select a 60 ms tick and a maximum of eight already
 queued appends. Explicit 100 ms and one preserve the previous scheduling
 settings. There is no automatic expiration. Inline rewrites can consume

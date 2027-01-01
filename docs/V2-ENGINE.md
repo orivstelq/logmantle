@@ -202,6 +202,15 @@ Watch follower lag, admission waits, pinned bytes and snapshot failures
 during transfers. The extended leader can pause new admissions for up to
 750 ms per lag episode. Processing of ticks and peer traffic continues.
 
+Standalone extended voters use a 52 MiB Go runtime memory target per
+process when no explicit GOMEMLIMIT is set. This leaves room for memory
+outside the managed heap and delays in page reclamation. It can increase
+collection work. Check Diagnostics.MemoryTarget in bytes and synchronized
+resident memory separately. Zero means the runtime target is unlimited.
+Set GOMEMLIMIT=off explicitly to retain the previous unlimited behavior.
+The target does not cap RSS, shrink retention or change on-disk limits.
+Regular 32 MiB voters and embedded hosts keep their existing runtime policy.
+
 ## Backup, upgrade and rollback
 
 1. For v1, fence writers and stop all original voters at a common fully

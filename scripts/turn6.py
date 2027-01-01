@@ -9,8 +9,8 @@ from assess6 import evaluate
 from plan6 import audit, cell, digest, git, plan, require
 from trial_evidence import emit
 
-base = "df0554f357a3d6f7f23576248613042e7eddfa10"
-tree = "a10afb7952ead50a9d4dfba43c30f005ce1b11ce"
+base = "302424dac233d98bb5c522e23611ae34464a3e01"
+tree = "256285559200faa6884b8acf2cb15fc0fafa5017"
 
 
 def experiment(root):
@@ -31,9 +31,9 @@ def experiment(root):
     print("DRIVER6", digest(root/"driver"))
     bad = []
     require("GOMEMLIMIT" not in os.environ, "unexpected memory control")
-    schedule = [("old", 0), ("new", 0), ("new", 48), ("old", 48)]
+    schedule = [("old", 0), ("new", 0), ("new", 48)]
     for i, (arm, budget) in enumerate(schedule + schedule[::-1]):
-        batch = 0 if i < 4 else 64
+        batch = 0 if i < len(schedule) else 64
         wrapper = root/f"launch-{i}"
         control = f"export GOMEMLIMIT={budget}MiB\n" if budget else ""
         wrapper.write_text(f'#!/bin/sh\n{control}exec "$(dirname "$0")/{arm}" "$@"\n')
@@ -49,6 +49,10 @@ def experiment(root):
             require(emit(label, path), "withheld")
             t = audit["load"](path)
             obs = (t["Series"] or [])+[t["After"]]
+            targets = [v.get("Diagnostics", {}).get("MemoryTarget") for v in t["Before"]["Status"]]
+            print("TARGET6", label, targets, flush=True)
+            if arm == "new":
+                require(targets == [(budget or 52)*1024**2]*3, "wrong target")
             print("TURN6", json.dumps(dict(label=label, exit=result.returncode, calls=t["Success"],
                   failed=len(t["Failed"] or []), seconds=t["DurationNS"]/1e9, peak=t["RSSKiB"],
                   tick_ms=[v.get("Diagnostics", {}).get("TickDelayNS", 0)/1e6 for v in t["After"]["Status"]],

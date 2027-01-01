@@ -41,6 +41,12 @@ def main():
                 rows = (t["Series"] or [])+[t["After"]]
                 diagnostics = [v["Diagnostics"] for row in rows for v in row["Status"] if v.get("Diagnostics")]
                 errors = t["Failed"] or []
+                if errors:
+                    for obs in [t["After"], *(t["Reconciliation"] or [])[:3]]:
+                        print("DELAY6", job, label, [[v["ID"], v["Term"], v["Events"],
+                              v.get("Diagnostics", {}).get("TickDelayNS"),
+                              v.get("Diagnostics", {}).get("LastSlowSync")] for v in obs["Status"]])
+                    print("LOOKUP6", sorted(set(tuple(f["LookupCode"]) for f in errors)))
                 print("PRESSURE6", job, label, sha, json.dumps(dict(
                       calls=t["Success"], failures=len(errors), unresolved=sum(not x["ResolvedOffset"] for x in errors),
                       status_errors=sum(bool(row["Errors"]) for row in rows),

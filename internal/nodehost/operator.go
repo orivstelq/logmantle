@@ -92,8 +92,11 @@ func (s *operatorServer) start(h *Host) {
 		d.HeapObjects = m.HeapObjects
 		d.HeapReleased = m.HeapReleased
 		d.HeapLive, d.HeapInUse, d.HeapGoal, d.Goroutines = m.HeapAlloc, m.HeapInuse, m.NextGC, uint64(runtime.NumGoroutine())
-		samples := []metrics.Sample{{Name: "/cpu/classes/gc/mark/assist:cpu-seconds"}, {Name: "/sched/latencies:seconds"}}
+		samples := []metrics.Sample{{Name: "/cpu/classes/gc/mark/assist:cpu-seconds"}, {Name: "/sched/latencies:seconds"}, {Name: "/gc/gomemlimit:bytes"}}
 		metrics.Read(samples)
+		if target := samples[2].Value.Uint64(); target < math.MaxInt64 {
+			d.MemoryTarget = target
+		}
 		d.AssistNS = uint64(samples[0].Value.Float64() * 1e9)
 		hist := samples[1].Value.Float64Histogram()
 		var sum, total uint64

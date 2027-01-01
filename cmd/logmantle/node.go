@@ -4,12 +4,28 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
+	"os"
+	"runtime/debug"
 	"time"
 
 	"github.com/orivstelq/logmantle/internal/config"
 	"github.com/orivstelq/logmantle/internal/nodehost"
 	"github.com/spf13/cobra"
 )
+
+// Reserve room for the runtime, executable and filesystem mappings under
+// the three-voter resident budget. This is a soft target for standalone
+// extended voters only. Never change an embedding process or user limit.
+const extendedMemoryTarget = 52 << 20
+
+func nodeMemory(extended bool) func() {
+	if _, configured := os.LookupEnv("GOMEMLIMIT"); !extended || configured || debug.SetMemoryLimit(-1) != math.MaxInt64 {
+		return func() {}
+	}
+	previous := debug.SetMemoryLimit(extendedMemoryTarget)
+	return func() { debug.SetMemoryLimit(previous) }
+}
 
 func nodeCommand() *cobra.Command {
 	root := &cobra.Command{Use: "node", Short: "Initialize and run a Logmantle node"}
@@ -37,6 +53,8 @@ func nodeCommand() *cobra.Command {
 				events.Error("node_start_failed", "stage", "config")
 				return err
 			}
+			restore := nodeMemory(cfg.Runtime != nil && cfg.Runtime.Extended)
+			defer restore()
 			node, err := nodehost.StartLogged(cmd.Context(), cfg, events)
 			if err != nil {
 				events.Error("node_start_failed", "node", cfg.NodeID)
