@@ -91,7 +91,17 @@ cannot resolve the measured-count contradiction. Keep every early stop.
 Only a genuine uninterrupted 30 seconds before exhaustion can qualify
 under the original alternative. A different count or capacity needs an
 explicit prospective protocol decision and new evidence. Never substitute
-the 512-call study. After independent clearance, follow normal review,
+the 512-call study.
+
+For Cycle 4 use its original binary and explicit packed flag. For Cycle 5
+use the fresh default. On both packed comparisons verify two arrays of
+three positive manifest generations in each raw result. Check each
+voter advances between the two observations. Cycle 4 omits the status
+bit, so neither a zero decoded by a newer client nor the command line
+alone proves the format. Preserve failed earlier rows and keep the
+small manifest preflight outside the full plan.
+
+After independent clearance, follow normal review,
 merge-tree verification, main CI, tag conflict checks, draft asset
 verification, public installation and rollback checks and Pages validation
 in that order.

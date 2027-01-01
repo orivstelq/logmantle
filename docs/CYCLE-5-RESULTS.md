@@ -173,3 +173,12 @@ on each voter. Do not open a second writer. Keep the actual status
 checks on Cycle 5. Keep all timed work, syncs, commands, caps and the
 older immutable binaries unchanged. Check the two arms directly before
 the new full run. Never count the smoke check in the matrix.
+
+The [format preflight](https://github.com/orivstelq/logmantle/actions/runs/53133697714/job/164535695130)
+passed the short and paired cases on both arms at 1 KiB and four
+producers. The manifest reader tests reject a changed checksum, the
+wrong voter, another cluster, inline storage and extended storage.
+The comparison gate also rejects missing or stagnant generations.
+Validate the full rotated plan on the next frozen revision. Preserve
+the failed d6cb103 comparison rows and audit its independent timing,
+transport and endurance data under that revision only.
