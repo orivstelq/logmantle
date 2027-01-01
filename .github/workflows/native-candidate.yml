@@ -192,7 +192,14 @@ jobs:
           python3 -B scripts/test_candidate.py -v
           gofmt -d internal/peer internal/recovery internal/storage internal/consensus tools/benchmark internal/config internal/nodehost
       - name: Compare both formats on one runner and expose observed failures
-        run: python3 -B scripts/window-comparison.py
+        env:
+          STALL_STUDY: ${{ contains(github.event.head_commit.message, '[stall]') }}
+        run: |
+          if [ "$STALL_STUDY" = true ]; then
+            python3 -B scripts/window-comparison.py --stall
+          else
+            python3 -B scripts/window-comparison.py
+          fi
   extended:
     if: contains(github.event.head_commit.message, '[windows]')
     runs-on: ubuntu-24.04
@@ -286,12 +293,12 @@ jobs:
       - name: Compare matched groups on the same runner
         run: python3 -B scripts/hosted-matrix.py
   diagnostics:
-    if: contains(github.event.head_commit.message, '[diagnostics]') || contains(github.event.head_commit.message, '[profiles]') || contains(github.event.head_commit.message, '[followup]')
+    if: contains(github.event.head_commit.message, '[stall]') || contains(github.event.head_commit.message, '[diagnostics]') || contains(github.event.head_commit.message, '[profiles]') || contains(github.event.head_commit.message, '[followup]')
     strategy:
       fail-fast: false
       max-parallel: 3
       matrix:
-        suite: ${{ fromJSON(contains(github.event.head_commit.message, '[diagnostics]') && '["profile","transport","batch","pressure","pairs"]' || contains(github.event.head_commit.message, '[followup]') && '["pressure","pairs"]' || '["profile"]') }}
+        suite: ${{ fromJSON(contains(github.event.head_commit.message, '[stall]') && '["pressure"]' || contains(github.event.head_commit.message, '[diagnostics]') && '["profile","transport","batch","pressure","pairs"]' || contains(github.event.head_commit.message, '[followup]') && '["pressure","pairs"]' || '["profile"]') }}
     env:
       SUITE: ${{ matrix.suite }}
     runs-on: ubuntu-24.04

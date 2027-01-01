@@ -16,7 +16,7 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def measure(root, window, packed, repeat):
+def measure(root, window, packed, repeat, tick=0):
     driver = root / "driver"
     voter = root / "voter"
     label = f"window-{window}-{'packed' if packed else 'inline'}-{repeat}"
@@ -24,6 +24,10 @@ def measure(root, window, packed, repeat):
     command = [str(driver), "-binary", str(voter), "-trial", "window",
                "-producers", "64", "-size", "16384", "-append-batch-size", "64",
                "-window-mib", str(window)]
+    if tick:
+        command.extend(["-trial-tick-ms", str(tick)])
+        label += f"-tick{tick}"
+        path = root / (label + ".json")
     if window in (64, 128):
         command.append("-extended-window")
     if not packed:
@@ -43,7 +47,15 @@ def measure(root, window, packed, repeat):
         row.update(success=t["Success"], samples=t["Samples"], elapsed=t["DurationNS"],
                    attempts=t["Attempts"], warm=t["Warm"], syncs=t["Syncs"], cpu=t["CPUSeconds"],
                    missing=len(t["SampleFailures"] or []), peak_kib=t["RSSKiB"])
-        if any(v["Diagnostics"]["TickMS"] != 50 or v["Diagnostics"]["Packed"] is not packed or
+        row.update(rpc_outcomes=t["Accounting"],
+                   unresolved=sum(not x["ResolvedOffset"] for x in (t["Failed"] or [])),
+                   errors=[dict(code=x["Code"], lookups=x["LookupCode"], offsets=x["Receipts"])
+                           for x in (t["Failed"] or [])],
+                   progress=[[dict(id=v.get("ID"), term=v.get("Term"), leader=v.get("Leader"),
+                                   commit=v.get("Commit"), applied=v.get("Applied"),
+                                   tick_delay=v.get("Diagnostics", {}).get("TickDelayNS"))
+                              for v in p["Status"]] for p in (t["Before"], t["Foreground"], t["After"])])
+        if any(v["Diagnostics"]["TickMS"] != (tick or 50) or v["Diagnostics"]["Packed"] is not packed or
                v["Diagnostics"]["Extended"] is not (window >= 64)
                for v in t["After"]["Status"]):
             raise ValueError("unexpected persisted format")
@@ -110,6 +122,12 @@ def main():
         cells.extend((32, p, r) for r in (1, 2) for p in ((True, False) if r == 1 else (False, True)))
         if sys.argv[1:] == ["--extended"]:
             cells = [(w, True, i) for i in range(2) for w in ((64, 128) if i == 0 else (128, 64))]
+        elif sys.argv[1:] == ["--stall"]:
+            pairs = [(rep, ms) for rep in range(6)
+                     for ms in ((0, 60, 100), (60, 100, 0), (100, 0, 60),
+                                (100, 60, 0), (60, 0, 100), (0, 100, 60))[rep]]
+            results = [measure(root, 32, True, rep, ms) for rep, ms in pairs]
+            return int(not all(results))
         elif sys.argv[1:]:
             raise ValueError("unsupported schedule")
         passed = [measure(root, w, p, r) for w, p, r in cells]

@@ -42,12 +42,19 @@ var (
 )
 
 type observation struct {
+	StatusErrors [3][32]byte
+
 	StartedNS int64
 	Errors    []string
 	AtNS      int64
 	Status    [3]consensus.Status
 }
 type failure struct {
+	Code       uint32
+	LookupCode [3]uint32
+	DetailHash [32]byte
+	Receipts   [3]uint64
+
 	Worker, Sequence int
 	Err              string
 	ElapsedNS        int64
@@ -167,7 +174,8 @@ func (g *trialGroup) observe(skip uint64) observation {
 		}
 		err := readStatus(&g.http, addr, uint64(i+1), &s.Status[i])
 		if err != nil {
-			s.Errors = append(s.Errors, fmt.Sprintf("voter %d: %v", i+1, err))
+			s.StatusErrors[i] = sha256.Sum256([]byte(err.Error()))
+			s.Errors = append(s.Errors, "unknown")
 		}
 	}
 	s.AtNS = time.Since(g.start).Nanoseconds()
@@ -219,7 +227,8 @@ func (g *trialGroup) run(t *trialResult, cap int, duration time.Duration) {
 				}
 				elapsed := time.Since(intended).Nanoseconds()
 				if err != nil {
-					r.fail = &failure{Worker: worker, Sequence: seq, ElapsedNS: elapsed, Err: err.Error()}
+					r.fail = &failure{Worker: worker, Sequence: seq, ElapsedNS: elapsed,
+						Err: a.Outcome, Code: uint32(status.Code(err)), DetailHash: sha256.Sum256([]byte(err.Error()))}
 					break
 				}
 				r.lat = append(r.lat, elapsed)
@@ -382,6 +391,54 @@ func (g *trialGroup) kill(t *trialResult) error {
 		time.Sleep(12 * time.Millisecond)
 	}
 	return errors.New("no linearizable successor within 12 seconds")
+}
+
+// A failed call never qualifies. Preserve the original offset if any
+// reachable quorum can still confirm the exact producer and bytes.
+// These diagnostic reads occur after measurement. Never resend a write.
+func (g *trialGroup) reconcileFailures(t *trialResult) {
+	for id := uint64(1); id <= 3; id++ {
+		c, err := streamclient.Dial(g.ports[id+2], benchCluster, id, demokit.TLSFiles(filepath.Join(g.dir, "client"), "stream"))
+		for i := range t.Failed {
+			t.Failed[i].LookupCode[id-1] = ^uint32(0)
+		}
+		if err != nil {
+			continue
+		}
+		ctx, stop := context.WithTimeout(g.ctx, 10*time.Second)
+		for i := range t.Failed {
+			if ctx.Err() != nil {
+				break
+			}
+			f := &t.Failed[i]
+			inner, end := context.WithTimeout(ctx, time.Second)
+			rec, e := c.LookupReceipt(inner, &wire.AppendRequest{Producer: fmt.Sprintf("producer-%d", f.Worker), Sequence: uint64(f.Sequence), Payload: g.trialPayload(f.Worker, f.Sequence)})
+			end()
+			f.LookupCode[id-1] = uint32(status.Code(e))
+			if e == nil && rec.Duplicate && rec.Offset > 0 {
+				f.Receipts[id-1] = rec.Offset
+			}
+		}
+		stop()
+		c.Close()
+	}
+	for i := range t.Failed {
+		f := &t.Failed[i]
+		f.ResolvedOffset = consistentReceipt(f.Receipts)
+	}
+}
+
+func consistentReceipt(receipts [3]uint64) uint64 {
+	var confirmed uint64
+	for _, offset := range receipts {
+		if offset != 0 {
+			if confirmed != 0 && confirmed != offset {
+				return 0
+			}
+			confirmed = offset
+		}
+	}
+	return confirmed
 }
 
 func qualification(binary string, batch int) (t trialResult, err error) {
@@ -643,15 +700,8 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 		return t, errors.New("noncontiguous acknowledged offsets")
 	}
 	if len(t.Failed) > 0 {
-		for i, f := range t.Failed {
-			inner, end := context.WithTimeout(ctx, time.Second)
-			rec, e := g.clients[0].LookupReceipt(inner, &wire.AppendRequest{Producer: fmt.Sprintf("producer-%d", f.Worker), Sequence: uint64(f.Sequence), Payload: g.trialPayload(f.Worker, f.Sequence)})
-			end()
-			if e == nil {
-				t.Failed[i].ResolvedOffset = rec.Offset
-			}
-		}
 		t.After = g.observe(0)
+		g.reconcileFailures(&t)
 		return t, errors.New("unexpected append failure")
 	}
 	if ctx.Err() != nil {

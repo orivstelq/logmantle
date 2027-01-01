@@ -30,6 +30,23 @@ func TestCommonPayloadReservations(t *testing.T) {
 	}
 }
 
+func TestFailureReceiptEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		offsets [3]uint64
+		want    uint64
+	}{
+		{[3]uint64{}, 0},
+		{[3]uint64{0, 17, 0}, 17},
+		{[3]uint64{17, 17, 0}, 17},
+		{[3]uint64{0, 17, 19}, 0},
+		{[3]uint64{19, 17, 17}, 0},
+	} {
+		if got := consistentReceipt(tc.offsets); got != tc.want {
+			t.Fatal(tc, got)
+		}
+	}
+}
+
 func TestGeneratorCalibration(t *testing.T) {
 	if os.Getenv("LOGMANTLE_CALIBRATE") != "1" {
 		t.Skip("isolated scheduler calibration only")

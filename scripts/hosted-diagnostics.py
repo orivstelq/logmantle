@@ -71,8 +71,11 @@ def trial(root, label, name, mode, size, workers, args=(), capture=None):
         row.update(warm=t["Warm"], warm_ns=t["WarmNS"], capacity=t["CapacityLimited"],
                    unresolved=sum(not x["ResolvedOffset"] for x in (t["Failed"] or [])),
                    failed=len(t["Failed"] or []))
+        row["reconciliation"] = [dict(code=x["Code"], lookups=x["LookupCode"], offsets=x["Receipts"])
+                                 for x in (t["Failed"] or [])]
         if not t["After"]["Errors"]:
-            row["pressure"] = [dict(voter=s["ID"], pause_ns=s.get("GCPauseNS", 0),
+            row["pressure"] = [dict(voter=s["ID"], term=s["Term"], leader=s.get("Leader"),
+                                     applied=s["Applied"], commit=s["Commit"], pause_ns=s.get("GCPauseNS", 0),
                                      **{k: s["Diagnostics"][k] for k in (
                                         "HeapLive", "HeapInUse", "AssistNS", "SchedulerP99NS",
                                         "QueuePeak", "TickDelayNS", "SyncBuckets", "Compactions")})
