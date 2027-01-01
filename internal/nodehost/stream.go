@@ -273,3 +273,29 @@ func (s *streamServer) SetRetention(ctx context.Context, req *wire.RetentionRequ
 	}
 	return &wire.RetentionReply{FirstReadableOffset: r.Offset, HighWater: r.High}, nil
 }
+
+func (s *streamServer) Backup(_ *wire.BackupRequest, out wire.Stream_BackupServer) error {
+	ctx := out.Context()
+	if _, err := s.authorizeOperator(ctx); err != nil {
+		return err
+	}
+	if d, ok := ctx.Deadline(); !ok || time.Until(d) > 31*time.Second {
+		return status.Error(codes.InvalidArgument, "backup deadline required (at most 30s)")
+	}
+	select {
+	case s.backupSlot <- struct{}{}:
+		defer func() { <-s.backupSlot }()
+	default:
+		return status.Error(codes.ResourceExhausted, "backup already running")
+	}
+	r, err := s.host.do(ctx, readRequest, func(n *consensus.Node, d uint64) (consensus.Ticket, error) { return n.Backup(d) })
+	if err != nil {
+		return s.classify(err, false)
+	}
+	for off := 0; off < len(r.Image); off += 128 << 10 {
+		if err = out.Send(&wire.BackupChunk{Offset: uint64(off), Total: uint64(len(r.Image)), Data: r.Image[off:min(off+(128<<10), len(r.Image))]}); err != nil {
+			return err
+		}
+	}
+	return nil
+}

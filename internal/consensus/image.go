@@ -204,3 +204,62 @@ func (n *Node) maybeCompact() error {
 	}
 	return n.view.Compact(n.applied)
 }
+
+// Backup captures an immutable point only after the read barrier applies.
+func (n *Node) Backup(deadline uint64) (Ticket, error) {
+	return n.readBarrier(deadline, func() Result {
+		snap, err := n.capture()
+		return Result{Image: snap.Data, Err: err}
+	})
+}
+
+type ImageInfo struct {
+	Cluster                  string
+	Index, Term, High, First uint64
+}
+
+func InspectImage(data []byte) (ImageInfo, error) {
+	im, err := decodeState(data)
+	if err != nil {
+		return ImageInfo{}, err
+	}
+	return ImageInfo{im.cluster, im.index, im.term, im.state.high(), im.state.first()}, nil
+}
+func RestoreImage(data []byte, target string) (raftpb.Snapshot, error) {
+	im, err := decodeState(data)
+	if err != nil {
+		return raftpb.Snapshot{}, err
+	}
+	if !config.ValidClusterID(target) || target == im.cluster {
+		return raftpb.Snapshot{}, errors.New("restore requires a new cluster ID")
+	}
+	return im.state.encodeState(target, im.index, im.term), nil
+}
+
+// OfflineImage normalizes a completely committed prefix for comparison
+// even when the three voters compacted at different indexes.
+func OfflineImage(cluster string, snap raftpb.Snapshot, entries []raftpb.Entry) ([]byte, error) {
+	var s streamState
+	var err error
+	index, term := snap.Metadata.Index, snap.Metadata.Term
+	if index == 0 {
+		if _, err := ValidateSnapshot(cluster, entries); err != nil {
+			return nil, err
+		}
+	} else {
+		s, err = validateStateSnapshot(snap, cluster)
+		if err != nil {
+			return nil, err
+		}
+	}
+	for _, e := range entries {
+		if e.Index != index+1 || e.Term < term || e.Index > 3 && e.Type != raftpb.EntryNormal {
+			return nil, errImage
+		}
+		if _, _, _, err := s.applyData(e); err != nil {
+			return nil, err
+		}
+		index, term = e.Index, e.Term
+	}
+	return s.encodeState(cluster, index, term).Data, nil
+}

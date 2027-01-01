@@ -134,3 +134,14 @@ func (s *Store) replace(snap raftpb.Snapshot, entries []raftpb.Entry, hard raftp
 	}
 	return nil
 }
+
+// InspectSnapshot reads only the image selected by the published manifest.
+func InspectSnapshot(dir string, fs FS) (raftpb.Snapshot, error) {
+	s := newStore(dir, fs)
+	m, _, err := s.loadManifest()
+	if err != nil {
+		return raftpb.Snapshot{}, err
+	}
+	s.m = m
+	return s.snapshot()
+}
