@@ -54,5 +54,26 @@ median and inclusive IQR across eligible runs. Preserve all negative rows.
   Divide by committed logical payload bytes. Require at most 2.5x per
   voter. Separately report the cluster sum and unobserved device I/O.
 
+For scheduled arrivals preserve the slot ordinal, including gaps. Verify
+the owner as the remainder after division by 16. Derive intended time
+in nanoseconds from the slot and rate. Require ten observed seconds
+even if the final receipt arrives early. Include all later drain time.
+Count missed slots separately. Report the interval between the planned
+arrival and the RPC start alongside service time and intended latency.
+Previously recorded schedules without these fields remain incomplete.
+
+For each kill retain the original leader, successor samples, recovered
+high water, post-election append offset and the retry offset and duplicate
+flag. A probe that survived must be a duplicate on retry. A lost probe
+must receive exactly the offset after the first new append. Compare
+the probe receipt separately from the RPC result.
+
+Use the same trimmed, VCS-independent Go build for each diagnostic arm
+and keep the packaged release build in a separate series. The default
+100 ms election tick control and the 50 ms alternative are paired by
+phase. Keep failed controls visible. Neither hosted timing series gives
+reference-machine credit. Report both byte counts at unlink and actual
+reclamation when available. A missing physical observation stays open.
+
 A clean exit cannot establish eligibility. The independent checker
 rejects missing inputs. Its structural checks alone never clear release.

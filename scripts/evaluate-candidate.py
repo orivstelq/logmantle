@@ -15,7 +15,7 @@ base = Path(__file__).resolve().parent
 check = runpy.run_path(str(base/"audit-trials.py"))
 matrix = runpy.run_path(str(base/"hosted-matrix.py"))
 require, number = check["require"], check["number"]
-jobs = {"verify", "darwin", "windows", "extended", "timing", "compatibility", "endurance", "comparisons", "diagnostics"}
+jobs = {"verify", "darwin", "formats", "windows", "extended", "timing", "compatibility", "endurance", "comparisons", "diagnostics"}
 traits = dict(os="Darwin", arch="arm64", toolchain="go1.27.5", procs=3,
               quiet=True, ac=True, thermal="nominal", native=True,
               voters=3, fresh=True, loopback=True, mtls=True, slots=8, deadline_ms=3000,
@@ -86,6 +86,8 @@ def verify_cell(key, t, row, candidate, tree):
         else:
             mode, workers, phase, _ = key.rsplit("-", 3)
             expected = (mode, 1024, int(workers), int(phase), 8, 0)
+    if not key.startswith(("original-", "matched-")):
+        require(t["PackedSnapshots"] is (revision == candidate), "wrong storage mode")
     require(row["source"] == revision and row["tree"] == root, "stale comparator")
     require((t["Mode"], t["Size"], t["Producers"], t["Phase"], t["Batch"],
              t.get("WindowMiB", 0)) == expected, "wrong study")
@@ -104,14 +106,6 @@ def verify_raw(root, name):
 
 def verify_extra(t):
     mode = t["Mode"]
-    if mode.endswith("-kill"):
-        require(number(t["ProbeDelayNS"]) >= (t["Phase"]*7 % 83)*10**6, "early kill")
-        high = t["Warm"]+t["Success"]
-        require(t["ProbeOffset"] in (0, high+1) and t["RecoveredProbe"] in (0, high+1)
-                and (t["ProbeOutcome"] != "acknowledged" or
-                     t["ProbeOffset"] == t["RecoveredProbe"] == high+1),
-                "probe mismatch")
-        require(all(not o["Errors"] for o in t["PostKill"]), "missing successor data")
     if mode == "window" and t["WindowMiB"] >= 64:
         x = t["ExtendedCheck"]
         require(x["Stage"] == "complete" and x["High"] == t["Warm"]+t["Success"]+1056
@@ -136,12 +130,22 @@ def evaluate(root, freeze):
     p, o = verify_sets(plan["trials"], observed, ids())
     candidate = digest(plan["candidate"], 40)
     checks = []
+    identity = {}
+    drivers = {}
+    policies = set()
     used = set()
     for key, spec in p.items():
         row = o[key]
         name = validate_row(spec, row, plan["reference_machine"])
         require(name not in used, "duplicate evidence")
         used.add(name)
+        require(identity.setdefault(row["source"], row["binary"]) == row["binary"],
+                "inconsistent voter binary")
+        frozen = key.startswith(("original-", "matched-"))
+        require(drivers.setdefault(frozen, row["driver"]) == row["driver"],
+                "inconsistent driver")
+        policies.add((row["checker"], row["protocol"]))
+        require(len(policies) == 1, "inconsistent policy")
         t = verify_raw(root, name)
         require(t.get("VariedPayload", False) is False, "diagnostic payload")
         verify_cell(key, t, row, candidate, digest(plan["tree"], 40))
@@ -159,6 +163,9 @@ def evaluate(root, freeze):
             else:
                 check["history"](t)
                 check["rss"](t)
+                require(t["Syncs"] > 0 and (t["Size"] < 16384 or t["Mode"] != "paired"
+                        or (t["Warm"]+t["Success"])*t["Size"] <= 30*check["MIB"]),
+                        "comparison bounds")
                 require(not t["CapacityLimited"] and
                         ((t["Mode"] == "short" and t["Warm"] == 8 and t["Success"] == 128)
                          or (t["Mode"] == "paired" and t["Success"] <= 2048 and

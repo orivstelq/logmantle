@@ -50,6 +50,12 @@ type failure struct {
 
 // No event data, credentials, addresses or storage paths enter the result.
 type trialResult struct {
+	ScheduledSlots []int
+	RecoveredHigh  uint64
+	FirstAppend    uint64
+	RetryOffset    uint64
+	RetryDuplicate bool
+
 	ExtendedCheck windowCheck
 	VariedPayload bool
 
@@ -161,6 +167,7 @@ func (g *trialGroup) run(t *trialResult, cap int, duration time.Duration) {
 		lat, service []int64
 		offsets      []uint64
 		history      []attempt
+		slots        []int
 		fail         *failure
 		missed       int
 	}
@@ -188,6 +195,7 @@ func (g *trialGroup) run(t *trialResult, cap int, duration time.Duration) {
 						r.missed++
 						continue
 					}
+					r.slots = append(r.slots, slot)
 					time.Sleep(time.Until(intended))
 				}
 				sent := time.Now()
@@ -211,11 +219,17 @@ func (g *trialGroup) run(t *trialResult, cap int, duration time.Duration) {
 		})
 	}
 	wg.Wait()
+	// The last scheduled slot precedes the end of the offered interval.
+	// Keep observing the whole interval and charge any additional drain.
+	if t.Mode == "scheduled" && g.ctx.Err() == nil {
+		time.Sleep(time.Until(start.Add(duration)))
+	}
 	t.DurationNS = time.Since(start).Nanoseconds()
 	var offsets []uint64
 	for _, r := range rows {
 		t.LatencyNS = append(t.LatencyNS, r.lat...)
 		t.History = append(t.History, r.history...)
+		t.ScheduledSlots = append(t.ScheduledSlots, r.slots...)
 		t.ServiceNS = append(t.ServiceNS, r.service...)
 		t.Missed += r.missed
 		offsets = append(offsets, r.offsets...)
@@ -304,6 +318,7 @@ func (g *trialGroup) kill(t *trialResult) error {
 				return errors.New("wrong recovered tail")
 			}
 			t.ReadNS = time.Since(start).Nanoseconds()
+			t.RecoveredHigh = page.HighWater
 			ctx, cancel = context.WithTimeout(g.ctx, 3*time.Second)
 			r, err := c.Append(ctx, &wire.AppendRequest{Producer: "post-kill", Sequence: 1, Payload: g.payload})
 			cancel()
@@ -315,6 +330,7 @@ func (g *trialGroup) kill(t *trialResult) error {
 				return errors.New("wrong first post-election append")
 			}
 			t.NextAppendNS = time.Since(start).Nanoseconds()
+			t.FirstAppend = r.Offset
 			<-done
 			t.ProbeOffset = probeOffset
 			t.ProbeOutcome = "acknowledged"
@@ -340,6 +356,7 @@ func (g *trialGroup) kill(t *trialResult) error {
 			if e != nil || retry.Duplicate != (page.HighWater > prev.Events) || retry.Offset != expected {
 				return errors.New("inconsistent probe retry")
 			}
+			t.RetryOffset, t.RetryDuplicate = retry.Offset, retry.Duplicate
 			return nil
 		}
 		time.Sleep(12 * time.Millisecond)

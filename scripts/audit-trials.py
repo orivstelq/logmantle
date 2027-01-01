@@ -200,6 +200,58 @@ def advances(samples, capacity, size, strict=True):
     return turns
 
 
+def arrivals(t):
+    rate = number(t["Phase"])
+    require(number(t["DurationNS"]) >= 10*SECOND and rate in (10, 50, 100, 400, 1000)
+            and number(t["Producers"]) == 16, "scheduled interval")
+    slots = t["ScheduledSlots"]
+    require(len(slots) == len(set(slots)) == len(t["History"]) == t["Success"]
+            == len(t["LatencyNS"]) == len(t["ServiceNS"])
+            and len(slots)+number(t["Missed"]) == 10*rate, "scheduled slots")
+    lag, previous = [], {}
+    for i, (slot, a) in enumerate(zip(slots, t["History"])):
+        w = number(a["Worker"])
+        require(w < 16 and previous.get(w, -1) < number(slot) < 10*rate
+                and slot % 16 == w, "arrival ownership")
+        previous[w] = slot
+        intended = slot*SECOND//rate
+        start, end = number(a["StartNS"]), number(a["EndNS"])
+        require(intended <= start < end <= t["DurationNS"]
+                and end-intended <= number(t["LatencyNS"][i]) <= t["DurationNS"]-intended
+                and number(t["ServiceNS"][i]) >= end-start, "intended latency")
+        lag.append(start-intended)
+    return lag
+
+
+def recovery(t):
+    killed = number(t["LostLeader"])
+    require(1 <= killed <= 3 and number(t["KillUnixNS"]) > 0
+            and number(t["ProbeDelayNS"]) >= (t["Phase"]*7 % 83)*10**6, "kill")
+    old = t["After"]["Status"][killed-1]
+    require(old["ID"] == killed and old["IsLeader"] is True, "wrong victim")
+    prev = 0
+    for obs in t["PostKill"]:
+        require(not obs["Errors"] and prev < number(obs["AtNS"])
+                and [x["ID"] for x in obs["Status"]] ==
+                [0 if i == killed else i for i in (1, 2, 3)], "successor sample")
+        prev = obs["AtNS"]
+    require(0 < prev <= t["ReadNS"] and any(
+        v["ID"] and v["IsLeader"] and v["Term"] > old["Term"]
+        and v["Applied"] == v["Commit"] > old["Commit"]
+        for v in t["PostKill"][-1]["Status"]), "uncommitted successor")
+    high = t["Warm"]+t["Success"]
+    read = number(t["RecoveredHigh"])
+    hit = read == high+1
+    require(read in (high, high+1) and number(t["FirstAppend"]) == read+1
+            and t["RetryDuplicate"] is hit
+            and number(t["RetryOffset"]) == (read if hit else read+2)
+            and number(t["RecoveredProbe"]) == (read if hit else 0), "probe retry")
+    kind = t["ProbeOutcome"].split(":", 1)[0]
+    require((kind == "acknowledged" and hit and number(t["ProbeOffset"]) == read)
+            or (kind == "unknown_mutation" and number(t["ProbeOffset"]) == 0),
+            "probe result")
+
+
 def audit(t, strict=True):
     mode, size, workers = t["Mode"], t["Size"], t["Producers"]
     count, active = history(t)
@@ -218,13 +270,13 @@ def audit(t, strict=True):
     if mode == "sustained":
         require(workers in (1, 16) and duration >= 60*SECOND, "short interval")
     elif mode == "scheduled":
-        require(workers == 16 and t["Phase"] in (10, 50, 100, 400, 1000)
-                and count+number(t["Missed"]) == 10*t["Phase"], "scheduled slots")
+        arrivals(t)
     elif mode in ("steady-kill", "turnover-kill"):
         require(workers == 16 and count == 128 and 0 <= t["Phase"] < 20 and
                 0 < t["ElectionNS"] <= t["NewCommitNS"] <= t["ReadNS"]
                 < t["NextAppendNS"] and t["ProbeOutcome"] and t["PostKill"],
                 "missing recovery")
+        recovery(t)
     elif mode in ("large", "window"):
         cap = t["WindowMiB"] if mode == "window" else 8
         require(workers == 64 and size == 16384 and cap in (8, 16, 32, 64, 128)
@@ -296,6 +348,9 @@ def series(trials):
         result = audit(t)
         reasons.extend((row["id"], why) for why in gates(result))
         cells.setdefault((t["Mode"], t["Producers"]), []).append((t, result))
+    require(len(seen) == 55 and sorted(t["Phase"] for t, _ in
+            cells.get(("scheduled", 16), [])) == [10, 50, 100, 400, 1000],
+            "incomplete schedule")
     metrics = {}
     for mode, n, field, target in [("sustained", 16, "per_second", GATES["throughput"]),
                                    ("sustained", 1, "p95_ms", GATES["p95_ms"]),

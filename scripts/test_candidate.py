@@ -53,12 +53,43 @@ class EvidenceTests(unittest.TestCase):
                 gate["validate_row"](spec, dict(row, **change), "a"*64)
 
     def test_real_cell(self):
-        t = dict(Mode="steady-kill", Size=1024, Producers=16, Batch=8, Phase=3)
+        t = dict(Mode="steady-kill", PackedSnapshots=True, Size=1024, Producers=16, Batch=8, Phase=3)
         row = dict(source="a"*40, tree="b"*40)
         gate["verify_cell"]("steady-kill-16-3-0", t, row, row["source"], row["tree"])
         for key in ("turnover-kill-16-3-0", "steady-kill-16-2-0", "window-64"):
             with self.assertRaises(ValueError):
                 gate["verify_cell"](key, t, row, row["source"], row["tree"])
+
+    def test_schedule_clock(self):
+        t = dict(DurationNS=10**10, Phase=10, Producers=16, Success=2, Missed=98,
+                 ScheduledSlots=[0, 99], LatencyNS=[7, 13], ServiceNS=[5, 10],
+                 History=[dict(Worker=0, StartNS=2, EndNS=7),
+                          dict(Worker=3, StartNS=9900000003, EndNS=9900000013)])
+        self.assertEqual(audit["arrivals"](t), [2, 3])
+        for change in (dict(DurationNS=9999999999), dict(ScheduledSlots=[0, 0]),
+                       dict(ScheduledSlots=[1, 99]), dict(ScheduledSlots=[0, 115]),
+                       dict(Missed=97), dict(LatencyNS=[7, 10]), dict(ServiceNS=[5, 9])):
+            with self.assertRaises(ValueError):
+                audit["arrivals"](dict(t, **change))
+
+    def test_successor_proof(self):
+        old = dict(ID=1, IsLeader=True, Term=3, Commit=140)
+        leader = dict(ID=2, IsLeader=True, Term=4, Commit=141, Applied=141)
+        obs = dict(AtNS=10, Errors=[], Status=[dict(ID=0), leader, dict(ID=3, IsLeader=False)])
+        t = dict(LostLeader=1, KillUnixNS=1, Phase=1, ProbeDelayNS=7000000, ReadNS=12,
+                 After=dict(Status=[old]), PostKill=[obs], Warm=8, Success=128,
+                 RecoveredHigh=137, FirstAppend=138, RetryOffset=137, RetryDuplicate=True,
+                 ProbeOutcome="acknowledged", ProbeOffset=137, RecoveredProbe=137)
+        audit["recovery"](t)
+        audit["recovery"](dict(t, ProbeOutcome="unknown_mutation", ProbeOffset=0,
+                               RecoveredHigh=136, FirstAppend=137, RecoveredProbe=0,
+                               RetryOffset=138, RetryDuplicate=False))
+        for change in (dict(LostLeader=0), dict(ProbeDelayNS=1), dict(FirstAppend=139),
+                       dict(RecoveredHigh=136), dict(RetryDuplicate=False), dict(RetryOffset=138),
+                       dict(ProbeOutcome="other"), dict(PostKill=[]), dict(PostKill=[obs, obs]),
+                       dict(PostKill=[dict(obs, Errors=["missing"])]), dict(RecoveredProbe=0)):
+            with self.assertRaises(ValueError):
+                audit["recovery"](dict(t, **change))
 
     def test_identity(self):
         t = dict(VoterPIDs=[1, 2, 3], SamplePIDs=[[1, 2, 3]]*2, SampleFailures=[],

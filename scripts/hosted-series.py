@@ -46,7 +46,8 @@ def collect(folder, cell, identity, tick=0):
         t = audit["load"](path)
         row.update(success=t["Success"], attempts=t["Attempts"], missed=t["Missed"],
                    warm=t["Warm"], elapsed=t["DurationNS"], samples=t["Samples"],
-                   syncs=t["Syncs"], cpu=t["CPUSeconds"])
+                   syncs=t["Syncs"], cpu=t["CPUSeconds"],
+                   unresolved=sum(not x["ResolvedOffset"] for x in (t["Failed"] or [])))
         if (t["Mode"], t["Producers"], t["Phase"], t["PackedSnapshots"]) != (mode, workers, phase, True):
             raise ValueError("wrong trial")
         def observation(a, b):
@@ -64,7 +65,14 @@ def collect(folder, cell, identity, tick=0):
         row.update(metrics=result, failures=audit["gates"](result),
                    latency_ms=[ordered[math.ceil(p*len(ordered))-1]/1e6
                                for p in (.5, .95, .99, 1)])
+        if mode == "scheduled":
+            lag = sorted(audit["arrivals"](t))
+            row.update(offered=phase*10, enqueue_ms=[lag[math.ceil(p*len(lag))-1]/1e6
+                       for p in (.5, .95, .99, 1)], drain_ns=t["DurationNS"]-10**10)
         if mode.endswith("kill"):
+            row.update(recovered_high=t["RecoveredHigh"], first_append=t["FirstAppend"],
+                       probe_receipt=t["RecoveredProbe"], retry_offset=t["RetryOffset"],
+                       retry_duplicate=t["RetryDuplicate"])
             successor = next(v for v in t["PostKill"][-1]["Status"] if v["IsLeader"])
             phases = successor["Diagnostics"]["Phases"]
             row["phases_ms"] = {k: (v-t["KillUnixNS"])/1e6 if v else None
@@ -83,7 +91,7 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         for binary, source in [("driver", "./tools/benchmark"), ("voter", "./cmd/logmantle")]:
-            subprocess.run(["go", "build", "-o", str(root/binary), source], check=True)
+            subprocess.run(["go", "build", "-trimpath", "-buildvcs=false", "-o", str(root/binary), source], check=True)
         identity = dict(source=os.environ["GITHUB_SHA"], binary=sha(root/"voter"),
                         driver=sha(root/"driver"), machine=os.environ["GITHUB_RUN_ID"],
                         durability="synchronous")
