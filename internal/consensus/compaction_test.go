@@ -222,3 +222,84 @@ func TestTurnoverCampaign(t *testing.T) {
 		})
 	}
 }
+
+// Lose the leader after releasing a group and before receiving any ACK.
+// The two surviving voters receive the already released packets. Their
+// next leader commits the group behind a new-term entry and compacts it.
+func TestV2LostGroupReconciliation(t *testing.T) {
+	c := &testNetwork{snapshotEntries: 5}
+	for id := uint64(1); id <= 3; id++ {
+		c.disks[id] = faultfs.New()
+		c.restart(t, id)
+	}
+	c.elect(t, 1)
+	n := c.nodes[1]
+	must := func(ticket Ticket, err error) Ticket {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ticket
+	}
+	drain := func() {
+		t.Helper()
+		if err := n.Drain(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	group := []Ticket{
+		must(n.Produce("writer", "a", 1, []byte("first"), 1000)),
+		must(n.Produce("writer", "a", 1, []byte("first"), 1000)),
+		must(n.Produce("writer", "a", 1, []byte("different"), 1000)),
+		must(n.Produce("writer", "b", 1, []byte("second"), 1000)),
+	}
+	drain()
+	for _, ticket := range group {
+		noReceipt(t, ticket)
+	}
+	n.Stop()
+	c.disks[1].PowerLoss()
+	for _, ticket := range group {
+		if r := receipt(t, ticket); !errors.Is(r.Err, ErrUnknown) {
+			t.Fatal(r)
+		}
+	}
+	c.pump(t)
+	c.elect(t, 2)
+	n = c.nodes[2]
+	if s := n.Status(); s.Events != 2 || s.SnapshotIndex < 8 {
+		t.Fatal(s)
+	}
+
+	// The read can linearize on either side of the policy command.
+	fetch := must(n.Fetch(1, 2, 256, 1000))
+	change := must(n.SetRetention("operator", 1, 0, 1000))
+	drain()
+	c.pump(t)
+	r := receipt(t, fetch)
+	var expired *OffsetExpired
+	if r.Err == nil {
+		if r.Page.FirstReadableOffset != 1 || len(r.Page.Events) != 2 || string(r.Page.Events[0].Payload) != "first" || string(r.Page.Events[1].Payload) != "second" {
+			t.Fatal(r)
+		}
+	} else if !errors.As(r.Err, &expired) || expired.First != 2 || expired.High != 2 {
+		t.Fatal(r)
+	}
+	if r := receipt(t, change); r.Err != nil || r.Offset != 2 {
+		t.Fatal(r)
+	}
+	for _, tc := range []struct {
+		id, payload string
+		offset      uint64
+		err         error
+	}{
+		{"a", "first", 1, nil}, {"a", "different", 0, ErrConflict}, {"b", "second", 2, nil},
+	} {
+		check := must(n.LookupReceipt("writer", tc.id, 1, []byte(tc.payload), 1000))
+		drain()
+		c.pump(t)
+		if r := receipt(t, check); !errors.Is(r.Err, tc.err) || r.Offset != tc.offset {
+			t.Fatal(r)
+		}
+	}
+}

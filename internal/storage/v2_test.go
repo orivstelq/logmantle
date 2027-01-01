@@ -74,9 +74,16 @@ func TestSnapshotFaultMatrix(t *testing.T) {
 		{Operation: faultfs.Remove},
 		{Operation: faultfs.DirectorySync, Skip: 2},
 	}
-	for _, install := range []bool{false, true} {
+	for _, mode := range []string{"compact", "install", "install-with-suffix"} {
+		cases := faults
+		if mode != "install" {
+			cases = append(cases,
+				faultfs.Fault{Operation: faultfs.Create, Prefix: "seg-"},
+				faultfs.Fault{Operation: faultfs.Write, Prefix: "seg-", Partial: 7},
+				faultfs.Fault{Operation: faultfs.FileSync, Prefix: "seg-"})
+		}
 		for _, power := range []bool{false, true} {
-			for _, fault := range faults {
+			for _, fault := range cases {
 				fs := faultfs.New()
 				opts := storage.Options{FS: fs, V2: true, Identity: config.Config{ClusterID: "test", NodeID: 1}}
 				s, err := storage.Open("/node", opts)
@@ -89,10 +96,17 @@ func TestSnapshotFaultMatrix(t *testing.T) {
 				}
 				snap := raftpb.Snapshot{Data: []byte("state"), Metadata: raftpb.SnapshotMetadata{Index: 3, Term: 1, ConfState: raftpb.ConfState{Voters: []uint64{1, 2, 3}}}}
 				fs.Arm(fault)
-				if install {
+				wantLast := uint64(4)
+				if mode != "compact" {
 					snap.Metadata.Index, snap.Metadata.Term = 5, 2
 					hard.Commit = 5
-					err = s.Install(snap, nil, hard)
+					wantLast = 5
+					var suffix []raftpb.Entry
+					if mode == "install-with-suffix" {
+						wantLast = 6
+						suffix = []raftpb.Entry{{Index: 6, Term: 2, Data: []byte("uncommitted")}}
+					}
+					err = s.Install(snap, suffix, hard)
 				} else {
 					err = s.Compact(snap)
 				}
@@ -114,7 +128,7 @@ func TestSnapshotFaultMatrix(t *testing.T) {
 					}
 				} else {
 					got, err := s.Snapshot()
-					if err != nil || string(got.Data) != "state" || first != snap.Metadata.Index+1 || s.HardState() != hard || last != max(4, snap.Metadata.Index) {
+					if err != nil || string(got.Data) != "state" || first != snap.Metadata.Index+1 || s.HardState() != hard || last != wantLast {
 						t.Fatal("mixed new state", err)
 					}
 				}
