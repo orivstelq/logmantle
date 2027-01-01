@@ -87,3 +87,23 @@ cross-principal receipts. TestBundledRecordings replays all
 three published traces using the native checker. TestConsoleBoundary
 rejects foreign authorities and origins, unauthenticated data
 requests, invalid groups, oversized inputs and mutation paths.
+
+## Cycle 1 obligations before changing storage
+
+The ownership and verification tables above remain binding. These additions
+are acceptance criteria. A new path needs its own evidence.
+
+| ID | Owner | Obligation and intended check |
+| --- | --- | --- |
+| INV-20 | consensus, nodehost, client | Only the current leader may resolve a receipt after ReadIndex and application. Bind certificate principal, producer, sequence, length and SHA-256. Test lost response, conflict, supersession, partition and capacity. |
+| INV-21 | storage | A synchronized manifest MUST select exactly one complete snapshot and WAL extent. Neither complete nor torn unpublished appends count. Fault each write, sync, rename and unlink, then reopen both crash views. |
+| INV-22 | storage, consensus | The snapshot term and fixed configuration anchor the first suffix index. HardState term and commit MUST NOT decrease. A vote cannot change within a term. Reopen and install must replay only committed suffix entries. |
+| INV-23 | peer, nodehost | Authenticate source, destination and cluster, bound staging, verify all bytes and finish durable installation before reporting success. Test interruption, stale delivery and an offline voter. |
+| INV-24 | consensus, sim | Only replicated decisions expire a prefix. High-water and checkpoints never retreat, identities never recycle, and expired payloads do not erase latest receipts. Compare to a full-history reference model. |
+| INV-25 | recovery | A backup identifies one applied point. Restore MUST verify the trusted digest and publish only under a different fenced identity, preserving application state. Test interruption and refuse ambiguous source logs. |
+
+INV-05 covers events still within the replicated retention policy. Expiration
+requires explicit operator consent. Storage reclamation alone MUST NOT change
+read visibility. No commit-only sync exception is permitted. Readiness MUST
+distinguish a failed barrier from storage pressure. Recovery of missing voter
+media MUST NOT guess a term or vote.
