@@ -131,6 +131,46 @@ def timeline(t):
         yield rows
 
 
+def restart_cost(t):
+    # Survivor counters continue. The lagging voter starts a new lifetime
+    # after the measured interval. All three restart before the cold read.
+    x = t["ExtendedCheck"]
+    require(x["Stage"] == "complete" and x["Lagged"] in (1, 2, 3), "missing lifecycle")
+    victim = x["Lagged"]-1
+    ids = t["VoterPIDs"]
+    first, second = x["RestartIDs"]
+    for group in (ids, first, second):
+        require(len(group) == len(set(group)) == 3 and all(map(number, group)), "restart IDs")
+    require(first[victim] not in ids and not set(first).intersection(second) and
+            all(first[i] == ids[i] for i in range(3) if i != victim), "lifetime")
+    for key in ("Rejoin", "BeforeCold", "Cold"):
+        obs = x[key]
+        require(not obs["Errors"] and [s["ID"] for s in obs["Status"]] == [1, 2, 3],
+                "lifecycle status")
+    total, post = [], []
+    for i in range(3):
+        prior = t["Before"]["Status"][i]["Written"]
+        last = t["After"]["Status"][i]["Written"]
+        join = x["Rejoin"]["Status"][i]["Written"]
+        close = x["BeforeCold"]["Status"][i]["Written"]
+        cold = x["Cold"]["Status"][i]["Written"]
+        require(set(prior) == set(last) == set(join) == set(close) == set(cold)
+                and {"WAL", "Manifest", "Snapshot"} <= set(prior), "lifecycle classes")
+        extra = {}
+        for k in prior:
+            baseline = 0 if i == victim else number(last[k])
+            require(number(close[k]) >= number(join[k]) >= baseline and
+                    number(last[k]) >= number(prior[k]), "reset within lifetime")
+            extra[k] = close[k]-baseline+number(cold[k])
+        require(i != victim or extra["Snapshot"] >= number(x["Staged"]), "staging omitted")
+        total.append({k: last[k]-prior[k]+extra[k] for k in prior})
+        post.append(extra)
+    committed = number(x["High"])-number(t["Warm"])
+    require(committed == number(t["Success"])+1056, "rejoin denominator")
+    ratios = [sum(v.values())/(committed*t["Size"]) for v in total]
+    return dict(post=post, total=total, ratios=ratios, cluster=sum(ratios))
+
+
 def advances(samples, capacity, size, strict=True):
     # One shared anchor enforces the stronger common boundary on all voters.
     anchor, turns = None, 0

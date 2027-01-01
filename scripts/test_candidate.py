@@ -87,6 +87,21 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaises(KeyError):
             audit["advances"](samples, 4, 1)
 
+    def test_lifetime_costs(self):
+        def observation(n):
+            return dict(Errors=[], Status=[dict(ID=i, Written=dict(WAL=n, Snapshot=2*n, Manifest=n))
+                                            for i in (1, 2, 3)])
+        x = dict(Stage="complete", Lagged=2, High=1100, Staged=10, Rejoin=observation(7),
+                 RestartIDs=[[1, 4, 3], [5, 6, 7]], BeforeCold=observation(9), Cold=observation(1))
+        t = dict(Warm=8, Size=16384, Success=36, VoterPIDs=[1, 2, 3], Before=observation(1),
+                 After=observation(5), ExtendedCheck=x)
+        costs = audit["restart_cost"](t)
+        self.assertEqual([v["WAL"] for v in costs["total"]], [9, 14, 9])
+        for change in (dict(Staged=999), dict(High=1110), dict(Cold=observation(-1)),
+                       dict(RestartIDs=[[1, 2, 3], [4, 5, 6]]), dict(BeforeCold=observation(6))):
+            with self.assertRaises(ValueError):
+                audit["restart_cost"](dict(t, ExtendedCheck=dict(x, **change)))
+
     def test_all_write_classes(self):
         def point(stamp):
             rows = [dict(ID=i, Events=2, FirstReadableOffset=1, Stopped=False,

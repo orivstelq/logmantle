@@ -17,6 +17,9 @@ import (
 )
 
 type windowCheck struct {
+	RestartIDs [2][3]int
+	BeforeCold observation
+
 	Stage                          string
 	Lagged, High, Staged, Installs uint64
 	Online, Offline, Restored      string
@@ -86,6 +89,9 @@ func (g *trialGroup) checkExtended(binary string, t *trialResult) error {
 	if err := restart(x.Lagged, "lag"); err != nil {
 		return err
 	}
+	for i, p := range running[1:] {
+		x.RestartIDs[0][i] = p.cmd.Process.Pid
+	}
 	end := measure()
 	defer func() {
 		if end != nil {
@@ -120,6 +126,7 @@ func (g *trialGroup) checkExtended(binary string, t *trialResult) error {
 		return errors.Join(err, errors.New("online cut mismatch"))
 	}
 	x.Online = point.SHA256
+	x.BeforeCold = g.observe(0)
 	end()
 	end = nil
 	x.Stage = "offline"
@@ -157,6 +164,9 @@ func (g *trialGroup) checkExtended(binary string, t *trialResult) error {
 			return err
 		}
 	}
+	for i, p := range running[1:] {
+		x.RestartIDs[1][i] = p.cmd.Process.Pid
+	}
 	end = measure()
 	leader, err := ready(ctx, g.ports, 0)
 	if err != nil {
@@ -186,7 +196,7 @@ func (g *trialGroup) checkExtended(binary string, t *trialResult) error {
 	x.Cold = g.observe(0)
 	end()
 	end = nil
-	for _, obs := range []observation{x.Rejoin, x.Cold} {
+	for _, obs := range []observation{x.Rejoin, x.BeforeCold, x.Cold} {
 		if len(obs.Errors) != 0 {
 			return errors.New("incomplete status after restart")
 		}

@@ -172,12 +172,12 @@ jobs:
       - name: Compare matched groups on the same runner
         run: python3 -B scripts/hosted-matrix.py
   diagnostics:
-    if: contains(github.event.head_commit.message, '[diagnostics]')
+    if: contains(github.event.head_commit.message, '[diagnostics]') || contains(github.event.head_commit.message, '[profiles]')
     strategy:
       fail-fast: false
       max-parallel: 3
       matrix:
-        suite: [profile, transport, batch]
+        suite: ${{ fromJSON(contains(github.event.head_commit.message, '[diagnostics]') && '["profile","transport","batch"]' || '["profile"]') }}
     env:
       SUITE: ${{ matrix.suite }}
     runs-on: ubuntu-24.04

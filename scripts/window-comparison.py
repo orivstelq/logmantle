@@ -68,6 +68,11 @@ def measure(root, window, packed, repeat):
                     or len(x["Restored"]) != 64 or x["Restored"] == x["Online"]
                     or x["Misses"] or x["Samples"] < 4):
                 row["failures"].append("rejoin or backup")
+            if x["Stage"] == "complete":
+                costs = checker["restart_cost"](t)
+                row["extended"]["costs"] = costs
+                if max(costs["ratios"]) > checker["GATES"]["writes"]:
+                    row["failures"].append("combined write amplification")
             if x["PeakKiB"] > 256*1024:
                 row["failures"].append("restart RSS")
         if result.returncode == 0:
@@ -87,7 +92,7 @@ def main():
                  for p in ((True, False) if w == 16 else (False, True))]
         cells.extend((32, p, r) for r in (1, 2) for p in ((True, False) if r == 1 else (False, True)))
         if sys.argv[1:] == ["--extended"]:
-            cells = [(64, True, 0), (128, True, 0)]
+            cells = [(w, True, i) for i in range(2) for w in ((64, 128) if i == 0 else (128, 64))]
         elif sys.argv[1:]:
             raise ValueError("unsupported schedule")
         passed = [measure(root, w, p, r) for w, p, r in cells]

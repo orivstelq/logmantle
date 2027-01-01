@@ -120,6 +120,7 @@ def verify_extra(t):
                 and digest(x["Offline"]) == digest(x["Online"]) != digest(x["Restored"])
                 and number(x["Misses"]) == 0 and number(x["Samples"]) >= 4
                 and 0 < number(x["PeakKiB"]) <= check["GATES"]["rss_kib"], "extended")
+        require(max(check["restart_cost"](t)["ratios"]) <= check["GATES"]["writes"], "restart budget")
         for obs in (x["Cold"], x["Rejoin"]):
             require(not obs["Errors"] and [v["ID"] for v in obs["Status"]] == [1, 2, 3]
                     and all(v["Events"] == x["High"] and v["Commit"] == v["Applied"]
