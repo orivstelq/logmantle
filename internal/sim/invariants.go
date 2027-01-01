@@ -36,6 +36,10 @@ func (s *simulation) observe() {
 			ID: id, Running: n != nil, Corrupt: s.corrupt[id], Term: status.Term,
 			Applied: status.Applied, Events: status.Events, Pending: status.Pending, Leader: status.Leader,
 		}
+		if cycleEnabled(s.result.Scenario) {
+			view.SnapshotIndex = status.SnapshotIndex
+			view.First = status.FirstReadableOffset
+		}
 		if s.started[id] {
 			report, entries, err := storage.InspectLog(nodePath, s.disks[id].DurableView())
 			switch {

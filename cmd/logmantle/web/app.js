@@ -2,6 +2,8 @@ import { replay, table, element } from "./replay.js";
 const $ = (id) => document.getElementById(id),
   token = location.hash.slice(1);
 history.replaceState(null, "", "/");
+const mode = document.body.dataset.mode;
+$("mode").textContent = {lab:"Live lab · Disposable voters", sample:"Live sample · Read only", "read-only":"Real cluster · Read only"}[mode];
 let view = "cluster",
   serial = 0,
   busy = false,
@@ -16,6 +18,10 @@ async function api(path, body = "") {
     body,
     signal: AbortSignal.timeout(6500),
   });
+  if (response.status === 410) {
+    const {first, high}=await response.json();
+    throw Error("Expired offset. Readable from "+first+" through "+high+". Recover the gap before advancing the checkpoint.");
+  }
   if (!response.ok)
     throw Error(
       {
@@ -35,7 +41,7 @@ function draw() {
     const row = cache[i],
       s = row?.Status,
       age = now - Date.parse(row?.Time),
-      fresh = s && age < 10000 && !row.failed;
+      fresh = s && age < 10000 && (s.Diagnostics?.TurnAgeMS ?? 0)<3000 && !row.failed;
     const when = s ? row.Time.slice(11, 19) : "–",
       tr = element("tr");
     const role = s?.IsLeader ? "Leader" : s?.Leader ? "Follower" : "Electing";
@@ -48,7 +54,7 @@ function draw() {
       s ? (fresh ? role : role + " (last)") : "–",
       s?.Term ?? "–",
       fresh ? "Yes" : row?.failed ? "Unavailable" : "Stale",
-      fresh ? (row.Ready ? "Yes" : "No") : "Unknown",
+      fresh ? (row.Ready ? "Yes" : row.ReadReady ? "Reads only" : "No") : "Unknown",
       s?.Commit ?? "–",
       s?.Applied ?? "–",
       s
@@ -74,6 +80,7 @@ function draw() {
     : leaders.length
       ? "Conflicting voter observations"
       : "No confirmed ready leader";
+  drawLifecycle(active);
   $("progress").replaceChildren();
   if (consistent && l.Followers)
     $("progress").append(
@@ -139,7 +146,7 @@ function inspect(event, button) {
     bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)),
     formats = {
       Base64: b64,
-      Hex: Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(" "),
+      ... (mode==="read-only"?{}:{Hex: Array.from(bytes.slice(0,128), (b) => b.toString(16).padStart(2, "0")).join(" ") + (bytes.length>128?" …":"")}),
     };
   try {
     formats["UTF-8"] = JSON.stringify(
@@ -192,13 +199,13 @@ async function load(offset, history) {
     $("back").disabled = !starts.length;
     $("next").disabled = p.NextOffset > p.HighWater;
     show(
-      p.Events.length
+      (p.Events || []).length
         ? ""
         : p.HighWater
           ? "End of stream."
           : "No committed events.",
     );
-    if (p.Events.length)
+    if ((p.Events || []).length)
       $("records").append(
         table(
           ["Offset", "Bytes", "Inspect"],
@@ -245,6 +252,8 @@ for (const b of nav)
   b.onclick = () => {
     serial++;
     view = b.textContent.toLowerCase();
+    $("mode").textContent = view==="failures" ? "Recorded simulation · No live actions" :
+      {lab:"Live lab · Disposable voters",sample:"Live sample · Read only","read-only":"Real cluster · Read only"}[mode];
     nav.forEach((item) =>
       item === b
         ? item.setAttribute("aria-current", "page")
@@ -263,8 +272,27 @@ for (const b of nav)
       if (cache.length) draw();
       refresh();
     }
-    if (view === "stream") load(1, []);
+    if (view === "stream") load(cache.find(r=>r.Status?.IsLeader && !r.failed)?.Status?.FirstReadableOffset??1, []);
     if (view === "failures" && !$("failures").children.length)
       replay($("failures"), "demo/");
   };
 refresh();
+
+function drawLifecycle(active) {
+  const root = $("lifecycle"), fmt = n => n == null ? "Unavailable" : n.toLocaleString("en-US");
+  root.replaceChildren(element("h2","Storage and application"));
+  if (!active.length) {
+    root.append(element("p","Waiting for fresh voter observations. Check the owner and listener."));
+    return;
+  }
+  root.append(table(["Voter","Apply lag","WAL files","Snapshot index","First readable","High water","Payload B","Compactions","Reclaimed B","Transfer"],active.map(s=>{
+    const d=s.Diagnostics;
+    return [s.ID,s.Commit-s.Applied,s.StorageSegments,s.SnapshotIndex||0,s.FirstReadableOffset||"Unavailable",s.Events,fmt(s.RetainedBytes??(d?0:null)),fmt(d?.Compactions),fmt(d?.ReclaimedBytes),s.Installing?"Receiving":d?fmt(d.TransferReceived)+" B received":"Unavailable"];
+  })), element("p","Events live in the applied image and WAL suffix. Each row is sampled separately."),
+  element("h2","Sync calls by duration"),
+  table(["Voter","≤1 ms","1 to 5 ms","5 to 10 ms","10 to 25 ms",">25 ms","Waiting","Pending","Requests / group"],active.map(s=>{
+    const d=s.Diagnostics;
+    return [s.ID,...(d?.SyncBuckets?.map(fmt)??Array(5).fill("n/a")),fmt(d?.Queued),s.Pending,d?.Groups?(d.GroupAppends/d.Groups).toFixed(1):"n/a"];
+  })));
+}
+if (mode === "lab") import("./lab.js").then(m=>m.mount($("lab"),api,refresh));

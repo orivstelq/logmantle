@@ -51,6 +51,8 @@ type Failure struct {
 }
 
 type NodeState struct {
+	SnapshotIndex uint64 `json:"snapshot_index,omitempty"`
+	First         uint64 `json:"first_readable,omitempty"`
 	ID            uint64 `json:"id"`
 	Running       bool   `json:"running"`
 	Corrupt       bool   `json:"corrupt,omitempty"`

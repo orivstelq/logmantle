@@ -65,3 +65,15 @@ temporary directories and independent peer and client roots.
 Only --discard removes that invocation's state. A crash can
 leave a launcher or credentials on disk. The capability expires
 when the process exits. Inspect leftovers before removal.
+
+## Disposable lab
+
+Only the lab command creates a controller. Its HTTPS-free loopback
+launcher uses a random fragment capability and exact host, origin and
+bearer checks. A network fault changes six private relay policies at
+most. The relay never decrypts peer traffic. Only child handles from
+the current lab can be signaled. The controller does not accept paths,
+commands, executable names or host process IDs. Closing the controller
+removes the generated state directory. Forced controller termination
+can leave orphaned resources. The real console, node and public replay
+have no lab authority. Imported logs contain observations only.

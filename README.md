@@ -8,6 +8,10 @@ offline import into a new identity. Keep the original voters fenced.
 See [qualification](docs/V2-QUALIFICATION.md) for test coverage and open
 performance objectives.
 
+The [disposable lab](docs/LAB.md) provides isolated loopback faults,
+snapshot catch-up and receipt retry. See [candidate notes](docs/CANDIDATE.md)
+for the local verification and packaging boundary.
+
 ## Released v1.0.0
 
 Logmantle stores one ordered event stream on three fixed Raft

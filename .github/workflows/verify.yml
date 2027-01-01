@@ -50,8 +50,8 @@ jobs:
       - run: make release-audit release-build release-verify
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: logmantle-v1.0.0-${{ matrix.target }}
-          path: dist/logmantle-v1.0.0-${{ matrix.target }}.tar.gz*
+          name: logmantle-v2.0.0-dev-${{ matrix.target }}
+          path: dist/logmantle-v2.0.0-dev-${{ matrix.target }}.tar.gz*
           if-no-files-found: error
           retention-days: 14
   browser:
@@ -69,6 +69,7 @@ jobs:
           export NODE_PATH="$PWD/bin/browser/node_modules"
           export CHROMIUM="$(command -v google-chrome)"
           node scripts/browser.cjs
+          LOGMANTLE_LAB=1 node scripts/browser.cjs
           mkdir -p bin/public
           sh scripts/site.sh bin/public/logmantle
           python3 -m http.server 19741 --bind 127.0.0.1 --directory bin/public &

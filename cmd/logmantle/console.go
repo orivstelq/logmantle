@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -15,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,7 +27,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-//go:embed web/console.html web/style.css web/app.js web/replay.js web/demo/*.json
+//go:embed web/console.html web/lab.js web/style.css web/app.js web/replay.js web/demo/*.json
 var assets embed.FS
 
 func consoleCommand() *cobra.Command {
@@ -102,9 +104,10 @@ func serveConsole(ctx context.Context, out io.Writer, cfg consoleConfig) error {
 }
 
 type observation struct {
-	Status *consensus.Status
-	Ready  bool
-	Time   time.Time
+	ReadReady bool
+	Status    *consensus.Status
+	Ready     bool
+	Time      time.Time
 }
 
 func (cfg consoleConfig) observe(ctx context.Context, i int) observation {
@@ -139,6 +142,10 @@ func (cfg consoleConfig) observe(ctx context.Context, i int) observation {
 	if s.IsLeader && s.MutationCapacity {
 		body, ok := get("/readyz")
 		result.Ready = ok && string(body) == "ready for linearizable operations\n"
+		result.ReadReady = result.Ready
+	} else if s.IsLeader {
+		body, ok := get("/read-readyz")
+		result.ReadReady = ok && string(body) == "ready for linearizable operations\n"
 	}
 	return result
 }
@@ -162,7 +169,12 @@ func consoleHandler(host, token string, cfg consoleConfig) http.Handler {
 			switch path {
 			case "/":
 				path = "/console.html"
-			case "/style.css", "/app.js", "/replay.js", "/demo/healthy.json", "/demo/leader-before-quorum.json", "/demo/lost-reply.json":
+			case "/lab.js":
+				if cfg.lab == nil {
+					http.NotFound(w, r)
+					return
+				}
+			case "/demo/snapshot-catchup.json", "/demo/compaction-under-load.json", "/style.css", "/app.js", "/replay.js", "/demo/healthy.json", "/demo/leader-before-quorum.json", "/demo/lost-reply.json":
 			default:
 				http.NotFound(w, r)
 				return
@@ -173,6 +185,15 @@ func consoleHandler(host, token string, cfg consoleConfig) http.Handler {
 				return
 			}
 			h.Set("Content-Type", map[string]string{".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".json": "application/json"}[filepath.Ext(path)])
+			if path == "/console.html" {
+				mode := "read-only"
+				if cfg.lab != nil {
+					mode = "lab"
+				} else if cfg.synthetic {
+					mode = "sample"
+				}
+				data = bytes.Replace(data, []byte("data-mode=\"read-only\""), []byte("data-mode=\""+mode+"\""), 1)
+			}
 			w.Write(data)
 			return
 		}
@@ -196,6 +217,15 @@ func consoleHandler(host, token string, cfg consoleConfig) http.Handler {
 		defer cancel()
 		h.Set("Content-Type", "application/json")
 		enc := json.NewEncoder(w)
+		if cfg.lab != nil && strings.HasPrefix(r.URL.Path, "/lab/fault/") {
+			log, err := cfg.lab.act(ctx, strings.TrimPrefix(r.URL.Path, "/lab/fault/"), string(body))
+			if err != nil {
+				http.Error(w, "Invalid lab request", 400)
+				return
+			}
+			enc.Encode(log)
+			return
+		}
 		if r.URL.Path == "/cluster" {
 			var nodes [3]observation
 			var group sync.WaitGroup
@@ -226,6 +256,11 @@ func consoleHandler(host, token string, cfg consoleConfig) http.Handler {
 			}
 		}
 		var detail *client.Error
+		if errors.As(err, &detail) && detail.Kind == client.OffsetExpired {
+			w.WriteHeader(http.StatusGone)
+			enc.Encode(map[string]uint64{"first": detail.FirstReadableOffset, "high": detail.HighWater})
+			return
+		}
 		if errors.As(err, &detail) && detail.Kind == client.OffsetOutOfRange {
 			http.Error(w, "Offset out of range", 416)
 			return

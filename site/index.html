@@ -2,6 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <link rel="icon" href="data:," />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Logmantle · Replicated event logs</title>
     <meta
@@ -22,7 +23,8 @@
       </nav>
     </header>
     <main id="overview" class="home" tabindex="-1">
-      <h1>Replicated event logs.</h1>
+      <p class="mode">Logmantle / Engineering preview</p>
+      <h1>Follow a write through a failure.</h1>
       <p>
         A Go event-log engine with Raft replication, synchronous storage and
         deterministic failure testing.
@@ -42,6 +44,28 @@
           Local console after three sample events and a checkpoint.
         </figcaption>
       </figure>
+      <section aria-labelledby="tour">
+        <h2 id="tour">A 90-second incident walkthrough</h2>
+        <ol class="tour">
+          <li><strong>0 to 30 seconds</strong><a href="demo/#lost-reply">Find a lost reply</a>Step to the duplicate. The producer keeps its original offset even when the reply disappears.</li>
+          <li><strong>30 to 60 seconds</strong><a href="demo/#compaction-under-load">Watch the readable range</a>Compare the snapshot index to the oldest event. Only the committed policy expires records.</li>
+          <li><strong>60 to 90 seconds</strong><a href="demo/#snapshot-catchup">Recover a follower</a>Follow voter 3 through restart. Compare its applied index to the leader before the final read.</li>
+        </ol>
+        <p>The walkthrough uses recorded logical steps. The suggested reading times do not measure failover.</p>
+        <h2>How a write becomes visible</h2>
+        <ol class="path"><li>Authenticated producer</li><li>Leader WAL sync</li><li>Durable quorum</li><li>Commit and apply</li><li>Receipt</li></ol>
+        <p>Three voters keep one ordered stream. A leader confirms a fresh quorum and waits for application before serving a read. The snapshot replaces a committed prefix. A retained event keeps its application offset.</p>
+        <p>After an ambiguous append, look up the same principal, producer, sequence and payload. An absent receipt leaves the outcome unresolved. Consumer side effects still require application-level deduplication.</p>
+        <h2>Local comparison</h2>
+        <p>On a shared Apple M2 with three voters, 1 KiB events and 16 producers, v1 reached 41.37 appends/s and the first v2 candidate reached 51.02. Single-producer p95 fell from 75.36 to 69.00 ms. These are medians of five short 128-call trials. Sustained qualification remains open.</p>
+        <h2>Try the development build locally</h2>
+        <pre><code>go build -o bin/logmantle ./cmd/logmantle
+bin/logmantle lab</code></pre>
+        <p>Open the private launcher. Stop a follower, append nine events, restart the voter and check its snapshot index. Ctrl+C removes this disposable group. Real-cluster consoles are read-only.</p>
+        <h2>Move data safely</h2>
+        <p>Fence writes and stop all three v1 voters at an agreed commit. Export with <code>storage backup</code>, verify the digest separately, then inspect <code>storage migrate IMAGE --dry-run</code>. Import into empty directories with a new cluster ID and fresh authorities. Verify offsets, checkpoints and receipts before cutover.</p>
+        <p>For v2, capture an operator-authorized <code>storage online-backup</code> from the leader. Use <code>storage verify-backup</code> and <code>storage restore</code> with the pinned digest and a fresh identity. Never reinitialize a lost voter disk under the same identity. After new writes, rollback requires reconciliation.</p>
+      </section>
       <section id="install">
         <h2>Install v1.0.0</h2>
         <p>
@@ -79,7 +103,7 @@ tar -xzf logmantle-*.tar.gz &amp;&amp;
           private link file printed by the command. Press Ctrl+C to stop all
           three voters and discard this demo.
         </p>
-        <h2>Scope</h2>
+        <h2>Released v1 scope</h2>
         <p>
           One partition, three fixed voters and up to 32 MiB of live log per
           voter. There is no automatic retention or compaction. The browser demo

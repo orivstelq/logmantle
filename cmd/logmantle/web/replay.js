@@ -27,6 +27,8 @@ export function table(headers, rows) {
 export function replay(root, base) {
   const choices = {
     healthy: "Healthy replication",
+    "snapshot-catchup": "Offline follower catches up",
+    "compaction-under-load": "Compaction under load",
     "leader-before-quorum": "Leader failure and quorum restoration",
     "lost-reply": "Lost response and producer retry",
   };
@@ -74,6 +76,8 @@ export function replay(root, base) {
     }
   }
   select.onchange = load;
+  const selected=location.hash.slice(1);
+  if (Object.hasOwn(choices,selected))select.value=selected;
   load();
 }
 function render(panel, r) {
@@ -202,6 +206,8 @@ function render(panel, r) {
           "Commit",
           "Applied",
           "Last offset",
+          "Snapshot",
+          "First readable",
         ],
         frame.nodes.map((n, j) => [
           n.id,
@@ -220,6 +226,8 @@ function render(panel, r) {
           n.durable_commit,
           n.applied,
           n.events,
+          n.snapshot_index ?? (n.first_readable ? 0 : "n/a"),
+          n.first_readable ?? "n/a",
         ]),
       ),
     );

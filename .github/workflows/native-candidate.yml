@@ -1,0 +1,21 @@
+name: Native candidate checks
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: npm install --prefix bin/browser --no-fund --ignore-scripts playwright@1.66.1 axe-core@4.14.1
+      - name: Test the selected native revision
+        run: |
+          export NODE_PATH="$PWD/bin/browser/node_modules"
+          export CHROMIUM="$(command -v google-chrome)"
+          scripts/native-qualify.sh linux/amd64
