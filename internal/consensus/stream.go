@@ -121,14 +121,43 @@ func decodeFor(data []byte, extended bool) (*wire.MutationV1, error) {
 	if err := options.Unmarshal(data[2:], cmd); err != nil {
 		return nil, fmt.Errorf("decode stream command: %w", err)
 	}
-	encoded, err := encodeFor(cmd, extended)
-	if err != nil {
+	if err := validateFor(cmd, extended); err != nil {
 		return nil, err
 	}
-	if !bytes.Equal(data, encoded) {
-		return nil, errors.New("noncanonical stream command")
+	if err := canonical(data, cmd); err != nil {
+		return nil, err
 	}
 	return cmd, nil
+}
+
+// A decoded command owns its payload. Only the temporary deterministic
+// re-encoding may use these buffers. Never wait for a free buffer or
+// retain more than two per process, even after a burst of large writes.
+var canonicalBuffers = make(chan *[limits.PayloadBytes]byte, 2)
+
+func canonical(data []byte, cmd *wire.MutationV1) error {
+	var scratch *[limits.PayloadBytes]byte
+	var dst []byte
+	if len(data) >= 4096 {
+		select {
+		case scratch = <-canonicalBuffers:
+		default:
+			scratch = new([limits.PayloadBytes]byte)
+		}
+		dst = scratch[:0]
+	}
+	encoded, err := proto.MarshalOptions{Deterministic: true}.MarshalAppend(append(dst, 0, 1), cmd)
+	if err == nil && !bytes.Equal(data, encoded) {
+		err = errors.New("noncanonical stream command")
+	}
+	if scratch != nil {
+		clear(scratch[:])
+		select {
+		case canonicalBuffers <- scratch:
+		default:
+		}
+	}
+	return err
 }
 
 func validateMutation(cmd *wire.MutationV1) error {

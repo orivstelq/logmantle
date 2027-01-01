@@ -23,6 +23,7 @@ def approved(v, field=""):
         return all(approved(x, field) for x in v)
     if isinstance(v, str):
         return (not v or v in labels or
+                (field == "FirstSampleError" and v == "missing or invalid ps sample") or
                 (field in ("Online", "Offline", "Restored") and
                  re.fullmatch("[0-9a-f]{64}", v)) or
                 (field == "ProbeOutcome" and re.fullmatch(

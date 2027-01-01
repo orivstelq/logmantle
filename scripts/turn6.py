@@ -1,4 +1,4 @@
-"""Unscored native A/B. Only the linked voter changes between arms."""
+"""Unscored native A/B. Cross the voter build with an explicit process memory control."""
 import json
 import os
 from pathlib import Path
@@ -9,8 +9,8 @@ from assess6 import evaluate
 from plan6 import audit, cell, digest, git, plan, require
 from trial_evidence import emit
 
-base = "53a197f42b082877170f3a971276641bc9d8823b"
-tree = "4135cfd629d7670e2924483caf6ab60d2abf8f9a"
+base = "df0554f357a3d6f7f23576248613042e7eddfa10"
+tree = "a10afb7952ead50a9d4dfba43c30f005ce1b11ce"
 
 
 def experiment(root):
@@ -30,12 +30,20 @@ def experiment(root):
                     "./tools/benchmark"], check=True)
     print("DRIVER6", digest(root/"driver"))
     bad = []
-    for i, (arm, batch) in enumerate((("old", 64), ("new", 64), ("new", 0), ("old", 0))):
+    require("GOMEMLIMIT" not in os.environ, "unexpected memory control")
+    schedule = [("old", 0), ("new", 0), ("new", 48), ("old", 48)]
+    for i, (arm, budget) in enumerate(schedule + schedule[::-1]):
+        batch = 0 if i < 4 else 64
+        wrapper = root/f"launch-{i}"
+        control = f"export GOMEMLIMIT={budget}MiB\n" if budget else ""
+        wrapper.write_text(f'#!/bin/sh\n{control}exec "$(dirname "$0")/{arm}" "$@"\n')
+        wrapper.chmod(0o700)
+        print("WRAPPER6", i, digest(wrapper), arm, budget, flush=True)
         cfg = cell("window", 64, 16384, batch=batch, window=128)
-        label = f"turn-{i}-{arm}"
+        label = f"turn-{i}-{arm}-{budget}"
         path = root/label
         with path.open("xb") as out:
-            result = subprocess.run([root/"driver", "-binary", root/arm, *cfg["args"]],
+            result = subprocess.run([root/"driver", "-binary", wrapper, *cfg["args"]],
                                     stdout=out, stderr=subprocess.DEVNULL)
         try:
             require(emit(label, path), "withheld")
@@ -43,8 +51,9 @@ def experiment(root):
             obs = (t["Series"] or [])+[t["After"]]
             print("TURN6", json.dumps(dict(label=label, exit=result.returncode, calls=t["Success"],
                   failed=len(t["Failed"] or []), seconds=t["DurationNS"]/1e9, peak=t["RSSKiB"],
-                  tick_ms=[v["Diagnostics"]["TickDelayNS"]/1e6 for v in t["After"]["Status"]],
-                  max_age=max(s["Diagnostics"]["TurnAgeMS"] for o in obs for s in o["Status"]))),
+                  tick_ms=[v.get("Diagnostics", {}).get("TickDelayNS", 0)/1e6 for v in t["After"]["Status"]],
+                  misses=len(t["SampleFailures"] or []), status_misses=sum(bool(o["Errors"]) for o in obs),
+                  max_age=max(s.get("Diagnostics", {}).get("TurnAgeMS", 0) for o in obs for s in o["Status"]))),
                   flush=True)
             require(result.returncode == 0, "trial exit")
             measured = evaluate(cfg, t)

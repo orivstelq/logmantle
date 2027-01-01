@@ -662,7 +662,7 @@ jobs:
       - name: Compare identical windows after testing publication failure boundaries
         run: |
           test -z "$(gofmt -l internal/storage internal/consensus)"
-          go test -race -count=1 -run 'Test(PortableSeal|Packed|Extended)' ./internal/storage ./internal/consensus
+          go test -race -count=1 -run 'Test(CanonicalOwnership|PortableSeal|Packed|Extended)' ./internal/storage ./internal/consensus
           python3 -B scripts/turn6.py
   stall:
     if: contains(github.event.head_commit.message, '[stall6]')

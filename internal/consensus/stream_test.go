@@ -175,3 +175,31 @@ func FuzzDecodeMutation(f *testing.F) {
 		}
 	})
 }
+
+func TestCanonicalOwnership(t *testing.T) {
+	for i := range 8 {
+		t.Run(fmt.Sprint(i), func(t *testing.T) {
+			t.Parallel()
+			for _, size := range []int{1, 4096, 16384, MaxStreamPayload} {
+				want := strings.Repeat(string(rune('a'+i)), size)
+				data, err := encodeMutation(produceCommand("operator", "p", 1, want))
+				if err != nil {
+					t.Fatal(err)
+				}
+				cmd, err := decodeMutation(data)
+				if err != nil {
+					t.Fatal(err)
+				}
+				// A second Voter field has the same decoded value but
+				// violates canonical encoding.
+				if _, err := decodeMutation(append(data, 8, 1)); err == nil {
+					t.Fatal("accepted duplicate field")
+				}
+				clear(data)
+				if string(cmd.GetAppend().Payload) != want {
+					t.Fatal("decoded command aliased input or scratch")
+				}
+			}
+		})
+	}
+}
