@@ -24,6 +24,8 @@ def measure(root, window, packed, repeat):
     command = [str(driver), "-binary", str(voter), "-trial", "window",
                "-producers", "64", "-size", "16384", "-append-batch-size", "64",
                "-window-mib", str(window)]
+    if window in (64, 128):
+        command.append("-extended-window")
     if packed:
         command.append("-packed-snapshots")
     row = dict(id=label, sha=os.environ["GITHUB_SHA"], driver=digest(driver),
@@ -44,6 +46,7 @@ def measure(root, window, packed, repeat):
         for a, b in zip(t["Before"]["Status"], t["After"]["Status"]):
             rows.append(dict(voter=b["ID"], publication=b.get("Publication"),
                              delta={k: b["Written"][k]-v for k, v in a["Written"].items()},
+                             staged=b["Diagnostics"].get("StagingBytes", 0)-a["Diagnostics"].get("StagingBytes", 0),
                              local=b["Diagnostics"]["Compactions"]-a["Diagnostics"]["Compactions"],
                              installs=b["Diagnostics"]["Installs"]-a["Diagnostics"]["Installs"]))
         row.update(voters=rows)
@@ -66,6 +69,10 @@ def main():
         cells = [(w, p, 0) for w in (8, 16, 32)
                  for p in ((True, False) if w == 16 else (False, True))]
         cells.extend((32, p, r) for r in (1, 2) for p in ((True, False) if r == 1 else (False, True)))
+        if sys.argv[1:] == ["--extended"]:
+            cells = [(64, True, 0), (128, True, 0)]
+        elif sys.argv[1:]:
+            raise ValueError("unsupported schedule")
         passed = [measure(root, w, p, r) for w, p, r in cells]
         return int(not all(passed))
 

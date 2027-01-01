@@ -22,6 +22,7 @@ import (
 )
 
 var (
+	extendedTrial = flag.Bool("extended-window", false, "Require LMS3 packed storage and 64 or 128 MiB retention")
 	packedTrial   = flag.Bool("packed-snapshots", false, "Use fresh packed snapshot storage on all three voters")
 	listenerSlots = flag.Int("listener-slots", 8, "Short diagnostics only: client connection ceiling (8 or 16)")
 	windowMiB     = flag.Int("window-mib", 32, "Retained MiB for the window trial (8, 16 or 32)")
@@ -340,6 +341,9 @@ func (g *trialGroup) kill(t *trialResult) error {
 }
 
 func qualification(binary string, batch int) (t trialResult, err error) {
+	if *extendedTrial && (!*packedTrial || *trialMode != "window" || (*windowMiB != 64 && *windowMiB != 128) || *trialSize != 16384 || *trialWorkers != 64 || batch != 64) {
+		return t, errors.New("extended windows require packed storage, 64 or 128 MiB, 16 KiB events, 64 producers and batch 64")
+	}
 	t.PackedSnapshots = *packedTrial
 	t.Mode, t.Size, t.Producers, t.Batch, t.Phase = *trialMode, *trialSize, *trialWorkers, batch, *trialPhase
 	if t.Size < 1 || t.Size > consensus.MaxStreamPayload || t.Producers < 1 || t.Producers > 64 || t.Phase < 0 || t.Phase > 1000 {
@@ -386,11 +390,14 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 		policy = &wire.RetentionRequest{MaxEvents: 512, MaxBytes: 8 << 20}
 	case "window":
 		t.WindowMiB = *windowMiB
-		if (t.WindowMiB != 8 && t.WindowMiB != 16 && t.WindowMiB != 32) || t.Size != 16384 {
+		if !*extendedTrial && (t.WindowMiB != 8 && t.WindowMiB != 16 && t.WindowMiB != 32) || t.Size != 16384 {
 			return t, errors.New("window requires 16 KiB payloads and 8, 16 or 32 MiB retention")
 		}
 		threshold = 512
 		cap = 5120
+		if *extendedTrial {
+			cap = 4 * 64 * t.WindowMiB
+		}
 		policy = &wire.RetentionRequest{MaxEvents: 32768, MaxBytes: uint64(t.WindowMiB) << 20}
 	default:
 		return t, errors.New("unknown trial")

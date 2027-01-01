@@ -71,9 +71,35 @@ jobs:
       - name: Check storage publication before measurement
         run: |
           go test -count=1 ./internal/storage ./internal/consensus ./tools/benchmark
-          gofmt -d internal/storage internal/consensus tools/benchmark internal/config internal/nodehost
+          gofmt -d internal/peer internal/recovery internal/storage internal/consensus tools/benchmark internal/config internal/nodehost
       - name: Compare both formats on one runner and expose observed failures
         run: python3 -B scripts/window-comparison.py
+  extended:
+    if: contains(github.event.head_commit.message, '[windows]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - name: Admit checkout and pinned toolchain
+        shell: bash
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          echo "$ImageOS $ImageVersion"
+          uname -sm
+          python3 -B -c 'import os,shutil; paths=[".",os.environ["RUNNER_TEMP"],os.environ["RUNNER_TOOL_CACHE"]]; free=[shutil.disk_usage(p).free for p in paths]; print(free); raise SystemExit(int(min(free)<10000000000))'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Check storage publication before measurement
+        run: |
+          go test -count=1 ./internal/storage ./internal/consensus ./tools/benchmark
+          gofmt -d internal/peer internal/recovery internal/storage internal/consensus tools/benchmark internal/config internal/nodehost
+      - name: Measure four complete windows at each capacity
+        run: python3 -B scripts/window-comparison.py --extended
   timing:
     if: contains(github.event.head_commit.message, '[timings]')
     runs-on: ubuntu-24.04
@@ -97,7 +123,7 @@ jobs:
       - name: Check storage publication before measurement
         run: |
           go test -count=1 ./internal/storage ./internal/consensus ./tools/benchmark
-          gofmt -d internal/storage internal/consensus tools/benchmark internal/config internal/nodehost
+          gofmt -d internal/peer internal/recovery internal/storage internal/consensus tools/benchmark internal/config internal/nodehost
       - name: Collect full timing series on one native host
         run: python3 -B scripts/hosted-series.py
   compatibility:
@@ -168,7 +194,7 @@ jobs:
       - name: Check storage publication before measurement
         run: |
           go test -count=1 ./internal/storage ./internal/consensus ./tools/benchmark
-          gofmt -d internal/storage internal/consensus tools/benchmark internal/config internal/nodehost
+          gofmt -d internal/peer internal/recovery internal/storage internal/consensus tools/benchmark internal/config internal/nodehost
       - name: Exercise continuous turnover on the hosted diagnostic machine
         run: |
           work="$(mktemp -d)"
