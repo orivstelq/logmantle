@@ -24,7 +24,7 @@ def main():
     files = set()
     for entry in index["shards"]:
         _, system, shard = entry["name"].split()
-        require(system in plan["platforms"] and shard in plan["shards"], "shard")
+        require(system in ("ubuntu-24.04", "macos-15") and shard in plan["shards"], "shard")
         job = entry["job"]
         parts = [p for p in index["parts"] if p["job"] == job]
         if not parts:
@@ -55,7 +55,7 @@ def main():
                 print("PRIOR6", system, label, json.dumps(result))
 
         for _, label, sha, status in inspect(b"".join(blocks), index["identity"],
-                                            system, shard, job, report):
+                                            system, shard, job, report, historical=True):
             require(sha not in files, "duplicate record")
             files.add(sha)
         if len(cells) == len(pairs):

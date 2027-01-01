@@ -19,11 +19,11 @@ def main():
     jobs = {j["name"]: j for j in response["jobs"]}
     require(len(jobs) == response["total_count"], "incomplete inventory")
     for name in ("contract", "compatibility", "evidence"):
-        bound(jobs[name], identity, "ubuntu-24.04")
+        bound(jobs[name], identity, "ubuntu-26.04")
     archives = request(f"jobs/{jobs['evidence']['id']}/logs", key, True).decode()
     parts = list(parse(archives, "BLOB6 "))
     require({part["system"] for part in parts} == set(plan["platforms"]), "retention inventory")
-    for system, name, native in (("ubuntu-24.04", "linux", "verify"), ("macos-15", "mac", "darwin")):
+    for system, name, native in (("ubuntu-26.04", "linux", "verify"), ("macos-26", "mac", "darwin")):
         replay = jobs["replay_"+name]
         for job in [replay, jobs[native], jobs[f"formats ({system})"], jobs[f"capacity ({system})"]]:
             bound(job, identity, system)

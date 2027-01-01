@@ -1,8 +1,8 @@
 {
   "version": 6,
   "platforms": {
-    "ubuntu-24.04": "linux/amd64",
-    "macos-15": "darwin/arm64"
+    "ubuntu-26.04": "linux/amd64",
+    "macos-26": "darwin/arm64"
   },
   "sources": {
     "v1": [

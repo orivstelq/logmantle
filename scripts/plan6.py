@@ -96,6 +96,7 @@ def expand(shard):
                                            ("paired", "c6", "c6", 0), ("short", "sequence", "c6", 0)):
             yield cell("paired" if study == "paired" else "short", 4, 16384,
                        arm, driver, batch, study=study)
+        yield cell("paired", 4, 16384, "sequence", study="paired")
         yield cell("turnover-kill", phase=2)
         yield cell("scheduled", phase=400)
         yield cell("window", 64, 16384, window=32)

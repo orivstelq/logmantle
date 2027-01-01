@@ -49,6 +49,7 @@ var (
 
 type observation struct {
 	StatusErrors [3][32]byte
+	StatusNS     [3]int64
 
 	StartedNS int64
 	Errors    []string
@@ -145,6 +146,9 @@ type trialGroup struct {
 func readStatus(client *http.Client, addr string, id uint64, out *consensus.Status) error {
 	resp, err := client.Get("http://" + addr + "/status")
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return errors.New("status deadline exceeded")
+		}
 		return errors.New("status request failed")
 	}
 	defer resp.Body.Close()
@@ -187,7 +191,9 @@ func (g *trialGroup) observe(skip uint64) observation {
 		if uint64(i+1) == skip {
 			continue
 		}
+		start := time.Now()
 		err := readStatus(&g.http, addr, uint64(i+1), &s.Status[i])
+		s.StatusNS[i] = time.Since(start).Nanoseconds()
 		if err != nil {
 			s.StatusErrors[i] = sha256.Sum256([]byte(err.Error()))
 			s.Errors = append(s.Errors, "unknown")
@@ -746,6 +752,10 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 			return t, errors.New("warmup exhausted common payload budget")
 		}
 		if err = g.warm(&t, 64+t.Warm%8, 1+t.Warm/8); err != nil {
+			if len(t.Failed) != 0 {
+				t.After = g.observe(0)
+				g.reconcileFailures(&t)
+			}
 			return t, err
 		}
 	}
@@ -761,6 +771,10 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 		idx := t.Alignment.Status[g.leader-1].Applied
 		for i := 0; i < int(31-idx%32); i++ {
 			if err = g.warm(&t, 72, i+1); err != nil {
+				if len(t.Failed) != 0 {
+					t.After = g.observe(0)
+					g.reconcileFailures(&t)
+				}
 				return t, err
 			}
 		}

@@ -142,6 +142,11 @@ func (g *trialGroup) warm(t *trialResult, w, seq int) error {
 	t.WarmHistory = append(t.WarmHistory, a)
 	if err == nil {
 		t.Warm++
+	} else {
+		// The failed warmup still consumes its producer identity. Preserve
+		// it separately from the number of measured calls.
+		t.Failed = append(t.Failed, failure{Worker: w, Sequence: seq, ElapsedNS: a.EndNS - a.StartNS,
+			Err: a.Outcome, Code: uint32(status.Code(err)), DetailHash: sha256.Sum256([]byte(err.Error()))})
 	}
 	return err
 }

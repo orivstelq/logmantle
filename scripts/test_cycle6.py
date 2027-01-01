@@ -94,7 +94,7 @@ class Contract(unittest.TestCase):
         env = dict(identity, binaries=binaries,
                    host=dict(platform="linux/amd64", go="go1.27.5", procs=3, ram=1,
                              free=10**10, kernel="test", cpu="test", image="test"))
-        label = "ubuntu-24.04"
+        label = "ubuntu-26.04"
         check_env(env, identity, label, binaries)
         for patch in [dict(source="x"), dict(tree="x"), dict(version=5), dict(attempt="2"),
                       dict(protocol="x"), dict(binaries=dict(binaries, driver="b"*64)),
@@ -110,7 +110,7 @@ class Contract(unittest.TestCase):
 
     def test_persisted_bytes(self):
         identity = dict(source="a"*40, tree="b"*40, protocol="c"*64, run="1", attempt="1")
-        env = dict(identity, system="ubuntu-24.04", shard="hour", job=1, version=6,
+        env = dict(identity, system="ubuntu-26.04", shard="hour", job=1, version=6,
                    host=dict(platform="linux/amd64"))
         raw = json.dumps(fixture(), sort_keys=True).encode()
         sha = hashlib.sha256(raw).hexdigest()
@@ -119,7 +119,7 @@ class Contract(unittest.TestCase):
         prefix = (json.dumps(env)+"\n"+json.dumps(meta)+"\n").encode()
 
         def read(data):
-            return list(inspect(gzip.compress(data), identity, "ubuntu-24.04", "hour", 1))
+            return list(inspect(gzip.compress(data), identity, "ubuntu-26.04", "hour", 1))
 
         self.assertEqual(read(prefix+raw), [(1, label, sha, 1)])
         for bad in (prefix+raw[:-1], prefix+raw+b"x", prefix+raw*2,

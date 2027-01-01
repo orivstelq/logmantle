@@ -32,11 +32,16 @@ def download(part, key):
         api.close()
 
 
-def inspect(data, identity, system, shard, job, report=None):
+def inspect(data, identity, system, shard, job, report=None, *, historical=False):
+    platforms = plan["platforms"]
+    if historical:
+        require(report is not None and identity["run"] in ("53187343837", "53204285680"),
+                "unrecognized prior inventory")
+        platforms = {"ubuntu-24.04": "linux/amd64", "macos-15": "darwin/arm64"}
     with gzip.GzipFile(fileobj=io.BytesIO(data)) as src:
         env = json.loads(src.readline(32768), object_pairs_hook=unique)
         require(all(env[k] == v for k, v in identity.items()) and env["system"] == system
-                and env["host"]["platform"] == plan["platforms"][system] and env["version"] == 6
+                and env["host"]["platform"] == platforms[system] and env["version"] == 6
                 and env["job"] == job and env["shard"] == shard, "archive source")
         for label in rows(shard):
             h = json.loads(src.readline(2048), object_pairs_hook=unique)

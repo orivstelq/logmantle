@@ -8,7 +8,7 @@ qualify. A check, pilot, fixture, incomplete job or old score cannot.
 
 ## Identity and validity
 
-Use separate standard public GitHub-hosted ubuntu-24.04 amd64 and macos-15
+Use separate standard public GitHub-hosted ubuntu-26.04 amd64 and macos-26
 arm64 VMs. Linux is primary. Apply the same safety and quantitative tests
 on Darwin and investigate differences separately. No pooled results.
 Use the pinned native toolchain, GOMAXPROCS=3, three fresh durable voters,
@@ -32,6 +32,20 @@ ranges, attempt counts, syncs, digest, warmup and terminal status. Report
 all latencies in ms using nearest-rank p50/p95/p99/max per interval,
 then medians and inclusive quartiles between like trials. Use elapsed
 monotonic time including drain. Retain slow and failed results.
+
+## Image revision of 2027-01-01
+
+Retain both earlier inventories (53187343837 and 53204285680) under
+their original labels. Both Ubuntu 24.04 hours lost a leader during
+synchronous storage stalls. macOS 15 could not place every job even
+after reducing dispatch to two. The Linux storage probe found one device
+across workspace and scratch. Test the next standard image pair as a separate
+population before scoring. Keep two concurrent Mac jobs at most in the
+measurement matrix. Do not substitute a prior shard for any missing job.
+Keep the same 350 ms observation deadline, same RPC, sync, slot, storage,
+comparison and recovery settings, all controls and every numerical gate.
+Record per-voter observation durations and reconcile warmup failures by
+read-only lookup after stopping. An error still disqualifies the trial.
 
 ## Workloads
 

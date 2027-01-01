@@ -74,6 +74,8 @@ def read_shard(root, log, identity, system, shard, builds, job):
                 errors = t["Failed"] or []
                 print("STOP6", json.dumps(dict(label=label, calls=t["Attempts"], success=t["Success"],
                       elapsed=t["DurationNS"], phase=t["Startup"]["Stage"],
+                      warm=t["Warm"], status_ns=[o.get("StatusNS") for o in t["Series"] or []
+                                                  if o["Errors"]][:3],
                       lifecycle=t["ExtendedCheck"]["Stage"], errors=len(errors),
                       unresolved=sum(not f["ResolvedOffset"] for f in errors),
                       sync=[s.get("Diagnostics", {}).get("LastSlowSync")
@@ -145,7 +147,7 @@ def main(system, mode):
                   flush=True)
             failures.append(shard)
     if mode == "full":
-        for key in (f"capacity ({system})", "verify" if system == "ubuntu-24.04" else "darwin"):
+        for key in (f"capacity ({system})", "verify" if system == "ubuntu-26.04" else "darwin"):
             try:
                 job = by_name[key]
                 bound(job, identity, system)

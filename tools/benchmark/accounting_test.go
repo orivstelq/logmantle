@@ -34,6 +34,30 @@ func TestFailedProbe(t *testing.T) {
 	}
 }
 
+type warmFailure struct {
+	wire.StreamClient
+	calls int
+}
+
+func (c *warmFailure) Append(context.Context, *wire.AppendRequest, ...grpc.CallOption) (*wire.AppendReply, error) {
+	c.calls++
+	return nil, status.Error(codes.Unavailable, "lost reply")
+}
+
+func TestWarmFailure(t *testing.T) {
+	c := &warmFailure{}
+	g := trialGroup{ctx: t.Context(), start: time.Now(), clients: []*streamclient.Client{{StreamClient: c}}}
+	var result trialResult
+	if err := g.warm(&result, 68, 117); err == nil || result.Startup.WarmIssued != 1 || c.calls != 1 ||
+		len(result.Failed) != 1 || len(result.WarmHistory) != 1 || result.Warm != 0 || result.Attempts != 0 {
+		t.Fatal("failed warmup lost, counted or repeated")
+	}
+	f := result.Failed[0]
+	if f.Worker != 68 || f.Sequence != 117 || f.Err != "unknown" || f.DetailHash == [32]byte{} || f.ResolvedOffset != 0 {
+		t.Fatal(f)
+	}
+}
+
 func TestTrialRecovery(t *testing.T) {
 	binary := os.Getenv("LOGMANTLE_TEST_NODE")
 	if binary == "" {

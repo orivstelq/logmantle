@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        system: ${{ fromJSON(contains(github.event.head_commit.message, '[apfs6]') && '["macos-15"]' || '["ubuntu-24.04","macos-15"]') }}
+        system: ${{ fromJSON(contains(github.event.head_commit.message, '[apfs6]') && '["macos-26"]' || '["ubuntu-26.04","macos-26"]') }}
     runs-on: ${{ matrix.system }}
     timeout-minutes: 25
     steps:
@@ -102,7 +102,7 @@ jobs:
           python3 -B scripts/pilot6.py
   verify:
     if: contains(github.event.head_commit.message, '[cycle6]') || contains(github.event.head_commit.message, '[native]')
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
       - name: Admit checkout and pinned toolchain
@@ -168,7 +168,7 @@ jobs:
           sh scripts/hosted-archive.sh linux/amd64
   darwin:
     if: contains(github.event.head_commit.message, '[native]')
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - name: Admit checkout and pinned toolchain
@@ -223,7 +223,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        system: [ubuntu-24.04, macos-15]
+        system: [ubuntu-26.04, macos-26]
     runs-on: ${{ matrix.system }}
     timeout-minutes: 45
     steps:
@@ -453,7 +453,7 @@ jobs:
           python3 -B scripts/hosted-diagnostics.py "$SUITE"
   compatibility:
     if: contains(github.event.head_commit.message, '[cycle6]') || contains(github.event.head_commit.message, '[native]')
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - name: Admit checkout and pinned toolchain
@@ -642,7 +642,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        system: [ubuntu-24.04, macos-15]
+        system: [ubuntu-26.04, macos-26]
     steps:
       - name: Admit checkout and pinned toolchain
         shell: bash
@@ -769,7 +769,7 @@ jobs:
         run: python3 -B scripts/first6.py
   contract:
     if: contains(github.event.head_commit.message, '[cycle6]') || contains(github.event.head_commit.message, '[check6]')
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
       - name: Admit checkout and pinned toolchain
@@ -794,9 +794,9 @@ jobs:
           python3 -B scripts/test_cycle6.py -v
           python3 -B scripts/plan6.py | sha256sum
   study_linux:
-    name: measure ubuntu-24.04 ${{ matrix.shard }}
+    name: measure ubuntu-26.04 ${{ matrix.shard }}
     needs: contract
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 175
     strategy:
       fail-fast: false
@@ -833,7 +833,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
       - name: Admit checkout and pinned toolchain
@@ -855,12 +855,12 @@ jobs:
         env:
           LOG_READER: ${{ github.token }}
           MODE: ${{ contains(github.event.head_commit.message, '[cycle6]') && 'full' || 'check' }}
-        run: python3 -B scripts/decision6.py ubuntu-24.04 "$MODE"
+        run: python3 -B scripts/decision6.py ubuntu-26.04 "$MODE"
   study_mac:
-    name: measure macos-15 ${{ matrix.shard }}
+    name: measure macos-26 ${{ matrix.shard }}
     needs: [contract, darwin, capacity, formats]
     if: always() && needs.contract.result == 'success' && !cancelled()
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 175
     strategy:
       fail-fast: false
@@ -897,7 +897,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - name: Admit checkout and pinned toolchain
@@ -919,14 +919,14 @@ jobs:
         env:
           LOG_READER: ${{ github.token }}
           MODE: ${{ contains(github.event.head_commit.message, '[cycle6]') && 'full' || 'check' }}
-        run: python3 -B scripts/decision6.py macos-15 "$MODE"
+        run: python3 -B scripts/decision6.py macos-26 "$MODE"
   evidence:
     needs: [study_linux, study_mac]
     if: ${{ always() && github.repository == 'orivstelq/logmantle' && github.ref == 'refs/heads/release/v2.0.0' && github.event_name == 'push' && contains(github.event.head_commit.message, '[cycle6]') }}
     permissions:
       actions: read
       contents: write
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 55
     steps:
       - name: Admit checkout and pinned toolchain
@@ -954,7 +954,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
       - name: Admit checkout and pinned toolchain
