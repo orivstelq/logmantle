@@ -74,3 +74,39 @@ its window during preparation. Preserve it as issued in that trial.
 The next driver checks again at the RPC boundary. Account for worker,
 wakeup and preparation misses separately, without sending a late request
 or incrementing the producer sequence for an unissued slot.
+
+## Default interval and shared storage stalls
+
+The [corrected driver](https://github.com/orivstelq/logmantle/actions/runs/53128684911/job/164520018644)
+recorded no misses at 400/s on that host. At 1,000/s it charged 720
+busy workers, 10 late wakeups and two preparation misses. No request
+started beyond its slot boundary. The result is diagnostic only.
+
+In the [128 MiB failure](https://github.com/orivstelq/logmantle/actions/runs/53128684911/job/164520018530)
+the former leader reported no leader in term two after 10,615 receipts.
+The two followers reported owner ages above one second. This is consistent
+with a quorum check during stalled processing. The deterministic test
+holds both followers back for two checks and requires all 64 pending
+tickets to return unknown. It cannot identify the original stall source.
+The [16 MiB case](https://github.com/orivstelq/logmantle/actions/runs/53129705498/job/164523199862)
+recorded a transition to term three, 4,470 successes and 64 unknowns.
+Receipt reads on the old term did not resolve them. Keep both cases open.
+
+The [paired storage experiment](https://github.com/orivstelq/logmantle/actions/runs/53129415847/job/164522274741)
+removed a redundant reread and digest pass only for exact bytes verified
+under the current exclusive lock. A previously cached range cannot
+qualify. Three completed optimized runs took 43.41 to 45.26 seconds
+versus 57.67 to 61.62 seconds in four controls. One optimized run stopped
+after 18,496 successes with a term change. Keep the full failure and
+the incomplete log audit visible. These descriptive summaries do not
+establish an eligible speedup. The implementation retains every sync
+and generation boundary. Fresh read, changed bytes and damaged parts
+are exercised in TestPackedReuseRequiresFreshRead.
+
+These observations motivate testing an intermediate 60 ms setting.
+Keep ten election ticks and one heartbeat tick. A 600 ms minimum leaves
+100 ms more headroom than the 50 ms control. A long enough stall must
+still cost leadership. Test all three settings across identical kill
+phases. Use each permutation in turn. Do not credit a fast failover
+if any receipt proof fails. Keep this setting provisional through the
+complete reference, stability and regression checks.

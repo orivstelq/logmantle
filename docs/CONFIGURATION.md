@@ -19,7 +19,7 @@ The input is strict TOML, limited to 16 KiB. Unknown keys are rejected. The iden
 | `runtime.packed_snapshots` | Omit for packed initialization and automatic recognition of existing nonextended v2 formats. Explicit false initializes inline. A conflicting setting prevents startup. |
 | `runtime.extended_window` | Default false. Requires explicit packed snapshots and identical mode on all voters. |
 | `runtime.operator_principal` | V2 only. Exact stream identity for export and policy changes. Omit to disable |
-| `runtime.tick_ms` | Default 50, range 20 to 1,000 |
+| `runtime.tick_ms` | Default 60, range 20 to 1,000 |
 | `runtime.peer_timeout_ms` | Default 500, range 50 to 3,000 |
 | `runtime.peer_queue` | Default 16, range 1 to 64 packets |
 | `runtime.peer_connections` | Default 8, range 2 to 16 |

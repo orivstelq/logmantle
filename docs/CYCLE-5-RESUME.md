@@ -40,8 +40,10 @@ The extractor checks each ordered part, encoded SHA-256, gzip stream,
 length and original SHA-256. Compare the resulting manifest with the
 expected IDs and terminal records. Refuse missing, withheld, duplicated
 or expired inputs. Logs have limited retention. An index alone cannot
-replace the records. The timing job measures both explicit legacy
-controls and the actual candidate. Inline controls also retain their
+replace the records. The timing job measures the omitted 60 ms setting, with explicit
+50 and 100 ms controls at every phase. This adds 80 controls outside
+the reference plan. The raw log audit retrieves each job independently
+with read-only access and validates the exact attempt. Inline controls also retain their
 original limits. Failing controls remain visible. Never treat a green
 dependency as a substitute for examining the trial evidence.
 

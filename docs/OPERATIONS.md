@@ -3,7 +3,7 @@
 ## Version 2 operations
 
 Check the actual tick interval and storage mode in status diagnostics
-on every voter. Omission selects 50 ms and initializes packed storage.
+on every voter. Omission selects 60 ms and initializes packed storage.
 Existing inline directories still open inline. For a group previously
 running at 100 ms, configure that value explicitly before restart if you
 need to keep it. Never mix storage modes. Review tick delay, peer RTT,

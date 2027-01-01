@@ -10,11 +10,11 @@ names and field numbers remain stable.
 Fresh voters initialize as LMM5. With no packed setting, startup follows
 the verified nonextended v2 manifest. Explicit mode conflicts, v1 startup
 and implicit extended startup fail. Opening an existing group never
-converts it to another mode. Omitted tick intervals select 50 ms.
+converts it to another mode. Omitted tick intervals select 60 ms.
 Set `tick_ms = 100` on every voter to retain the earlier cadence.
 The heartbeat and election settings remain one and ten ticks. Allow
 for randomized elections and scheduling or persistence delays. A
-500 ms minimum election interval is not an upper bound on recovery.
+600 ms minimum election interval is not an upper bound on recovery.
 One owner drives synchronous RawNode with quorum checking, pre-vote and
 safe ReadIndex. Each Ready MUST persist entries, vote, term, commit and any
 incoming image before sending dependent messages. Application follows the

@@ -5,7 +5,7 @@
 * Initialize fresh voters with immutable packed ranges and a 32 MiB
   retention ceiling. Recognize existing nonextended v2 storage.
   Keep 128 MiB storage behind explicit matching configuration.
-* Use a 50 ms tick when omitted. Configure 100 ms to keep the previous
+* Use a 60 ms tick when omitted. Configure 100 ms to keep the previous
   interval. Preserve synchronous publication and quorum reads.
 
 * Add quorum receipt lookup and separate read and mutation readiness.

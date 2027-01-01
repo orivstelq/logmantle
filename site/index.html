@@ -63,7 +63,7 @@
         <h2>Storage under sustained load</h2>
         <p>The v2.0.0 candidate initializes new voters with immutable packed files. Existing inline groups retain their format. The manifest selects one recovery point. A reader pins the files it needs until it closes. The leader can keep a short suffix for peers even after the application has taken a snapshot.</p>
         <p>In three <a href="https://github.com/orivstelq/logmantle/actions/runs/53111925627/job/164467568427">hosted Linux comparisons</a> at 32 MiB per voter, the packed format used 219 to 229 MiB of peak aggregate process memory. The inline format used 719 to 764 MiB. Both ran 5,120 writes of 16 KiB with 64 producers. The worst voter wrote 2.23 to 2.31 times the committed payload in packed storage.</p>
-        <p>A separate <a href="https://github.com/orivstelq/logmantle/actions/runs/53113332816/job/164471940263">128 MiB trial</a> showed why lag matters. One voter installed 31 snapshots and wrote 9.42 times the committed payload. These measurements are diagnostic. The candidate uses a 50 ms tick when omitted. Qualification remains open.</p>
+        <p>A separate <a href="https://github.com/orivstelq/logmantle/actions/runs/53113332816/job/164471940263">128 MiB trial</a> showed why lag matters. One voter installed 31 snapshots and wrote 9.42 times the committed payload. These measurements are diagnostic. The candidate uses a 60 ms tick when omitted. Qualification remains open.</p>
         <h2>Try the v2.0.0 candidate locally</h2>
         <pre><code>go build -o bin/logmantle ./cmd/logmantle
 bin/logmantle lab</code></pre>

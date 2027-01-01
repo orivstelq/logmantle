@@ -19,7 +19,7 @@ and check all addresses, identities and storage in CONFIGURATION.md.
 The examples require credentials before voter startup.
 
 A fresh group uses packed LMM5 storage, a 32 MiB retained payload
-ceiling, one append per owner turn and a 50 ms Raft tick. No expiry
+ceiling, one append per owner turn and a 60 ms Raft tick. No expiry
 policy is enabled by default. Extended storage needs both explicit
 options and consistent configuration across all three voters. Read
 V2-ENGINE.md before changing settings. Startup can recognize an
