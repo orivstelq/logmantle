@@ -1,5 +1,5 @@
-// Package recovery migrates a quiescent three-voter log to a new cluster.
-// All parents are trusted local directories. No network snapshot is accepted.
+// Package recovery verifies online and stopped-group backups and installs
+// only fresh identities under trusted, exclusively published parents.
 package recovery
 
 import (
@@ -8,9 +8,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"github.com/orivstelq/logmantle/internal/limits"
-	"github.com/orivstelq/logmantle/internal/streamclient"
-	"github.com/orivstelq/logmantle/internal/wire"
 	"io"
 	"os"
 	"path/filepath"
@@ -19,8 +16,11 @@ import (
 
 	"github.com/orivstelq/logmantle/internal/config"
 	"github.com/orivstelq/logmantle/internal/consensus"
+	"github.com/orivstelq/logmantle/internal/limits"
 	"github.com/orivstelq/logmantle/internal/nodehost"
 	"github.com/orivstelq/logmantle/internal/storage"
+	"github.com/orivstelq/logmantle/internal/streamclient"
+	"github.com/orivstelq/logmantle/internal/wire"
 	"go.etcd.io/raft/v3/raftpb"
 	"golang.org/x/sys/unix"
 )
@@ -119,6 +119,17 @@ func Backup(path string, dirs []string) (Report, error) {
 			return zero, errors.New("mixed storage versions")
 		}
 		if version == 2 {
+			// Compacted voters may differ in how much history remains. Require
+			// byte agreement for every overlapping entry and the entire image.
+			if i > 0 {
+				common := min(len(entries), len(log))
+				if !sameLog(entries[len(entries)-common:], log[len(log)-common:]) {
+					return zero, errors.New("voter WAL suffixes disagree")
+				}
+			}
+			if len(log) > len(entries) {
+				entries = log
+			}
 			snap, err := storage.InspectSnapshot(dir, nil)
 			if err != nil {
 				return zero, err

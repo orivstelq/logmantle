@@ -168,7 +168,7 @@ func (s *Store) validateState(entries []raftpb.Entry, hard raftpb.HardState, las
 	return nil
 }
 
-// Seal short initial segments to avoid recopying the whole prefix on
+// Version 1 seals short initial segments to avoid recopying the whole prefix on
 // small logs. The remaining 32 MiB needs at most 410 more segments at
 // 80 KiB. The threshold is checked BEFORE the next append, so a large
 // record never wastes the remainder of a small target. Keep explicit

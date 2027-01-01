@@ -1,8 +1,12 @@
 package consensus
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"math/rand/v2"
+	"os"
+	"strconv"
 	"testing"
 
 	"github.com/orivstelq/logmantle/internal/storage/faultfs"
@@ -107,6 +111,13 @@ func TestOfflineAcrossCompactions(t *testing.T) {
 func FuzzStateImage(f *testing.F) {
 	f.Add((&streamState{}).encodeState("a", 3, 1).Data)
 	f.Fuzz(func(t *testing.T, data []byte) {
+		// Exercise structured fields in addition to the outer checksum.
+		if len(data) > 36 && len(data) < 1<<20 {
+			data = append([]byte(nil), data...)
+			end := len(data) - 32
+			sum := sha256.Sum256(data[:end])
+			copy(data[end:], sum[:])
+		}
 		if im, err := decodeState(data); err == nil {
 			snap := im.state.encodeState(im.cluster, im.index, im.term)
 			if _, err := decodeState(snap.Data); err != nil {
@@ -114,4 +125,100 @@ func FuzzStateImage(f *testing.F) {
 			}
 		}
 	})
+}
+
+// Compare retained windows against a complete independent history. The
+// extended run increases seed count without changing any scheduling rules.
+func TestTurnoverCampaign(t *testing.T) {
+	seeds := 3
+	if raw := os.Getenv("LOGMANTLE_CAMPAIGN_SEEDS"); raw != "" {
+		v, err := strconv.Atoi(raw)
+		if err != nil || v < 1 || v > 4096 {
+			t.Fatal("invalid seed count")
+		}
+		seeds = v
+	}
+	for seed := range seeds {
+		t.Run(strconv.Itoa(seed), func(t *testing.T) {
+			random := rand.New(rand.NewPCG(uint64(seed), 42))
+			c := &testNetwork{snapshotEntries: uint64(5 + random.IntN(8))}
+			for id := uint64(1); id <= 3; id++ {
+				c.disks[id] = faultfs.New()
+				c.restart(t, id)
+			}
+			c.elect(t, 1)
+			leader := uint64(1)
+			var all []string
+			first, count, budget := 0, 0, 0
+			finish := func(ticket Ticket, err error) Result {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = c.nodes[leader].Drain(); err != nil {
+					t.Fatal(err)
+				}
+				c.pump(t)
+				r := receipt(t, ticket)
+				if r.Err != nil {
+					t.Fatal(r.Err)
+				}
+				return r
+			}
+			for i := range 128 {
+				n := c.nodes[leader]
+				if i%16 == 0 {
+					count, budget = 1+random.IntN(12), 1+random.IntN(64)
+					finish(n.SetRetention("operator", uint64(count), uint64(budget), 5000))
+					// A policy change is irreversible even if the next payload is empty.
+					for total, j := 0, len(all)-1; j >= first; j-- {
+						total += len(all[j])
+						if len(all)-j > count || total > budget {
+							first = j + 1
+							break
+						}
+					}
+				}
+				data := make([]byte, random.IntN(30))
+				for j := range data {
+					data[j] = byte(random.Uint32())
+				}
+				seq := uint64(i + 1)
+				r := finish(n.Produce("p", "sensor", seq, data, 5000))
+				if r.Offset != seq {
+					t.Fatal("offset reset")
+				}
+				all = append(all, string(data))
+				for total, j := 0, len(all)-1; j >= first; j-- {
+					total += len(all[j])
+					if len(all)-j > count || total > budget {
+						first = j + 1
+						break
+					}
+				}
+				if i%11 == 0 {
+					for id := uint64(1); id <= 3; id++ {
+						c.nodes[id].Stop()
+						c.disks[id].PowerLoss()
+						c.restart(t, id)
+					}
+					leader = leader%3 + 1
+					c.elect(t, leader)
+					n = c.nodes[leader]
+				}
+				if r := finish(n.LookupReceipt("p", "sensor", seq, data, 5000)); r.Offset != seq {
+					t.Fatal(r)
+				}
+				page := finish(n.Fetch(uint64(first+1), 128, 4096, 5000)).Page
+				if page.FirstReadableOffset != uint64(first+1) || page.HighWater != seq || len(page.Events) != len(all)-first {
+					t.Fatalf("step %d first %d page %v", i, first, page)
+				}
+				for j, e := range page.Events {
+					if e.Offset != uint64(first+j+1) || string(e.Payload) != all[first+j] {
+						t.Fatal("incorrect retained bytes")
+					}
+				}
+			}
+		})
+	}
 }

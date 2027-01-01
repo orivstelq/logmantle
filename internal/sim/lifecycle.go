@@ -107,3 +107,25 @@ func receiptCapacity(s *simulation) {
 	s.requireOffset(call("receipt", "p"), 1)
 	s.expect(!s.nodes[1].Status().MutationCapacity, "INV-17", "expected full log")
 }
+
+func snapshotRecovery(s *simulation) {
+	s.elect(1)
+	s.powerOff(3)
+	for i := range 14 {
+		s.requireOffset(s.append(1, "record"), uint64(i+1))
+	}
+	s.restart(3)
+	s.phase("interrupt-install", 3, func() { s.disks[3].Arm(faultfs.Fault{Operation: faultfs.Write, Prefix: "snap-", Partial: 20}) })
+	s.heartbeat(1, 4)
+	s.expect(s.nodes[3] == nil, "INV-23", "installation interruption did not stop follower")
+	if s.nodes[3] != nil {
+		return
+	}
+	s.restart(3)
+	s.heartbeat(1, 6)
+	s.expect(s.nodes[3] != nil && s.nodes[3].Status().SnapshotIndex >= 16, "INV-23", "lagging follower did not install a snapshot")
+	s.requireReplicated(14)
+	s.powerOff(1)
+	s.elect(3)
+	s.requireValue(s.read(3, 14), "record")
+}

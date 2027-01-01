@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
+
 	"github.com/orivstelq/logmantle/internal/recovery"
 	"github.com/orivstelq/logmantle/internal/streamclient"
 	"github.com/spf13/cobra"
-	"time"
 )
 
 func recoveryCommands(store *cobra.Command) {
@@ -22,6 +23,7 @@ func recoveryCommands(store *cobra.Command) {
 	}
 	online := &cobra.Command{Use: "online-backup <new-image>", Short: "Capture an applied image from the leader", Args: cobra.ExactArgs(1)}
 	flags := bindClientFlags(online)
+	online.PersistentFlags().Lookup("timeout").Usage = "backup deadline (maximum 30s)"
 	online.RunE = func(cmd *cobra.Command, args []string) error {
 		if flags.timeout <= 0 || flags.timeout > 30*time.Second {
 			return errors.New("backup timeout must be positive and at most 30 seconds")

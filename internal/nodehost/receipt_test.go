@@ -2,6 +2,10 @@ package nodehost
 
 import (
 	"context"
+	"net/http"
+	"testing"
+	"time"
+
 	"github.com/orivstelq/logmantle/internal/limits"
 	"github.com/orivstelq/logmantle/internal/storage"
 	"github.com/orivstelq/logmantle/internal/streamclient"
@@ -10,8 +14,6 @@ import (
 	"go.etcd.io/raft/v3/raftpb"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"testing"
-	"time"
 )
 
 func TestNetworkReceiptAtCapacity(t *testing.T) {
@@ -108,6 +110,16 @@ func TestNetworkReceiptAtCapacity(t *testing.T) {
 		t.Fatalf("full retry: %v", err)
 	} else {
 		t.Log(err)
+	}
+	for path, want := range map[string]int{"healthz": 200, "ownerz": 200, "read-readyz": 200, "readyz": 503} {
+		resp, err := (&http.Client{Timeout: time.Second}).Get("http://" + cfgs[leader].Runtime.OperatorListen + "/" + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("%s status %d, want %d", path, resp.StatusCode, want)
+		}
 	}
 	r, err := c.LookupReceipt(t.Context(), req)
 	if err != nil || !r.Duplicate || r.Offset != limits.Entries-1 {

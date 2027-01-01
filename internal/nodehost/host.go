@@ -228,6 +228,7 @@ func (h *Host) run(ctx context.Context, n *consensus.Node, interval time.Duratio
 				in.Done <- false
 				continue
 			}
+			previous := n.Status().Commit
 			err = n.Step(in.Packet)
 			if errors.Is(err, consensus.ErrPeer) {
 				in.Done <- false
@@ -237,7 +238,7 @@ func (h *Host) run(ctx context.Context, n *consensus.Node, interval time.Duratio
 				err = h.drain(n)
 			}
 			state := n.Status()
-			in.Done <- err == nil && state.Commit >= in.Packet.Message.Snapshot.Metadata.Index && state.Term == in.Packet.Message.Term
+			in.Done <- err == nil && previous < in.Packet.Message.Snapshot.Metadata.Index && state.Commit >= in.Packet.Message.Snapshot.Metadata.Index && state.Term == in.Packet.Message.Term
 			if err != nil {
 				return err
 			}

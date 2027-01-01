@@ -2,6 +2,9 @@ package storage_test
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
+	"syscall"
 	"testing"
 
 	"github.com/orivstelq/logmantle/internal/config"
@@ -120,5 +123,45 @@ func TestSnapshotFaultMatrix(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestV2MissingImageAndDiskFull(t *testing.T) {
+	opts := storage.Options{V2: true, Identity: config.Config{ClusterID: "test", NodeID: 2}}
+	dir := filepath.Join(t.TempDir(), "node")
+	s, err := storage.Open(dir, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := raftpb.Snapshot{Data: []byte("state"), Metadata: raftpb.SnapshotMetadata{Index: 40000, Term: 2, ConfState: raftpb.ConfState{Voters: []uint64{1, 2, 3}}}}
+	hard := raftpb.HardState{Term: 2, Commit: 40000, Vote: 2}
+	if err = s.Install(snap, nil, hard); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Save([]raftpb.Entry{{Index: 40001, Term: 2}}, hard); err != nil {
+		t.Fatal(err)
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "snap-*.lm"))
+	if err != nil || len(files) != 1 {
+		t.Fatal(files, err)
+	}
+	if err = os.Remove(files[0]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = storage.OpenExisting(dir, opts); !errors.Is(err, storage.ErrCorrupt) {
+		t.Fatal(err)
+	}
+	fs := faultfs.New()
+	opts.FS = fs
+	s, err = storage.Open("/node", opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs.Arm(faultfs.Fault{Operation: faultfs.Write, Prefix: "snap-", Partial: 1, Cause: syscall.ENOSPC})
+	if err = s.Install(snap, nil, hard); !errors.Is(err, syscall.ENOSPC) || !errors.Is(err, storage.ErrFailed) {
+		t.Fatal(err)
+	}
+	if err = s.Save(nil, hard); !errors.Is(err, storage.ErrFailed) {
+		t.Fatal(err)
 	}
 }

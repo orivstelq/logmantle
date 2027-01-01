@@ -38,6 +38,7 @@ type Fault struct {
 	Skip   int
 	// Partial writes copy up to this many bytes before returning ErrInjected.
 	Partial int
+	Cause   error // optional write error, for example ENOSPC
 }
 
 type inode struct {
@@ -268,7 +269,7 @@ func (h *handle) Write(p []byte) (int, error) {
 	var err error
 	if fault := h.fs.match(Write, h.name); fault != nil {
 		p = p[:min(max(fault.Partial, 0), len(p))]
-		err = ErrInjected
+		err = errors.Join(ErrInjected, fault.Cause)
 	}
 	end := h.offset + len(p)
 	if end > len(h.n.data) {

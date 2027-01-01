@@ -134,6 +134,7 @@ func validateMutation(cmd *wire.MutationV1) error {
 	return ErrInvalid
 }
 
+// OffsetExpired reports the readable interval at the rejected fetch barrier.
 type OffsetExpired struct{ First, High uint64 }
 
 func (e *OffsetExpired) Error() string {
@@ -145,7 +146,19 @@ func (s *streamState) overPolicy() bool {
 	return s.maxEvents > 0 && uint64(len(s.events)) > s.maxEvents || s.maxBytes > 0 && uint64(s.bytes) > s.maxBytes
 }
 func (s *streamState) canAppend(size int) bool {
-	return (s.maxEvents != 0 || len(s.events) < limits.Entries) && (s.maxBytes != 0 || s.bytes+size <= limits.StorageBytes)
+	// A single configured limit can evict enough data to fit the other
+	// hard ceiling. Check the prospective suffix before rejecting it.
+	count, total := len(s.events)+1, s.bytes+size
+	if count <= limits.Entries && total <= limits.StorageBytes {
+		return true
+	}
+	if s.maxBytes != 0 && uint64(total) > s.maxBytes {
+		return true
+	}
+	if s.maxEvents != 0 && uint64(count) > s.maxEvents && len(s.events) > 0 {
+		return total-len(s.events[0].Payload) <= limits.StorageBytes
+	}
+	return false
 }
 func (s *streamState) trim() {
 	for s.overPolicy() {

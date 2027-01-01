@@ -43,6 +43,20 @@ func (s *simulation) observe() {
 			case err != nil:
 				s.fail("INV-06", "node %d durable inspection: %v", id, err)
 			default:
+				if report.Base > 0 {
+					if report.Base > uint64(len(s.archive)) {
+						s.fail("INV-22", "snapshot outside witness")
+						return
+					}
+					prefix := s.archive[:report.Base:report.Base]
+					snap, err := storage.InspectSnapshot(nodePath, s.disks[id].DurableView())
+					want, encodeErr := consensus.OfflineImage(clusterID, raftpb.Snapshot{}, prefix)
+					if err != nil || encodeErr != nil || !bytes.Equal(want, snap.Data) {
+						s.fail("INV-22", "snapshot disagrees with witnessed commands")
+						return
+					}
+					entries = append(prefix, entries...)
+				}
 				disks[id] = durableState{report: report, entries: entries}
 				view.DurableCommit, view.DurableLast = report.Commit, report.LastIndex
 				s.checkPrefix(id, disks[id])

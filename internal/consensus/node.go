@@ -205,7 +205,9 @@ func (n *Node) Step(packet Packet) error {
 		if !n.options.V2 {
 			return n.stop(ErrSnapshot)
 		}
-		if m.Term < basic.Term || m.Snapshot.Metadata.Index <= basic.Commit {
+		// RawNode must see a valid newer term even if this image is
+		// obsolete. Its stale-snapshot branch sends the current commit.
+		if m.Term < basic.Term {
 			return ErrPeer
 		}
 		if _, err := validateStateSnapshot(*m.Snapshot, packet.ClusterID); err != nil {

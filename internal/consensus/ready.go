@@ -14,7 +14,7 @@ import (
 // the first failing boundary and never advances an incompletely handled batch.
 func (n *Node) Drain() error {
 	// A single commit can expose a whole previous-term suffix. Application
-	// batches advance a strictly increasing index bounded by limits.Entries.
+	// batches advance a strictly increasing index within the bounded suffix.
 	// Bound the remaining work separately so a long replay cannot trip the
 	// guard against a RawNode that repeatedly signals Ready without applying.
 	const maxNonApplyingBatches = 128
