@@ -16,10 +16,10 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def measure(root, window, packed):
+def measure(root, window, packed, repeat):
     driver = root / "driver"
     voter = root / "voter"
-    label = f"window-{window}-{'packed' if packed else 'inline'}"
+    label = f"window-{window}-{'packed' if packed else 'inline'}-{repeat}"
     path = root / (label + ".json")
     command = [str(driver), "-binary", str(voter), "-trial", "window",
                "-producers", "64", "-size", "16384", "-append-batch-size", "64",
@@ -63,9 +63,10 @@ def main():
         root = Path(folder)
         for output, pkg in [("driver", "./tools/benchmark"), ("voter", "./cmd/logmantle")]:
             subprocess.run(["go", "build", "-o", str(root/output), pkg], check=True)
-        cells = [(w, p) for w in (8, 16, 32)
+        cells = [(w, p, 0) for w in (8, 16, 32)
                  for p in ((True, False) if w == 16 else (False, True))]
-        passed = [measure(root, w, p) for w, p in cells]
+        cells.extend((32, p, r) for r in (1, 2) for p in ((True, False) if r == 1 else (False, True)))
+        passed = [measure(root, w, p, r) for w, p, r in cells]
         return int(not all(passed))
 
 

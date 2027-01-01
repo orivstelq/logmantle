@@ -340,7 +340,7 @@ func (n *Node) maybeCompact() error {
 	if _, err = n.view.CreateSnapshot(n.applied, &snap.Metadata.ConfState, snap.Data); err != nil {
 		return err
 	}
-	if err := compactView(n.view, n.applied, limit); err != nil {
+	if err := compactBounded(n.view, n.applied, limit, n.options.Packed); err != nil {
 		return err
 	}
 	n.recordCut()
@@ -352,6 +352,10 @@ func (n *Node) maybeCompact() error {
 // Disk recovery and ApplySnapshot may discard it at any point. Never use
 // follower progress to pin storage or retain the membership bootstrap.
 func compactView(view *raftStorage, applied, threshold uint64) error {
+	return compactBounded(view, applied, threshold, false)
+}
+
+func compactBounded(view *raftStorage, applied, threshold uint64, packed bool) error {
 	first, err := view.FirstIndex()
 	if err != nil {
 		return err
@@ -359,16 +363,20 @@ func compactView(view *raftStorage, applied, threshold uint64) error {
 	if first > applied {
 		return nil
 	}
-	const bytes = 2 << 20
-	// Cap both count and encoded bytes. Avoid a large cache on tiny snapshots.
-	count := min(uint64(128), threshold/4, applied-first+1)
+	budget, count := 2<<20, min(uint64(128), threshold/4)
+	if packed && threshold >= 512 {
+		// A 32 MiB run observed 153 outstanding indexes at publication.
+		// Keep at most half a trigger and charge spare slice capacity.
+		budget, count = 4<<20, min(uint64(256), threshold/2)
+	}
+	count = min(count, applied-first+1)
 	cut := applied
 	if count > 0 {
 		entries, err := view.Entries(applied-count+1, applied+1, ^uint64(0))
 		if err != nil {
 			return err
 		}
-		left := bytes
+		left := budget
 		for j := len(entries) - 1; j >= 0; j-- {
 			e := &entries[j]
 			cost := e.Size() + cap(e.Data) - len(e.Data)

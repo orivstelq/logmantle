@@ -72,3 +72,38 @@ func TestReplicationTailBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestPackedTailAtObservedLag(t *testing.T) {
+	const applied = 600
+	v := &raftStorage{MemoryStorage: raft.NewMemoryStorage()}
+	rows := make([]raftpb.Entry, applied)
+	for i := range rows {
+		rows[i] = raftpb.Entry{Index: uint64(i + 1), Term: 2, Data: make([]byte, 16384, 17000)}
+	}
+	if err := v.Append(rows); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.CreateSnapshot(applied, &raftpb.ConfState{Voters: []uint64{1, 2, 3}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := compactBounded(v, applied, 512, true); err != nil {
+		t.Fatal(err)
+	}
+	first, err := v.FirstIndex()
+	if err != nil || first > applied-153+1 || first < applied-255 {
+		t.Fatal(first, err)
+	}
+	total := 0
+	for _, e := range rows[first-1:] {
+		total += e.Size() + cap(e.Data) - len(e.Data)
+	}
+	if total > 4<<20 {
+		t.Fatal(total)
+	}
+	if _, err := v.Entries(applied-153+1, applied+1, ^uint64(0)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.Term(first - 2); !errors.Is(err, raft.ErrCompacted) {
+		t.Fatal(err)
+	}
+}

@@ -452,12 +452,29 @@ func (s *Store) removeFiles(names []string) error {
 		return nil
 	}
 	slices.Sort(names)
+	var allocated, unknown uint64
 	for _, name := range names {
+		// Observe the physical allocation before unlink. The store owns
+		// this namespace exclusively and releases readers before removal.
+		if probe, ok := s.fs.(interface{ allocated(string) (uint64, bool) }); ok {
+			if n, measured := probe.allocated(s.path(name)); measured {
+				allocated += n
+			} else {
+				unknown++
+			}
+		} else {
+			unknown++
+		}
 		if err := s.fs.Remove(s.path(name)); err != nil {
 			return fmt.Errorf("remove obsolete file %s: %w", name, err)
 		}
 	}
-	return s.syncDirectory(s.dir)
+	if err := s.syncDirectory(s.dir); err != nil {
+		return err
+	}
+	s.lifetime.UnlinkedAllocatedBytes += allocated
+	s.lifetime.UnmeasuredUnlinks += unknown
+	return nil
 }
 
 // WriteStats counts bytes accepted by Write since open. Filesystem
@@ -467,6 +484,7 @@ type WriteStats struct{ WAL, Manifest, Snapshot uint64 }
 // Lifecycle counts completed publications and unlinks since this open.
 // Removed bytes are logical referenced lengths, not device allocation.
 type Lifecycle struct {
+	UnlinkedAllocatedBytes, UnmeasuredUnlinks              uint64
 	Compactions, Installs, SegmentsRemoved, ReclaimedBytes uint64
 	// Logical extents referenced again and WAL bytes rewritten by successful
 	// local compactions. Reused bytes must not enter the write numerator.
