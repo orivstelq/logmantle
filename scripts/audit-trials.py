@@ -108,8 +108,17 @@ def timeline(t):
             high, first = number(s["Events"]), number(s["FirstReadableOffset"])
             require(0 < first <= high+1 and
                     (high-first+1)*size == number(s["RetainedBytes"]), "occupancy")
+            require(number(s["ID"]) == i+1 and s["Stopped"] is False, "voter")
             if prev:
                 old = prev[i]
+                require(set(s["Written"]) == set(old["Written"]), "changed classes")
+                for key, value in s["Written"].items():
+                    require(number(value) >= number(old["Written"][key]), "write reset")
+                for field in ("PhysicalReclaimedBytes", "UnlinkedAllocatedBytes",
+                              "UnmeasuredUnlinks", "StagingBytes"):
+                    if field in old["Diagnostics"] or field in s["Diagnostics"]:
+                        require(number(s["Diagnostics"][field]) >=
+                                number(old["Diagnostics"][field]), "reset")
                 for obj, names in [(None, ("Events", "Applied", "Commit", "FirstReadableOffset")),
                                    ("Written", ("WAL", "Snapshot", "Manifest")),
                                    ("Diagnostics", ("Compactions", "Installs",
@@ -126,6 +135,10 @@ def advances(samples, capacity, size, strict=True):
     # One shared anchor enforces the stronger common boundary on all voters.
     anchor, turns = None, 0
     for rows in samples:
+        if strict:
+            require(all(number(s["Diagnostics"]["PhysicalReclaimedBytes"]) >= 0
+                        and s["Diagnostics"].get("UnmeasuredUnlinks") == 0 for s in rows),
+                    "unverified physical reclamation")
         if not all(s["RetainedBytes"] == capacity for s in rows):
             continue
         if anchor is not None:

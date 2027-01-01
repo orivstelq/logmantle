@@ -1,0 +1,204 @@
+"""Independent checks on a frozen plan and raw evidence, revision 4.
+
+No write token, release command or dispatch permission. Trial validation
+is necessary but cannot grant approval, sign a tag or certify a machine.
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import sys
+
+base = Path(__file__).resolve().parent
+check = runpy.run_path(str(base/"audit-trials.py"))
+matrix = runpy.run_path(str(base/"hosted-matrix.py"))
+require, number = check["require"], check["number"]
+jobs = {"verify", "windows", "extended", "timing", "compatibility", "endurance", "comparisons"}
+traits = dict(os="Darwin", arch="arm64", toolchain="go1.27.5", procs=3,
+              quiet=True, ac=True, thermal="nominal", native=True,
+              voters=3, fresh=True, loopback=True, mtls=True, slots=8, deadline_ms=3000,
+              retries=0, durability="synchronous", payload="6a", profiled=False)
+
+
+def ids():
+    ordered = []
+    for size in (128, 1024, 16384):
+        for workers in (1, 4, 16, 64):
+            ordered += [c[0] for c in matrix["schedule"](size, workers)]
+    for mode in ("steady-kill", "turnover-kill"):
+        ordered.extend(f"{mode}-16-{phase}-0" for phase in range(20))
+    ordered.extend(f"scheduled-16-{rate}-0" for rate in (10, 50, 100, 400, 1000))
+    ordered.extend(f"sustained-{workers}-0-{rep}" for workers in (1, 16) for rep in range(5))
+    ordered.extend(["large", "soak"])
+    ordered.extend(f"window-{size}" for size in (8, 16, 32, 64, 128))
+    require(len(set(ordered)) == len(ordered) == 986, "schedule")
+    return ordered
+
+
+def indexed(rows):
+    result = {}
+    for row in rows:
+        key = row["id"]
+        require(type(key) is str and key and key not in result, "invalid or duplicate ID")
+        result[key] = row
+    return result
+
+
+def verify_sets(plan, observed, expected):
+    p, o = indexed(plan), indexed(observed)
+    require(p.keys() == o.keys() == set(expected), "missing or extra evidence")
+    return p, o
+
+
+def digest(value, length=64):
+    require(type(value) is str and re.fullmatch(f"[a-f0-9]{{{length}}}", value)
+            and int(value, 16) > 0, "digest")
+    return value
+
+
+def validate_row(spec, row, machine):
+    require(row["states"] == ["planned", "running", "completed"] and
+            number(row["exit"]) == 0 and row["timed_out"] is False, "unfinished trial")
+    require(row["machine"] == machine and row["traits"] == traits and
+            json.dumps(row["traits"], sort_keys=True) == json.dumps(traits, sort_keys=True),
+            "reference conditions")
+    for k in ("source", "tree", "driver", "binary", "checker", "protocol"):
+        require(digest(row[k], 40 if k in ("source", "tree") else 64) == spec[k],
+                "identity mismatch")
+    require(number(row["elapsed_ns"]) >= number(spec["minimum_ns"]) and
+            number(row["elapsed_ns"]) > 0, "duration")
+    return digest(row["raw"])
+
+
+def verify_cell(key, t, row, candidate, tree):
+    if key.startswith(("aa-", "short-", "original-", "matched-", "paired-")):
+        study, size, workers, _, *arm = key.split("-")
+        revision, root = matrix["sources"].get(arm[0] if arm else "c4", (candidate, tree))
+        expected = ("paired" if study == "paired" else "short", int(size), int(workers), 0, 8, 0)
+    else:
+        revision, root = candidate, tree
+        if key in ("soak", "large"):
+            expected = (key, 1024, 1, 0, 8, 0) if key == "soak" else (key, 16384, 64, 0, 64, 0)
+        elif key.startswith("window-"):
+            expected = ("window", 16384, 64, 0, 64, int(key.split("-")[1]))
+        else:
+            mode, workers, phase, _ = key.rsplit("-", 3)
+            expected = (mode, 1024, int(workers), int(phase), 8, 0)
+    require(row["source"] == revision and row["tree"] == root, "stale comparator")
+    require((t["Mode"], t["Size"], t["Producers"], t["Phase"], t["Batch"],
+             t.get("WindowMiB", 0)) == expected, "wrong study")
+
+
+def verify_raw(root, name):
+    # Content addresses only. Raw material stays in the evidence store.
+    path = root/digest(name)
+    require(path.is_file() and not path.is_symlink(), "missing raw input")
+    with path.open("rb") as f:
+        require(hashlib.file_digest(f, "sha256").hexdigest() == name, "raw changed")
+        f.seek(0)
+        return json.load(f, object_pairs_hook=check["unique"],
+                         parse_constant=lambda x: require(False, "nonfinite number"))
+
+
+def verify_extra(t):
+    mode = t["Mode"]
+    if mode.endswith("-kill"):
+        require(number(t["ProbeDelayNS"]) >= (t["Phase"]*7 % 83)*10**6, "early kill")
+        high = t["Warm"]+t["Success"]
+        require(t["ProbeOffset"] in (0, high+1) and t["RecoveredProbe"] in (0, high+1)
+                and (t["ProbeOutcome"] != "acknowledged" or
+                     t["ProbeOffset"] == t["RecoveredProbe"] == high+1),
+                "probe mismatch")
+        require(all(not o["Errors"] for o in t["PostKill"]), "missing successor data")
+    if mode == "window" and t["WindowMiB"] >= 64:
+        x = t["ExtendedCheck"]
+        require(x["Stage"] == "complete" and x["High"] == t["Warm"]+t["Success"]+1056
+                and x["Lagged"] in (1, 2, 3) and number(x["Installs"]) >= 1
+                and number(x["Staged"]) >= t["WindowMiB"]*2**20
+                and digest(x["Offline"]) == digest(x["Online"]) != digest(x["Restored"])
+                and number(x["Misses"]) == 0 and number(x["Samples"]) >= 4
+                and 0 < number(x["PeakKiB"]) <= check["GATES"]["rss_kib"], "extended")
+        for obs in (x["Cold"], x["Rejoin"]):
+            require(not obs["Errors"] and [v["ID"] for v in obs["Status"]] == [1, 2, 3]
+                    and all(v["Events"] == x["High"] and v["Commit"] == v["Applied"]
+                            and v["RetainedBytes"] == t["WindowMiB"]*2**20
+                            for v in obs["Status"]), "cold convergence")
+
+
+def evaluate(root, freeze):
+    root = Path(root)
+    plan = verify_raw(root, freeze)
+    require(plan["version"] == 4 and digest(plan["reference_machine"]), "freeze")
+    observed = check["load"](root/"observations.json")
+    p, o = verify_sets(plan["trials"], observed, ids())
+    candidate = digest(plan["candidate"], 40)
+    checks = []
+    used = set()
+    for key, spec in p.items():
+        row = o[key]
+        name = validate_row(spec, row, plan["reference_machine"])
+        require(name not in used, "duplicate evidence")
+        used.add(name)
+        t = verify_raw(root, name)
+        verify_cell(key, t, row, candidate, digest(plan["tree"], 40))
+        require(t["DurationNS"] == row["elapsed_ns"] and
+                all(t.get(k, 0) == spec[k] for k in ("Mode", "Size", "Producers", "Phase", "Batch", "WindowMiB")),
+                "wrong workload")
+        if t["Mode"] in ("short", "paired"):
+            # Historical drivers predate complete request and status
+            # histories. They need a separate reviewed continuity audit.
+            if key.startswith(("original-", "matched-")):
+                require(t["Mode"] == "short" and t["Warm"] == 8 and
+                        t["Attempts"] == t["Success"] == len(t["LatencyNS"]) == 128
+                        and not t["Failed"] and not t["Missed"] and
+                        not t["InvalidOffsets"], "frozen history")
+            else:
+                check["history"](t)
+                check["rss"](t)
+                require(not t["CapacityLimited"] and
+                        ((t["Mode"] == "short" and t["Warm"] == 8 and t["Success"] == 128)
+                         or (t["Mode"] == "paired" and t["Success"] <= 2048 and
+                             (t["Success"] == 2048 or t["DurationNS"] >= 30*10**9))),
+                        "incomplete comparison")
+            continue
+        require(row["source"] == candidate, "stale candidate")
+        verify_extra(t)
+        result = check["audit"](t)
+        require(not check["gates"](result), "failed trial gate")
+        if t["Mode"] in ("sustained", "steady-kill", "turnover-kill", "scheduled"):
+            checks.append((dict(row, durability=traits["durability"]), t))
+    result = check["series"](checks)
+    require(not result["failures"], "failed aggregate")
+    return result
+
+
+def dependencies(data):
+    require(set(data) == jobs, "missing job")
+    return sorted(k for k in jobs if data[k]["result"] != "success")
+
+
+def main():
+    report = dict(version=4, status="HOLD", release_credit=False)
+    try:
+        if sys.argv[1:] == ["--hosted"]:
+            report["head"] = digest(os.environ["GITHUB_SHA"], 40)
+            report["failed_or_unavailable"] = dependencies(json.loads(
+                os.environ["JOB_RESULTS"], object_pairs_hook=check["unique"]))
+            report["reason"] = "Hosted jobs do not certify the reference machine or historical evidence"
+        elif len(sys.argv) == 3:
+            report["series"] = evaluate(sys.argv[1], sys.argv[2])
+            report["reason"] = "Separate platform, continuity, review and release checks required"
+        else:
+            raise ValueError("expected evidence directory and plan digest")
+    except (ValueError, KeyError, TypeError, IndexError, OSError, ArithmeticError) as exc:
+        report["invalid"] = type(exc).__name__
+    if "series" in report:
+        report["trial_checks"] = "passed"
+    print(json.dumps(report, sort_keys=True, allow_nan=False))
+    return int("series" not in report)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

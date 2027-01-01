@@ -1,0 +1,108 @@
+import copy
+import hashlib
+import runpy
+import tempfile
+import unittest
+from pathlib import Path
+
+gate = runpy.run_path("scripts/evaluate-candidate.py")
+audit = gate["check"]
+
+
+class EvidenceTests(unittest.TestCase):
+    def test_planned_set(self):
+        names = gate["ids"]()
+        self.assertEqual(len(names), 986)
+        rows = [dict(id=n) for n in names]
+        gate["verify_sets"](rows, rows, names)
+        for invalid in (rows[:-1], rows+[rows[0]], rows+[dict(id="extra")]):
+            with self.assertRaises(ValueError):
+                gate["verify_sets"](rows, invalid, names)
+
+    def test_dependencies(self):
+        jobs = {k: dict(result="success") for k in gate["jobs"]}
+        self.assertFalse(gate["dependencies"](jobs))
+        for outcome in ("cancelled", "skipped", "failure", "timed_out", None):
+            jobs["verify"]["result"] = outcome
+            self.assertEqual(gate["dependencies"](jobs), ["verify"])
+        del jobs["windows"]
+        with self.assertRaises(ValueError):
+            gate["dependencies"](jobs)
+
+    def test_raw(self):
+        with tempfile.TemporaryDirectory() as temp:
+            digest = hashlib.sha256(b"{}").hexdigest()
+            path = Path(temp)/digest
+            path.write_bytes(b"{}")
+            self.assertEqual(gate["verify_raw"](Path(temp), digest), {})
+            path.write_bytes(b"[]")
+            with self.assertRaises(ValueError):
+                gate["verify_raw"](Path(temp), digest)
+
+    def test_conditions(self):
+        spec = {k: "a"*(40 if k in ("source", "tree") else 64)
+                for k in ("source", "tree", "driver", "binary", "checker", "protocol")}
+        spec.update(minimum_ns=60*10**9)
+        row = dict(spec, states=["planned", "running", "completed"], machine="a"*64,
+                   elapsed_ns=60*10**9, exit=0, traits=gate["traits"], raw="a"*64, timed_out=False)
+        gate["validate_row"](spec, row, "a"*64)
+        for change in (dict(states=["completed"]), dict(exit=1), dict(timed_out=True),
+                       dict(elapsed_ns=60*10**9-1), dict(tree="f"*40), dict(machine="unknown"),
+                       dict(traits=dict(row["traits"], quiet=False)), dict(raw="0"*64)):
+            with self.assertRaises(ValueError):
+                gate["validate_row"](spec, dict(row, **change), "a"*64)
+
+    def test_real_cell(self):
+        t = dict(Mode="steady-kill", Size=1024, Producers=16, Batch=8, Phase=3)
+        row = dict(source="a"*40, tree="b"*40)
+        gate["verify_cell"]("steady-kill-16-3-0", t, row, row["source"], row["tree"])
+        for key in ("turnover-kill-16-3-0", "steady-kill-16-2-0", "window-64"):
+            with self.assertRaises(ValueError):
+                gate["verify_cell"](key, t, row, row["source"], row["tree"])
+
+    def test_identity(self):
+        t = dict(VoterPIDs=[1, 2, 3], SamplePIDs=[[1, 2, 3]]*2, SampleFailures=[],
+                 RSSSeries=[[1, 6], [9, 10]], VoterRSSKiB=[[1, 2, 3], [5, 2, 3]],
+                 Before=dict(AtNS=2), Foreground=dict(AtNS=8), Samples=2, RSSKiB=10)
+        audit["rss"](t)
+        for change in (dict(Samples=1), dict(SampleFailures=[5]), dict(RSSKiB=9),
+                       dict(SamplePIDs=[[1, 2, 3], [1, 4, 3]]), dict(VoterPIDs=[1, 1, 3])):
+            with self.assertRaises(ValueError):
+                audit["rss"](dict(t, **change))
+
+    def test_disjoint(self):
+        def group(i):
+            return [dict(ID=j, Events=4+i, FirstReadableOffset=1+i, SnapshotIndex=i+3,
+                         RetainedBytes=4, Diagnostics=dict(SegmentsRemoved=i, ReclaimedBytes=i,
+                                                         UnmeasuredUnlinks=0, PhysicalReclaimedBytes=i))
+                    for j in (1, 2, 3)]
+        samples = [group(i) for i in range(9)]
+        self.assertEqual(audit["advances"](samples, 4, 1), 2)
+        for change in (dict(RetainedBytes=3), dict(FirstReadableOffset=8), dict(SnapshotIndex=7),
+                       dict(Diagnostics=group(4)[1]["Diagnostics"])):
+            invalid = copy.deepcopy(samples)
+            invalid[-1][1].update(change)
+            self.assertEqual(audit["advances"](invalid, 4, 1), 1)
+        del samples[-1][1]["Diagnostics"]["PhysicalReclaimedBytes"]
+        with self.assertRaises(KeyError):
+            audit["advances"](samples, 4, 1)
+
+    def test_all_write_classes(self):
+        def point(stamp):
+            rows = [dict(ID=i, Events=2, FirstReadableOffset=1, Stopped=False,
+                         Applied=5, Commit=5, Last=5, RetainedBytes=2,
+                         Written=dict(WAL=1, Snapshot=1, Manifest=1, Other=stamp),
+                         Diagnostics=dict(Compactions=0, Installs=0, SegmentsRemoved=0,
+                                          ReclaimedBytes=0, StagingBytes=stamp)) for i in (1, 2, 3)]
+            return dict(AtNS=stamp, Status=rows)
+        t = dict(Size=1, Before=point(1), Series=[point(2)], Foreground=point(3), After=point(4))
+        list(audit["timeline"](t))
+        for key, name in (("Written", "Other"), ("Diagnostics", "StagingBytes")):
+            bad = copy.deepcopy(t)
+            bad["Foreground"]["Status"][1][key][name] = 0
+            with self.assertRaises(ValueError):
+                list(audit["timeline"](bad))
+
+
+if __name__ == "__main__":
+    unittest.main()
