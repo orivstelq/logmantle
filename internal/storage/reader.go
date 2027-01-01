@@ -49,7 +49,11 @@ func (s *Store) PinSnapshot(index, term uint64) (*SnapshotReader, error) {
 			total += part.size
 		}
 	}
-	if total > maxPinnedBytes {
+	limit := maxPinnedBytes
+	if s.m.extended {
+		limit = s.m.imageLimit()
+	}
+	if total > limit {
 		return nil, ErrLimit
 	}
 	desc, err := s.readFile(snapshotName(s.m.snapshotGen), maxPackBytes)

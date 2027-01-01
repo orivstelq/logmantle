@@ -20,6 +20,9 @@ func (s *Store) recover(m manifest, files []fs.DirEntry, trimTail bool) (Report,
 		report.Version = 2
 		if m.packed {
 			report.Version = 3
+			if m.extended {
+				report.Version = 4
+			}
 		}
 	}
 	referenced := make(map[string]bool, len(m.segments))
@@ -28,12 +31,17 @@ func (s *Store) recover(m manifest, files []fs.DirEntry, trimTail bool) (Report,
 	}
 	s.m = m
 	if m.base > 0 {
-		snap, parts, err := s.readSnapshot()
+		snap, parts, err := s.readSnapshot(!m.extended)
 		if err != nil {
 			return report, err
 		}
 		s.snapshotBytes = len(snap.Data)
 		s.parts = parts
+		if m.extended {
+			for _, p := range parts {
+				s.snapshotBytes += p.size
+			}
+		}
 		for _, r := range parts {
 			referenced[r.name()] = true
 		}

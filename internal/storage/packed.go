@@ -43,7 +43,7 @@ func (r partRef) read(s *Store, dst []byte) error {
 	return nil
 }
 
-func (s *Store) unpack(desc []byte) ([]byte, []partRef, error) {
+func (s *Store) unpack(desc []byte, materialize bool) ([]byte, []partRef, error) {
 	m := s.m
 	if len(desc) < packHeader || string(desc[:4]) != "LMP1" ||
 		order.Uint64(desc[4:]) != m.snapshotGen || order.Uint64(desc[12:]) != m.base ||
@@ -52,7 +52,7 @@ func (s *Store) unpack(desc []byte) ([]byte, []partRef, error) {
 	}
 	total := order.Uint64(desc[28:])
 	count := (len(desc) - packHeader) / partBytes
-	if total == 0 || total > limits.SnapshotBytes || count == 0 || count > maxParts ||
+	if total == 0 || total > uint64(m.imageLimit()) || count == 0 || count > maxParts ||
 		len(desc) != packHeader+count*partBytes {
 		return nil, nil, ErrCorrupt
 	}
@@ -70,6 +70,26 @@ func (s *Store) unpack(desc []byte) ([]byte, []partRef, error) {
 	}
 	if sum != total {
 		return nil, nil, ErrCorrupt
+	}
+	if !materialize {
+		check := sha256.New()
+		var scratch []byte
+		for _, ref := range refs {
+			if cap(scratch) < ref.size {
+				scratch = make([]byte, ref.size)
+			}
+			if err := ref.read(s, scratch[:ref.size]); err != nil {
+				return nil, nil, err
+			}
+			check.Write(scratch[:ref.size])
+		}
+		if [32]byte(check.Sum(nil)) != [32]byte(desc[36:68]) {
+			return nil, nil, ErrCorrupt
+		}
+		return nil, refs, nil
+	}
+	if total > limits.SnapshotBytes {
+		return nil, nil, ErrLimit
 	}
 	data := make([]byte, total)
 	pos := 0
@@ -136,7 +156,7 @@ func (s *Store) pack(m manifest, source ImageSource) ([]byte, []partRef, error) 
 			return failed
 		}
 		if len(data) == 0 || len(data) > maxPartBytes || len(refs) >= maxParts ||
-			total+len(data) > limits.SnapshotBytes || key > limits.MaxIndex ||
+			total+len(data) > m.imageLimit() || key > limits.MaxIndex ||
 			len(refs) == 0 && key != 0 || len(refs) > 0 && key <= refs[len(refs)-1].key {
 			failed = ErrRange
 			return failed

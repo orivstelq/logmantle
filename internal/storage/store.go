@@ -27,6 +27,7 @@ var (
 )
 
 type Options struct {
+	Extended    bool // Separate large-window contract. Never change in place.
 	Packed      bool // Create or require the packed snapshot format.
 	V2          bool // Create or require version 2. Never convert existing files.
 	ObserveSync func(string, time.Duration)
@@ -88,6 +89,9 @@ func OpenExisting(dir string, options Options) (*Store, error) {
 }
 
 func open(dir string, options Options, existing bool) (*Store, error) {
+	if options.Extended && !options.Packed {
+		return nil, errors.New("extended storage requires packed snapshots")
+	}
 	if options.Packed && !options.V2 {
 		return nil, errors.New("packed snapshots require v2 semantics")
 	}
@@ -117,7 +121,7 @@ func open(dir string, options Options, existing bool) (*Store, error) {
 		if len(files) != 0 && (len(files) != 1 || files[0].Name() != stageName) {
 			return nil, fmt.Errorf("%w: manifest missing from nonempty directory", ErrCorrupt)
 		}
-		m = manifest{v2: options.V2, packed: options.Packed, identity: options.Identity, generation: 1, segmentBytes: options.SegmentBytes}
+		m = manifest{v2: options.V2, packed: options.Packed, extended: options.Extended, identity: options.Identity, generation: 1, segmentBytes: options.SegmentBytes}
 		if m.segmentBytes == 0 {
 			m.segmentBytes = limits.SegmentBytes
 		}
@@ -133,7 +137,7 @@ func open(dir string, options Options, existing bool) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if options.Packed != m.packed {
+	if options.Packed != m.packed || options.Extended != m.extended {
 		return nil, errors.New("packed snapshot option differs from persisted format, restore into fresh storage")
 	}
 	if options.V2 && !m.v2 {

@@ -32,11 +32,12 @@ func (s segment) name() string {
 	return fmt.Sprintf("seg-%020d-%020d.lm", s.generation, s.first)
 }
 
+var magicExtended = []byte{'L', 'M', 'M', '4', 0, 4}
 var magicPacked = []byte{'L', 'M', 'M', '3', 0, 3}
 var magicV2 = []byte{'L', 'M', 'M', '2', 0, 2}
 
 type manifest struct {
-	v2, packed                  bool
+	v2, packed, extended        bool
 	base, baseTerm, snapshotGen uint64
 	digest                      [32]byte
 	identity                    config.Config
@@ -59,6 +60,9 @@ func (m manifest) encode() []byte {
 		header, magic = v2Header, magicV2
 		if m.packed {
 			magic = magicPacked
+		}
+		if m.extended {
+			magic = magicExtended
 		}
 	}
 	buf := make([]byte, header+segmentRefBytes*len(m.segments)+4)
@@ -92,8 +96,9 @@ func (m manifest) encode() []byte {
 func decodeManifest(buf []byte) (manifest, error) {
 	var m manifest
 	header := manifestHeader
-	if len(buf) >= v2Header+4 && (bytes.Equal(buf[:6], magicV2) || bytes.Equal(buf[:6], magicPacked)) {
-		m.packed = bytes.Equal(buf[:6], magicPacked)
+	if len(buf) >= v2Header+4 && (bytes.Equal(buf[:6], magicV2) || bytes.Equal(buf[:6], magicPacked) || bytes.Equal(buf[:6], magicExtended)) {
+		m.extended = bytes.Equal(buf[:6], magicExtended)
+		m.packed = m.extended || bytes.Equal(buf[:6], magicPacked)
 		m.v2, header = true, v2Header
 		m.base = order.Uint64(buf[120:])
 		m.baseTerm = order.Uint64(buf[128:])
@@ -150,4 +155,11 @@ func decodeManifest(buf []byte) (manifest, error) {
 		return m, fmt.Errorf("%w: storage size or commit boundary", ErrCorrupt)
 	}
 	return m, nil
+}
+
+func (m manifest) imageLimit() int {
+	if m.extended {
+		return limits.ExtendedImage
+	}
+	return limits.SnapshotBytes
 }

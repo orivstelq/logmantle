@@ -20,11 +20,11 @@ func (s *Store) Snapshot() (raftpb.Snapshot, error) {
 	return s.snapshot()
 }
 func (s *Store) snapshot() (raftpb.Snapshot, error) {
-	snap, _, err := s.readSnapshot()
+	snap, _, err := s.readSnapshot(true)
 	return snap, err
 }
 
-func (s *Store) readSnapshot() (raftpb.Snapshot, []partRef, error) {
+func (s *Store) readSnapshot(materialize bool) (raftpb.Snapshot, []partRef, error) {
 	m := s.m
 	if m.base == 0 {
 		return raftpb.Snapshot{}, nil, nil
@@ -39,7 +39,7 @@ func (s *Store) readSnapshot() (raftpb.Snapshot, []partRef, error) {
 	}
 	var parts []partRef
 	if m.packed {
-		data, parts, err = s.unpack(data)
+		data, parts, err = s.unpack(data, materialize)
 		if err != nil {
 			return raftpb.Snapshot{}, nil, err
 		}
@@ -101,6 +101,19 @@ func (s *Store) compact(snap raftpb.Snapshot, source ImageSource) error {
 // Install replaces the log only when RawNode has selected a newer snapshot,
 // or during offline seeding of a fresh group. The caller validates the image.
 func (s *Store) Install(snap raftpb.Snapshot, entries []raftpb.Entry, hard raftpb.HardState) error {
+	return s.install(snap, entries, hard, fromBytes(snap.Data, nil))
+}
+
+// InstallStream publishes a verified portable image only after Raft
+// selected it. The callback must verify its exact input again on replay.
+func (s *Store) InstallStream(meta raftpb.SnapshotMetadata, entries []raftpb.Entry, hard raftpb.HardState, source ImageSource) error {
+	if source == nil {
+		return ErrRange
+	}
+	return s.install(raftpb.Snapshot{Metadata: meta}, entries, hard, source)
+}
+
+func (s *Store) install(snap raftpb.Snapshot, entries []raftpb.Entry, hard raftpb.HardState, source ImageSource) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failed != nil {
@@ -109,7 +122,7 @@ func (s *Store) Install(snap raftpb.Snapshot, entries []raftpb.Entry, hard raftp
 	if snap.Metadata.Index <= s.m.hard.Commit {
 		return ErrCommitted
 	}
-	if err := s.replace(snap, entries, hard, -1, fromBytes(snap.Data, nil)); err != nil {
+	if err := s.replace(snap, entries, hard, -1, source); err != nil {
 		return err
 	}
 	s.lifetime.Installs++
@@ -122,7 +135,7 @@ func (s *Store) replace(snap raftpb.Snapshot, entries []raftpb.Entry, hard raftp
 	meta := snap.Metadata
 	fixed := raftpb.ConfState{Voters: []uint64{1, 2, 3}}
 	if !s.m.v2 || meta.Index < 3 || meta.Index > limits.MaxIndex || meta.Term == 0 || meta.Term > hard.Term ||
-		meta.ConfState.Equivalent(fixed) != nil || hard.Commit < meta.Index || (!s.m.packed || retire < 0) && len(snap.Data) == 0 ||
+		meta.ConfState.Equivalent(fixed) != nil || hard.Commit < meta.Index || !s.m.packed && len(snap.Data) == 0 ||
 		len(snap.Data) > limits.SnapshotBytes || s.m.generation >= math.MaxUint64-1 || len(entries) > limits.Entries {
 		return ErrRange
 	}
@@ -261,4 +274,20 @@ func InspectSnapshot(dir string, fs FS) (raftpb.Snapshot, error) {
 	}
 	s.m = m
 	return s.snapshot()
+}
+
+// PublishedView returns the metadata used by RawNode. Extended images
+// are streamed through a lease outside Raft state transitions.
+func (s *Store) PublishedView() (raftpb.Snapshot, bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.failed != nil {
+		return raftpb.Snapshot{}, false, s.failed
+	}
+	if !s.m.extended {
+		snap, err := s.snapshot()
+		return snap, false, err
+	}
+	meta := raftpb.SnapshotMetadata{Index: s.m.base, Term: s.m.baseTerm, ConfState: raftpb.ConfState{Voters: []uint64{1, 2, 3}}}
+	return raftpb.Snapshot{Metadata: meta}, true, nil
 }
