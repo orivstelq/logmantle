@@ -1,6 +1,9 @@
 package main
 
-import "time"
+import (
+	"runtime"
+	"time"
+)
 
 // Slot numbers are assigned by worker and stride before issuance. Each
 // value in [0, budget) can be charged once, including in-flight requests.
@@ -30,7 +33,17 @@ type missedSlot struct {
 func awaitSlot(start, intended time.Time, slot, rate int) (missedSlot, bool) {
 	available := time.Now()
 	if available.Before(intended) {
-		time.Sleep(time.Until(intended))
+		// At one millisecond spacing the timer alone may consume
+		// the entire slot. Yield cooperatively during the last
+		// fraction, never issue early or adjust a missed deadline.
+		if rate == 1000 {
+			time.Sleep(time.Until(intended) - 400*time.Microsecond)
+			for time.Now().Before(intended) {
+				runtime.Gosched()
+			}
+		} else {
+			time.Sleep(time.Until(intended))
+		}
 	}
 	now := time.Now()
 	m := missedSlot{slot, available.Sub(start).Nanoseconds(), now.Sub(start).Nanoseconds()}
