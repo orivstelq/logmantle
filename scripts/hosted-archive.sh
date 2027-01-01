@@ -48,9 +48,14 @@ export LOGMANTLE_BINARY=$(echo "$root"/clean/*/logmantle)
   grep -F '# Logmantle v2.0.0' USAGE.md
   if grep -E 'v2\.0\.0-dev|development archive' USAGE.md; then exit 1; fi
   for cfg in node1.toml node2.toml node3.toml; do
-    if grep -E '^(tick_ms|packed_snapshots)[[:space:]]*=' "$cfg"; then exit 1; fi
+    if grep -E '^(tick_ms|packed_snapshots|append_batch_size)[[:space:]]*=' "$cfg"; then exit 1; fi
   done
   ./logmantle lab --help
+  ./logmantle demo --once --discard >/dev/null
+  mkdir "$root/reinstall"
+  tar -xzf "$root"/a/dist/*.tar.gz -C "$root/reinstall"
+  cmp ./logmantle "$root"/reinstall/*/logmantle
+  test "$("$root"/reinstall/*/logmantle version)" = 'logmantle v2.0.0'
   for cfg in ./*.toml; do ./logmantle config validate --file "$cfg"; done
   ./logmantle sim --scenario all --seed 42
 )

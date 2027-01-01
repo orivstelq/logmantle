@@ -21,4 +21,12 @@ the read-only replay credential and storage supervision. Never supply a
 pass flag. Match the run attempt, hashes and planned IDs in both native
 replay reports. Keep raw evidence and a durable external index keyed by
 the tested source. Recheck real PR policies and check runs before merge.
+The isolated evidence step stages only unreferenced, read-back Git
+blobs. Review the BLOB6 inventory, then commit the verified parts and
+index separately from the tested source. Within a shard concatenate
+parts in numeric order and decompress gzip. The first JSON line gives
+the environment. Each subsequent JSON header gives label, exit, SHA-256
+and the exact byte count to read before the next header. Revalidate
+digests and set equality with scripts/plan6.py.
+
 Do not advance a failed or partial set. Rebuild after a changed tree.

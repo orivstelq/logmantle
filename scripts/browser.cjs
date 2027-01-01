@@ -95,6 +95,18 @@ async function main() {
       assert.equal((await page.request.get(site+"lab.js")).status(),404);
       await page.getByRole("heading", {name:"Storage under sustained load"}).waitFor();
       await check(page, "overview");
+      const downloads = links.filter(url=>url.includes("/releases/download/"));
+      assert.equal(downloads.length, 4);
+      for (const platform of ["linux-amd64","darwin-arm64"]) {
+        const asset = "https://github.com/orivstelq/logmantle/releases/download/v2.0.0/logmantle-v2.0.0-"+platform+".tar.gz";
+        assert(downloads.includes(asset) && downloads.includes(asset+".sha256"));
+      }
+      const summary = page.locator("summary");
+      await summary.focus();
+      await page.keyboard.press("Enter");
+      assert.equal(await page.locator("details[open]").count(),1);
+      await check(page, "historical results");
+      await page.keyboard.press("Enter");
       await page.getByText("Try demo").click();
       assert.equal(page.url(), site + "demo/");
       await page.reload();
@@ -104,7 +116,7 @@ async function main() {
       await page.evaluate(()=>navigator.serviceWorker.ready.then(()=>true));
       await page.context().setOffline(true);
       await page.reload();
-      for (const name of ["snapshot-catchup","compaction-under-load","lost-reply"]) {
+      for (const name of ["snapshot-catchup","compaction-under-load","healthy","leader-before-quorum","lost-reply"]) {
         await page.getByRole("combobox",{name:"Scenario"}).selectOption(name);
         await page.getByRole("slider").waitFor();
         await page.getByRole("slider").press("End");

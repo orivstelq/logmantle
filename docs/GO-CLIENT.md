@@ -2,6 +2,12 @@
 
 ## Version 2 additions
 
+Build the client from the same verified source revision as the service.
+Use the existing module import path. Assign one writer per producer,
+persist its last sequence and payload before sending and advance only
+after a confirmed result. A larger server append group preserves the
+deadline and result of each request.
+
 After UnknownMutation call `c.LookupReceipt(ctx, producer, seq, payload)`
 against the leader under the same principal. ReceiptUnknown leaves the
 outcome unresolved. A higher committed sequence yields ReceiptExpired.

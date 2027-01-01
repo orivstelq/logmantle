@@ -449,4 +449,10 @@ body[data-mode="lab"] .mode {color:#873c0f}
 .path li{background:#eff5fb;padding:14px;font-weight:600;counter-increment:hop}
 .path li:before{content:"0" counter(hop);display:block;font:12px/20px var(--mono);color:#174a7b}
 .home h2{margin-top:34px}
+.home .method{display:grid;grid-template-columns:9rem 1fr;gap:14px 24px;max-width:72ch}
+.home .method dt{font-weight:600;color:var(--accent)}
+.home .method dd{margin:0;overflow-wrap:anywhere}
+.home summary{cursor:pointer;font-weight:600;padding:12px 0}
+.home :target{scroll-margin-top:4rem}
+@media(max-width:540px){.home .method{grid-template-columns:1fr;gap:6px}.home .method dd{margin-bottom:12px}}
 @media(max-width:740px){.tour,.path{grid-template-columns:1fr}.path li:before{display:inline;margin-right:10px}}

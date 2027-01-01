@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased v2.0.0
+## v2.0.0
+
+* Take up to eight queued appends per turn without a wait timer. Set
+  append_batch_size to 1 for the previous grouping behavior. Report
+  the effective limit in diagnostics.
+* Store byte positions and lengths within a verified packed image as
+  32-bit values. Raft indexes and application offsets remain 64-bit.
 
 * Initialize fresh voters with immutable packed ranges and a 32 MiB
   retention ceiling. Recognize existing nonextended v2 storage.

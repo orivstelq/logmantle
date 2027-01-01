@@ -19,6 +19,23 @@ Run 53185396196 exposed a stale network test expecting omitted grouping
 to be serial. The corrected test asserts the serial sequence with one
 explicitly and exercises both omitted and explicit eight.
 
+The second grouping run (53185650396) verified 2680 historical commitments
+and all five Cycle 5 digest sets. Its 19 Linux pilots included a 24000/24000
+minute at 400/s. On a separate VM run 53186439425 lost 427 intended starts
+in ten seconds. Fixed owners were unavailable for 425. One late wake and
+one late preparation account for the rest. Darwin missed 2042 starts.
+All seven unscored rows per platform passed independent reconstruction.
+The Linux and Darwin 32 MiB windows reached 219252 and 235888 KiB.
+Their worst voter ratios were 2.118 and 2.187. These are preflight results.
+
+The first Darwin grouping job was canceled before logs became available.
+Shared APFS drifted by about 90 MiB during one 24 MiB allocation. The
+isolated 512 MiB APFS image passed four turns on run 53186555193 with
+4096-byte blocks and zero observed background drift during calibration.
+The first contract PR test lost its peer port between allocation and
+process startup (53186445569). Reserve all endpoints until each voter
+is ready to bind. Keep process and election deadlines unchanged.
+
 Keep 2244 historical files, 908 ledger rows and 54 deferred identities
 unavailable where original bytes are absent. Keep 42 earlier ambiguous
 outcomes, two startup failures (paired-16384-4-0-c2-2 and the v1-2 arm),

@@ -25,6 +25,7 @@ verify: fmt
 FUZZ_TIME ?= 5s
 
 fuzz:
+	go test ./internal/consensus -run '^$$' -fuzz '^FuzzPackedPayloadLocations$$' -fuzztime $(FUZZ_TIME) -parallel 2
 	go test ./internal/storage -run '^$$' -fuzz '^FuzzDecodeImage$$' -fuzztime $(FUZZ_TIME) -parallel 2
 	go test ./internal/storage -run '^$$' -fuzz '^FuzzDecodeRecord$$' -fuzztime $(FUZZ_TIME) -parallel 2
 	go test ./internal/consensus -run '^$$' -fuzz '^FuzzStateImage$$' -fuzztime $(FUZZ_TIME) -parallel 2

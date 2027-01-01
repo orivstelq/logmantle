@@ -152,7 +152,23 @@ func StreamConfigs(t testing.TB, cluster string) ([4]config.Config, config.TLSFi
 // slow child initialization. Release only the voter about to start.
 func ReservedStreamConfigs(t testing.TB, cluster string) ([4]config.Config, config.TLSFiles, func(uint64)) {
 	t.Helper()
-	var sockets [9]net.Listener
+	all, release := reserveEndpoints(t, 9)
+	cfgs, actor, _ := streamConfigsAt(t, cluster, all)
+	return cfgs, actor, release
+}
+
+// ReservedConfigs keeps both endpoints per voter during certificate
+// generation and child initialization, including when no client is enabled.
+func ReservedConfigs(t testing.TB, cluster string) ([4]config.Config, func(uint64)) {
+	t.Helper()
+	all, release := reserveEndpoints(t, 6)
+	cfgs, _ := configsAt(t, cluster, all)
+	return cfgs, release
+}
+
+func reserveEndpoints(t testing.TB, count int) ([]string, func(uint64)) {
+	t.Helper()
+	sockets := make([]net.Listener, count)
 	var all []string
 	for i := range sockets {
 		socket, err := net.Listen("tcp", "127.0.0.1:0")
@@ -163,10 +179,9 @@ func ReservedStreamConfigs(t testing.TB, cluster string) ([4]config.Config, conf
 		all = append(all, socket.Addr().String())
 		t.Cleanup(func() { socket.Close() })
 	}
-	cfgs, actor, _ := streamConfigsAt(t, cluster, all)
-	return cfgs, actor, func(id uint64) {
+	return all, func(id uint64) {
 		t.Helper()
-		for _, i := range []uint64{id - 1, id + 2, id + 5} {
+		for i := int(id) - 1; i < len(sockets); i += 3 {
 			if err := sockets[i].Close(); err != nil {
 				t.Fatal(err)
 			}

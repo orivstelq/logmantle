@@ -17,7 +17,7 @@ def main():
     response = request(f"runs/{run}/attempts/{attempt}/jobs?per_page=100", key)
     jobs = {j["name"]: j for j in response["jobs"]}
     require(len(jobs) == response["total_count"], "incomplete inventory")
-    for name in ("contract", "compatibility"):
+    for name in ("contract", "compatibility", "evidence"):
         bound(jobs[name], identity, "ubuntu-24.04")
     for system, name, native in (("ubuntu-24.04", "linux", "verify"), ("macos-15", "mac", "darwin")):
         replay = jobs["replay_"+name]

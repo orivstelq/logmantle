@@ -3,7 +3,13 @@
 ## Version 2 operations
 
 Check the actual tick interval and storage mode in status diagnostics
-on every voter. Omission selects 60 ms and initializes packed storage.
+on every voter. The v2 defaults are 60 ms, up to eight already waiting
+appends per turn and packed storage on fresh initialization. Check
+AppendLimit alongside TickMS, Packed and Extended. Pin append_batch_size
+to 1 for serial turns. A rising queue peak alongside slow syncs calls
+for reduced offered load and a storage latency check. A successful
+retry must preserve the original offset. Stop and reconcile uncertain
+results before switching groups.
 Existing inline directories still open inline. For a group previously
 running at 100 ms, configure that value explicitly before restart if you
 need to keep it. Never mix storage modes. Review tick delay, peer RTT,
