@@ -10,6 +10,19 @@ audit = gate["check"]
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_log_identity(self):
+        read = runpy.run_path("scripts/retrieve-public.py")
+        identity = read["timing_identity"]
+        row = dict(source="f"*40, machine="12", durability="synchronous",
+                   binary="a"*64, driver="b"*64)
+        self.assertEqual(identity(row, "f"*40, "12"), ("a"*64, "b"*64))
+        for key, value in (("source", "e"*40), ("machine", "13"), ("durability", ""),
+                           ("binary", "b"*64), ("driver", "bad")):
+            with self.assertRaises(ValueError):
+                identity(dict(row, **{key: value}), "f"*40, "12")
+        self.assertEqual(len(read["expected"]("timing", False)), 135)
+        self.assertEqual(len(read["expected"]("timing", True)), 95)
+
     def test_soak_settings(self):
         verify = runpy.run_path("scripts/endurance-check.py")["verify_soak"]
         point = dict(Status=[dict(ID=i, Diagnostics=dict(Packed=True, Extended=False, TickMS=60))

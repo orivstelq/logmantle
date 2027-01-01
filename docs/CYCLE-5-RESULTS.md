@@ -137,3 +137,20 @@ timestamps to distinguish old stalls from current ones. This bounded
 observation can miss intervening calls. It cannot attribute delay to
 a device. Preserve the 60 ms provisional setting, the full hour and
 all original comparison controls for this revision.
+
+The [focused correction](https://github.com/orivstelq/logmantle/actions/runs/53131624722/job/164529221933)
+completed every 5,120-write interval. The three packed 32 MiB intervals
+peaked at 221.54 MiB and at most 2.300 writes per logical byte. All five
+inline controls failed the memory threshold. Their original failure status
+remains binding for interpreting those results. The preceding
+[extended study](https://github.com/orivstelq/logmantle/actions/runs/53131052572/job/164527433051)
+completed all four intervals with two disjoint advances apiece. These
+jobs do not cover the uninterrupted hour.
+
+The [first complete archive retrieval for the read experiment](https://github.com/orivstelq/logmantle/actions/runs/53131052572/job/164527838919)
+verified all eight raw members after removing log transport markers
+before decoding. The failed optimized interval remains failed. The same
+audit verified 95 timing and 120 paired records on each of 053e7b4 and
+4162095. Both older hour jobs were still running. Repeat the independent
+retrieval after they finish. Check the build pair, run identity, ordered
+start and terminal states, digest and original plan for timing evidence.

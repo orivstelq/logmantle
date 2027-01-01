@@ -70,10 +70,21 @@ def expected(job, historical):
     return {"soak"}
 
 
-def recover(log, root, name, rev):
-    historical = rev != os.environ["GITHUB_SHA"]
+def timing_identity(row, rev, run):
+    require(row["source"] == rev and row["machine"] == run
+            and row["durability"] == "synchronous", "wrong timing environment")
+    pair = row["binary"], row["driver"]
+    require(all(re.fullmatch("[a-f0-9]{64}", x) for x in pair)
+            and pair[0] != pair[1], "invalid build identity")
+    return pair
+
+
+def recover(log, root, name, rev, run):
+    historical = rev in {"053e7b4012a3bb9f1149d201e64cf9916bf3fad4",
+                         "41620952656aed77888a0ae22bf2aa4fbe69b745"}
     plan = expected(name, historical)
     record, metadata, parts, index = {}, {}, {}, {}
+    builds, started = set(), set()
     withheld = []
     malformed = 0
     content = log.read_text()
@@ -107,10 +118,24 @@ def recover(log, root, name, rev):
                 continue
             metadata[label] = row
         label = row.get("id")
+        if name == "timing" and label in plan:
+            try:
+                builds.add(timing_identity(row, rev, run))
+                if "exit" not in row:
+                    require(row["state"] == "running" and label not in started, "duplicate start")
+                    started.add(label)
+                else:
+                    require(label in started, "missing start")
+            except (ValueError, TypeError, KeyError):
+                malformed += 1
         if label in plan and ("exit" in row or label == "soak"):
             if label in record:
                 malformed += 1
             record[label] = row
+    if name == "timing":
+        if len(builds) != 1 or started != plan:
+            malformed += 1
+        print(json.dumps(dict(builds=sorted(builds), starts=len(started))))
     print(json.dumps(dict(planned=len(plan), metadata=len(metadata), logs=len(record),
                           parts=len(parts), withheld=withheld, malformed=malformed,
                           log_bytes=log.stat().st_size)), flush=True)
@@ -161,6 +186,11 @@ def recover(log, root, name, rev):
                      attempted=t["Attempts"], missed=t["Missed"], limited=t["CapacityLimited"],
                      warm=t["Warm"], unknown=t["Accounting"]["Unknown"])
         try:
+            if t["Failed"]:
+                stats["unresolved"] = sum(not f.get("ResolvedOffset") for f in t["Failed"])
+                stats["terms"] = [v.get("Term") for v in t["Foreground"]["Status"]]
+                stats["last_slow_sync"] = [v["Diagnostics"].get("LastSlowSync")
+                                           for v in t["Foreground"]["Status"]]
             if name == "extended":
                 require(row["evidence"] == sha and row["sha"] == rev
                         and t["Mode"] == "window" and t["WindowMiB"] == 128, "window")
@@ -182,7 +212,8 @@ def recover(log, root, name, rev):
                 require(all(v["Diagnostics"]["TickMS"] == tick
                             for v in t["After"]["Status"]), "tick")
                 if mode in modes:
-                    stats.update(read_ms=t["ReadNS"]/1e6, append_ms=t["NextAppendNS"]/1e6,
+                    stats.update(election_ms=t["ElectionNS"]/1e6, commit_ms=t["NewCommitNS"]/1e6,
+                                 read_ms=t["ReadNS"]/1e6, append_ms=t["NextAppendNS"]/1e6,
                                  probe_offset=t["RecoveredProbe"], retry=t["RetryOffset"],
                                  duplicate=t["RetryDuplicate"])
                 if mode == "scheduled":
@@ -204,6 +235,7 @@ def recover(log, root, name, rev):
             audit["rss"](t)
             metrics = audit["audit"](t, strict=name not in ("endurance", "extended"))
             stats.update(rate=metrics["per_second"], peak_kib=metrics["peak_kib"],
+                         samples=t["Samples"], gap_ms=metrics["gap_ms"],
                          worst=max(metrics["writes"]), local=metrics["local"],
                          removed=metrics["removed"], turns=metrics["turns"])
             require(not audit["gates"](metrics), "failed threshold")
@@ -225,6 +257,7 @@ def main():
                    ("53128684911", "1", "41620952656aed77888a0ae22bf2aa4fbe69b745")]
     elif sys.argv[1:] == ["--archive"]:
         sources = [("53129415847", "1", "a6d766d0099415831039bbe4249e2c66aecdad4d"),
+                   ("53131052572", "1", "83687414c647ffcbf2db16e045879cac6ac901fe"),
                    ("53127507648", "1", "053e7b4012a3bb9f1149d201e64cf9916bf3fad4"),
                    ("53128684911", "1", "41620952656aed77888a0ae22bf2aa4fbe69b745")]
     else:
@@ -248,7 +281,7 @@ def main():
                 with tempfile.TemporaryDirectory() as tmp:
                     log = Path(tmp)/"job.log"
                     log.write_bytes(request(f"jobs/{job_id}/logs", key, True))
-                    passed = recover(log, Path(tmp), name, rev)
+                    passed = recover(log, Path(tmp), name, rev, run)
                     ok = ok and passed and job["conclusion"] == "success"
             except Exception as exc:
                 print(json.dumps(dict(job_name=name, unavailable=type(exc).__name__,
