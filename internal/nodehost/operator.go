@@ -85,6 +85,12 @@ func (s *operatorServer) start(h *Host) {
 		runtime.ReadMemStats(&m)
 		v.GCPauseNS = m.PauseTotalNs
 		d := &v.Diagnostics
+		// These are overlapping runtime classes, never additive RSS estimates.
+		d.ManagedBytes = m.Sys - m.HeapReleased
+		d.UnusedSpanBytes = m.HeapInuse - m.HeapAlloc
+		d.StackBytes = m.StackInuse
+		d.HeapObjects = m.HeapObjects
+		d.HeapReleased = m.HeapReleased
 		d.HeapLive, d.HeapInUse, d.HeapGoal, d.Goroutines = m.HeapAlloc, m.HeapInuse, m.NextGC, uint64(runtime.NumGoroutine())
 		samples := []metrics.Sample{{Name: "/cpu/classes/gc/mark/assist:cpu-seconds"}, {Name: "/sched/latencies:seconds"}}
 		metrics.Read(samples)

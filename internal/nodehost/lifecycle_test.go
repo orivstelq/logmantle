@@ -15,7 +15,10 @@ func TestLifecycleMeters(t *testing.T) {
 	m.notePeak(8)
 	m.notePeak(2)
 	h := &Host{metrics: m, transport: &peer.Transport{}}
-	h.view.Store(&consensus.Status{ID: 1, Events: 12, FirstReadableOffset: 10, Commit: 28, Applied: 26})
+	view := &consensus.Status{ID: 1, Events: 12, FirstReadableOffset: 10, Commit: 28, Applied: 26}
+	view.Diagnostics.SuffixReusedBytes = 512
+	view.Diagnostics.SuffixRewrittenBytes = 61
+	h.view.Store(view)
 	h.lastTurn.Store(time.Now().Add(-4 * time.Second).UnixNano())
 	m.attach(h)
 	s := h.Status().Diagnostics
@@ -27,6 +30,24 @@ func TestLifecycleMeters(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]float64{"logmantle_event_retained_records": 3, "logmantle_raft_apply_lag_entries": 2}
+	for _, key := range []string{"logmantle_storage_suffix_reused_bytes_total", "logmantle_storage_suffix_rewritten_bytes_total"} {
+		expected := float64(512)
+		if key == "logmantle_storage_suffix_rewritten_bytes_total" {
+			expected = 61
+		}
+		found := false
+		for _, f := range families {
+			if f.GetName() == key {
+				found = true
+				if len(f.Metric) != 1 || len(f.Metric[0].Label) != 0 || f.Metric[0].GetCounter().GetValue() != expected {
+					t.Fatal(f)
+				}
+			}
+		}
+		if !found {
+			t.Fatal(key)
+		}
+	}
 	for _, f := range families {
 		if v, ok := want[f.GetName()]; ok {
 			if f.Metric[0].Gauge.GetValue() != v {

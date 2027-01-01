@@ -32,7 +32,10 @@ operator_principal = "maintenance"
 | snapshot_entries | 0 | Zero selects 4,096. Explicit thresholds from 1 through 16,384 count applied entries since the last snapshot. The owner can also trigger at 8 MiB of WAL or 384 files. |
 | operator_principal | empty | Empty disables online export and policy changes. Configure one exact stream certificate principal identically on all voters. |
 
-Every append has its own deadline, proposal and outcome. A cancellation
+Every append has its own deadline, log entry, request ID and outcome.
+When multiple appends are queued, one local Raft proposal carries the
+accepted prefix as distinct entries. The owner adds no waiting time.
+It drains Ready before crossing a control or byte boundary. A cancellation
 cannot withdraw a replicated entry. The owner may consume a term-local
 request number on a rejected proposal. This prevents reuse and does not
 reserve a pending slot. Storage reserves, the 128-operation ceiling,

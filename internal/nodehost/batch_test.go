@@ -38,7 +38,7 @@ func TestAppendBatchBoundAndSnapshot(t *testing.T) {
 		for i := 1; i <= queued; i++ {
 			h.inbox <- makeRequest(i)
 		}
-		if err := h.admitBatch(t.Context(), nil, makeRequest(0), start, clients); err != nil {
+		if err := h.admitBatch(t.Context(), &consensus.Node{}, makeRequest(0), start, clients); err != nil {
 			t.Fatal(err)
 		}
 		want := min(tc.limit, queued+1)

@@ -207,6 +207,13 @@ func readErrExceptEOF(err error) error {
 }
 
 func (s *Store) readFile(name string, maxBytes int) ([]byte, error) {
+	return s.readRange(name, maxBytes, 0, 0, -1, nil)
+}
+
+// readRange checks the whole published extent even for a one-entry read.
+// The caller holds the generation stable until the owned buffer is filled.
+// A negative end requests the entire file during recovery.
+func (s *Store) readRange(name string, maxBytes, required, start, end int, scratch []byte) ([]byte, error) {
 	f, err := s.fs.OpenFile(s.path(name), os.O_RDONLY, 0)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", name, err)
@@ -219,10 +226,21 @@ func (s *Store) readFile(name string, maxBytes int) ([]byte, error) {
 	if !info.Mode().IsRegular() || info.Size() < 0 || info.Size() > int64(maxBytes) {
 		return nil, fmt.Errorf("%w: invalid %s size or file type", ErrCorrupt, name)
 	}
-	data := make([]byte, int(info.Size()))
+	if end < 0 {
+		end = int(info.Size())
+	}
+	if info.Size() < int64(required) || start < 0 || end < start || int64(end) > info.Size() {
+		return nil, ErrCorrupt
+	}
+	if cap(scratch) < end-start {
+		scratch = make([]byte, end-start)
+	}
+	data := scratch[:end-start]
 	if len(data) != 0 {
-		if _, err := f.ReadAt(data, 0); err != nil {
+		if n, err := f.ReadAt(data, int64(start)); err != nil {
 			return nil, fmt.Errorf("read %s: %w", name, err)
+		} else if n != len(data) {
+			return nil, io.ErrUnexpectedEOF
 		}
 	}
 	return data, nil
@@ -267,11 +285,12 @@ func (s *Store) Term(index uint64) (uint64, error) {
 func (s *Store) Entries(lo, hi, maxBytes uint64) ([]raftpb.Entry, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.entries(lo, hi, maxBytes)
+	return s.entries(lo, hi, maxBytes, len(s.m.segments))
 }
 
-// entries requires the caller to hold the store lock.
-func (s *Store) entries(lo, hi, maxBytes uint64) ([]raftpb.Entry, error) {
+// entries requires the caller to hold the store lock. Only Compact can
+// request metadata alone for whole segments at or after firstShared.
+func (s *Store) entries(lo, hi, maxBytes uint64, firstShared int) ([]raftpb.Entry, error) {
 	if s.failed != nil {
 		return nil, s.failed
 	}
@@ -282,23 +301,32 @@ func (s *Store) entries(lo, hi, maxBytes uint64) ([]raftpb.Entry, error) {
 	var total uint64
 	// The manifest owns the extent. Recovery can visit tens of thousands
 	// of records. Read each referenced segment once per contiguous range.
-	var data []byte
-	current := -1
+	var data, scratch []byte
+	current, origin := -1, 0
 	for i := lo; i < hi; i++ {
 		loc := s.locations[i-s.m.base-1]
 		if loc.segment != current {
 			current = loc.segment
 			ref := s.m.segments[current]
 			var err error
-			data, err = s.readFile(ref.name(), s.m.segmentBytes)
+			// Frames alias data. Limit a retained suffix to its own bytes,
+			// independent of the expired prefix or an unpublished tail.
+			origin = loc.offset
+			last := s.locations[min(ref.last, hi-1)-s.m.base-1]
+			end := last.offset + last.size
+			if last.segment != current || end > ref.size {
+				return nil, ErrCorrupt
+			}
+			data, err = s.readRange(ref.name(), s.m.segmentBytes, ref.size, origin, end, scratch)
 			if err != nil {
 				return nil, err
 			}
-			if len(data) < ref.size {
-				return nil, ErrCorrupt
-			}
 		}
-		e, sz, err := decodeRecord(data[loc.offset : loc.offset+loc.size : loc.offset+loc.size])
+		off := loc.offset - origin
+		if off < 0 || loc.size > len(data)-off {
+			return nil, ErrCorrupt
+		}
+		e, sz, err := decodeRecord(data[off : off+loc.size : off+loc.size])
 		if err != nil {
 			return nil, err
 		}
@@ -306,6 +334,13 @@ func (s *Store) entries(lo, hi, maxBytes uint64) ([]raftpb.Entry, error) {
 			return nil, ErrCorrupt
 		}
 		total += uint64(e.Size())
+		if current >= firstShared {
+			// decodeRecord checked length, type and CRC. Only index, term and
+			// type participate in the remaining transition checks. No reference
+			// into this validation buffer may survive the next read.
+			e.Data = nil
+			scratch = data
+		}
 		if len(entries) != 0 && total > maxBytes {
 			break
 		}
@@ -420,6 +455,9 @@ type WriteStats struct{ WAL, Manifest, Snapshot uint64 }
 // Removed bytes are logical referenced lengths, not device allocation.
 type Lifecycle struct {
 	Compactions, Installs, SegmentsRemoved, ReclaimedBytes uint64
+	// Logical extents referenced again and WAL bytes rewritten by successful
+	// local compactions. Reused bytes must not enter the write numerator.
+	SuffixReusedBytes, SuffixRewrittenBytes uint64
 }
 type Usage struct {
 	Lifecycle       Lifecycle

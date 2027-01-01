@@ -281,32 +281,41 @@ func (h *Host) admitBatch(ctx context.Context, n *consensus.Node, req request, s
 	// A request crossing the byte budget starts a new Ready group in
 	// this same bounded turn, so FIFO order survives without requeueing.
 	remaining := min(len(h.inbox), h.appendBatchSize-1)
-	used := req.size
-	items := 1
-	h.admit(n, req, start, clients)
-	for req.kind == appendRequest && remaining > 0 && ctx.Err() == nil {
-		req = <-h.inbox
-		remaining--
-		if req.kind != appendRequest || used+req.size > limits.MessageBytes {
-			h.metrics.group(items, used)
-			items = 0
-			used = 0
-			// Finish the append Ready before issuing a read barrier or
-			// checkpoint. Requeueing this request would break FIFO order.
-			if err := h.drain(n); err != nil {
-				return err
-			}
-			if ctx.Err() != nil {
-				return nil
+	for req.kind == appendRequest {
+		used, items := req.size, 1
+		more := false
+		admit := func() {
+			h.admit(n, req, start, clients)
+			for remaining > 0 && ctx.Err() == nil {
+				req = <-h.inbox
+				remaining--
+				if req.kind != appendRequest || used+req.size > limits.MessageBytes {
+					more = true
+					return
+				}
+				used += req.size
+				items++
+				h.admit(n, req, start, clients)
 			}
 		}
-		items++
-		used += req.size
-		h.admit(n, req, start, clients)
-	}
-	if req.kind == appendRequest {
+		if remaining == 0 {
+			admit()
+		} else {
+			n.ProposeTogether(admit)
+		}
 		h.metrics.group(items, used)
+		if !more {
+			return nil
+		}
+		// A control request or byte boundary separates publication groups.
+		if err := h.drain(n); err != nil {
+			return err
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
 	}
+	h.admit(n, req, start, clients)
 	return nil
 }
 
@@ -369,7 +378,7 @@ func (h *Host) Wait() error {
 }
 
 func (h *Host) Append(ctx context.Context, payload string) (consensus.Result, error) {
-	return h.doSized(ctx, appendRequest, len(payload)+24, func(n *consensus.Node, deadline uint64) (consensus.Ticket, error) {
+	return h.doSized(ctx, appendRequest, len(payload)+56, func(n *consensus.Node, deadline uint64) (consensus.Ticket, error) {
 		return n.Append(payload, deadline)
 	})
 }

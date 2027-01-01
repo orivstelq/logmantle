@@ -190,6 +190,8 @@ func (m *nodeMetrics) attachLifecycle(h *Host) {
 		name, help string
 		value      func(consensus.Diagnostics) uint64
 	}{
+		{"storage_suffix_reused_bytes_total", "WAL extent bytes carried forward by local compaction without a write.", func(d consensus.Diagnostics) uint64 { return d.SuffixReusedBytes }},
+		{"storage_suffix_rewritten_bytes_total", "WAL bytes rewritten by completed local compactions, included in WAL writes.", func(d consensus.Diagnostics) uint64 { return d.SuffixRewrittenBytes }},
 		{"storage_compactions_total", "Completed local image compactions.", func(d consensus.Diagnostics) uint64 { return d.Compactions }},
 		{"storage_reclaimed_bytes_total", "Logical obsolete snapshot and WAL bytes removed after publication.", func(d consensus.Diagnostics) uint64 { return d.ReclaimedBytes }},
 		{"storage_removed_segments_total", "Obsolete WAL segments removed after publication.", func(d consensus.Diagnostics) uint64 { return d.SegmentsRemoved }},

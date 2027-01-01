@@ -179,3 +179,73 @@ func TestV2MissingImageAndDiskFull(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The new generation shares two complete extents with its predecessor.
+// Publication may select either complete view, never a mixture.
+func TestSharedSuffixRecovery(t *testing.T) {
+	for _, power := range []bool{false, true} {
+		for _, cut := range []uint64{4, 5} {
+			for _, fault := range []faultfs.Fault{
+				{Operation: faultfs.FileSync, Prefix: "snap-"},
+				{Operation: faultfs.Write, Prefix: "manifest", Partial: 7, Cause: syscall.ENOSPC},
+				{Operation: faultfs.Rename},
+				{Operation: faultfs.DirectorySync, Skip: 1},
+				{Operation: faultfs.Remove, Prefix: "seg-"},
+				{Operation: faultfs.DirectorySync, Skip: 2},
+			} {
+				disk := faultfs.New()
+				opts := storage.Options{V2: true, FS: disk, Identity: config.Config{ClusterID: "shared", NodeID: 1}, SegmentBytes: 132}
+				s, err := storage.Open("/node", opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var entries []raftpb.Entry
+				for i := uint64(1); i <= 16; i++ {
+					entries = append(entries, raftpb.Entry{Index: i, Term: 1, Data: []byte{byte(i)}})
+				}
+				hard := raftpb.HardState{Term: 2, Vote: 1, Commit: cut}
+				if err = s.Save(entries, hard); err != nil {
+					t.Fatal(err)
+				}
+				snap := raftpb.Snapshot{Data: []byte("portable"), Metadata: raftpb.SnapshotMetadata{Index: cut, Term: 1, ConfState: raftpb.ConfState{Voters: []uint64{1, 2, 3}}}}
+				disk.Arm(fault)
+				if err = s.Compact(snap); disk.Armed() || !errors.Is(err, storage.ErrFailed) {
+					t.Fatal(fault, err)
+				}
+				if power {
+					disk.PowerLoss()
+				}
+				s, err = storage.OpenExisting("/node", opts)
+				if err != nil {
+					t.Fatal(fault, err)
+				}
+				first, _ := s.FirstIndex()
+				if first != 1 && first != cut+1 || s.HardState() != hard {
+					t.Fatal(first, s.HardState())
+				}
+				suffix, err := s.Entries(first, 17, 4096)
+				if err != nil || len(suffix) != 17-int(first) {
+					t.Fatal(first, err)
+				}
+				for i, e := range suffix {
+					if e.Index != first+uint64(i) || len(e.Data) != 1 || e.Data[0] != byte(e.Index) {
+						t.Fatal(e.Index)
+					}
+				}
+				// Replace a conflicting suffix in a previously shared extent.
+				if err = s.Save([]raftpb.Entry{{Index: 11, Term: 2, Data: []byte("new")}}, hard); err != nil {
+					t.Fatal(err)
+				}
+				disk.PowerLoss()
+				s, err = storage.OpenExisting("/node", opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				tail, err := s.Entries(10, 12, 4096)
+				if err != nil || len(tail) != 2 || tail[0].Data[0] != 10 || string(tail[1].Data) != "new" {
+					t.Fatal(tail, err)
+				}
+			}
+		}
+	}
+}

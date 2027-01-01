@@ -123,3 +123,36 @@ TestLifecycleMeters checks units, restart and bounded dimensions.
 INV-20 and INV-24 require the simulator to verify an expired duplicate
 against its original witnessed entry and the independent history.
 The receipt-after-restart and retained-leader-loss scenarios exercise this.
+
+## Local suffix reuse and observations
+
+The storage mutex owns a compaction from suffix verification through
+manifest publication. Verify every frame and the complete published
+file length. Only local compaction may retain full extents from the
+previous synchronized generation. Rewrite the partial first extent.
+A validation buffer never escapes to a caller. Public Entries results
+own their bytes. Install takes all bytes from the incoming snapshot and
+suffix. Sync the image, new files, directory and manifest before retiring
+anything. Stop on a persistence error. Recovery follows the selected
+manifest, checks the anchor and every referenced extent, and never
+repairs a bad checksum by discarding a committed record.
+
+TestExtentIO, TestCompactionSuffixExtent, TestSharedSuffixRecovery and
+TestSharedExtentOwnership cover these rules. TestBatchSyncFailureStopsBeforeSend
+and TestReadBarrierCorrelationAndApplication retain the owner boundaries.
+Process counters are observations only. They restart at zero. TestLifecycleMeters
+checks units and TestVoterSample rejects an incomplete group. The driver
+owns a separate observation history. TestTrialRecovery checks receipt
+reconciliation after retention and restart with a native test executable.
+
+### Grouped local proposals
+
+The host owner MUST split at the first intervening control, the configured
+count or the encoded byte ceiling. Each admitted append retains its own
+entry and ticket. A local MsgProp rejection completes every reservation
+in the group with the proposal error. A failed persistence step MUST stop
+the voter before dependent sends. A caller without a durable reply still
+needs receipt reconciliation. TestGroupedProposalBoundary checks FIFO
+application, peer fanout and a power-loss restart after failed sync.
+TestNetworkQueuedAppends and TestBatchSyncFailureStopsBeforeSend cover
+the host boundary.

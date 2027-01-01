@@ -43,12 +43,21 @@ func (s *Store) Compact(snap raftpb.Snapshot) error {
 	if index <= s.m.base || index != s.m.hard.Commit || s.locations[index-s.m.base-1].term != snap.Metadata.Term {
 		return ErrRange
 	}
-	// Read each referenced suffix segment once while publication is excluded.
-	suffix, err := s.entries(index+1, s.m.last()+1, math.MaxUint64)
+	// Only a partial first segment needs rewriting. All subsequent
+	// segments are validated in place while publication is excluded.
+	retire := len(s.m.segments)
+	if index < s.m.last() {
+		start := s.locations[index-s.m.base]
+		retire = start.segment
+		if start.offset != 0 {
+			retire++
+		}
+	}
+	suffix, err := s.entries(index+1, s.m.last()+1, math.MaxUint64, retire)
 	if err != nil {
 		return s.fail(err)
 	}
-	if err = s.replace(snap, suffix, s.m.hard); err != nil {
+	if err = s.replace(snap, suffix, s.m.hard, retire); err != nil {
 		return err
 	}
 	s.lifetime.Compactions++
@@ -66,14 +75,16 @@ func (s *Store) Install(snap raftpb.Snapshot, entries []raftpb.Entry, hard raftp
 	if snap.Metadata.Index <= s.m.hard.Commit {
 		return ErrCommitted
 	}
-	if err := s.replace(snap, entries, hard); err != nil {
+	if err := s.replace(snap, entries, hard, -1); err != nil {
 		return err
 	}
 	s.lifetime.Installs++
 	return nil
 }
 
-func (s *Store) replace(snap raftpb.Snapshot, entries []raftpb.Entry, hard raftpb.HardState) error {
+// retire is the number of old segments to remove after local publication.
+// Install passes -1 to force an independent replacement of every extent.
+func (s *Store) replace(snap raftpb.Snapshot, entries []raftpb.Entry, hard raftpb.HardState, retire int) error {
 	meta := snap.Metadata
 	fixed := raftpb.ConfState{Voters: []uint64{1, 2, 3}}
 	if !s.m.v2 || meta.Index < 3 || meta.Index > limits.MaxIndex || meta.Term == 0 || meta.Term > hard.Term ||
@@ -102,6 +113,16 @@ func (s *Store) replace(snap raftpb.Snapshot, entries []raftpb.Entry, hard raftp
 	next.hard = hard
 	var writes []segmentWrite
 	var refs []location
+	// Only Compact supplies the verified suffix of our current manifest.
+	// Keep complete extents under the same lock through publication. An
+	// Install must never infer equality from matching indexes or terms.
+	local := retire >= 0
+	if !local {
+		retire = len(s.m.segments)
+	}
+	if retire < len(s.m.segments) {
+		entries = entries[:s.m.segments[retire].first-meta.Index-1]
+	}
 	if len(entries) != 0 {
 		var err error
 		_, _, writes, refs, err = shadow.plan(entries, next.generation)
@@ -111,6 +132,17 @@ func (s *Store) replace(snap raftpb.Snapshot, entries []raftpb.Entry, hard raftp
 		for _, w := range writes {
 			next.segments = append(next.segments, w.ref)
 		}
+	}
+	if retire < len(s.m.segments) {
+		// The preceding generation remains authoritative on any failure.
+		// Rebase the derived locations without changing the prior slice.
+		first := s.m.segments[retire].first
+		shift := len(next.segments) - retire
+		for _, loc := range s.locations[first-s.m.base-1:] {
+			loc.segment += shift
+			refs = append(refs, loc)
+		}
+		next.segments = append(next.segments, s.m.segments[retire:]...)
 	}
 	if err := s.writeNew(snapshotName(next.snapshotGen), snap.Data); err != nil {
 		return s.fail(err)
@@ -127,12 +159,12 @@ func (s *Store) replace(snap raftpb.Snapshot, entries []raftpb.Entry, hard raftp
 		return s.fail(err)
 	}
 	removed := uint64(s.snapshotBytes)
-	segments := len(s.m.segments)
+	segments := retire
 	var old []string
 	if s.m.base != 0 {
 		old = append(old, snapshotName(s.m.snapshotGen))
 	}
-	for _, seg := range s.m.segments {
+	for _, seg := range s.m.segments[:retire] {
 		old = append(old, seg.name())
 		removed += uint64(seg.size)
 	}
@@ -140,6 +172,14 @@ func (s *Store) replace(snap raftpb.Snapshot, entries []raftpb.Entry, hard raftp
 	s.snapshotBytes = len(snap.Data)
 	if err := s.removeFiles(old); err != nil {
 		return s.fail(err)
+	}
+	if local {
+		for _, w := range writes {
+			s.lifetime.SuffixRewrittenBytes += uint64(len(w.data))
+		}
+		for _, seg := range next.segments[len(writes):] {
+			s.lifetime.SuffixReusedBytes += uint64(seg.size)
+		}
 	}
 	s.lifetime.SegmentsRemoved += uint64(segments)
 	s.lifetime.ReclaimedBytes += removed

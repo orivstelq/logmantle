@@ -69,6 +69,7 @@ type Diagnostics struct {
 	ReceiptEvictions, SnapshotBuildNS, TransferSent, TransferReceived, TransferFailures uint64
 	Queued, QueueBytes, QueuePeak, QueueWaitNS, Groups, GroupAppends, GroupBytes        uint64
 	SyncBuckets                                                                         [5]uint64
+	ManagedBytes, UnusedSpanBytes, StackBytes, HeapObjects, HeapReleased                uint64
 	HeapLive, HeapInUse, HeapGoal, Goroutines, SchedulerP99NS, AssistNS, TurnAgeMS      uint64
 }
 type Status struct {
@@ -108,6 +109,7 @@ type Node struct {
 	sequence, now              uint64
 	stopped                    error
 	queuedEntries, queuedBytes int
+	group                      *proposalGroup
 }
 
 func Open(dir string, opts Options) (*Node, error) {
