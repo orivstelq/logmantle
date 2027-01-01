@@ -1,0 +1,639 @@
+{
+  "identity": {
+    "run": "53187343837",
+    "attempt": "1",
+    "source": "53a197f42b082877170f3a971276641bc9d8823b",
+    "tree": "4135cfd629d7670e2924483caf6ab60d2abf8f9a",
+    "protocol": "2461cc7782cb6ee3f144c6ad015aaafd2ad0a2532e764c3c1c9401391a4f8649"
+  },
+  "status": "Evidence only",
+  "notes": "HOLD. Linux endurance and Darwin extended128-000 failed. Six unassigned macOS jobs had no raw files. All issued work remains in the records including nonzero exits. Reassemble each shard in numeric part order, check SHA-256 and decompress gzip. Read the environment JSON line, then each header line followed by exactly size bytes of trial JSON. Preserve original exits. No release credit.",
+  "shards": [
+    {
+      "job": 164704656056,
+      "name": "measure macos-15 retention",
+      "conclusion": "success",
+      "retained": true
+    },
+    {
+      "job": 164704656075,
+      "name": "measure macos-15 extended128",
+      "conclusion": "failure",
+      "retained": true
+    },
+    {
+      "job": 164704656080,
+      "name": "measure macos-15 compare-1024-1",
+      "conclusion": "success",
+      "retained": true
+    },
+    {
+      "job": 164704656096,
+      "name": "measure macos-15 compare-1024-64",
+      "conclusion": "success",
+      "retained": true
+    },
+    {
+      "job": 164704656097,
+      "name": "measure macos-15 sustain",
+      "conclusion": "success",
+      "retained": true
+    },
+    {
+      "job": 164704656101,
+      "name": "measure macos-15 compare-128-64",
+      "conclusion": "cancelled",
+      "retained": false
+    },
+    {
+      "job": 164704656106,
+      "name": "measure macos-15 arrival",
+      "conclusion": "cancelled",
+      "retained": false
+    },
+    {
+      "job": 164704656113,
+      "name": "measure ubuntu-24.04 election",
+      "conclusion": "success",
+      "retained": true
+    },
+    {
+      "job": 164704656117,
+      "name": "measure ubuntu-24.04 extended64",
+      "conclusion": "success",
+      "retained": true
+    },
+    {
+      "job": 164704656127,
+      "name": "measure ubuntu-24.04 arrival",
+      "conclusion": "success",
+      "retained": true
+    },
+    {
+      "job": 164704656130,
+      "name": "measure macos-15 compare-1024-16",
+      "conclusion": "success",
+      "retained": true
+    },
+    {
+      "job": 164704656131,
+      "name": "measure macos-15 election",
+      "conclusion": "cancelled",
+      "retained": false
+    },
+    {
+      "job": 164704656138,
+      "name": "measure macos-15 hour",
+      "conclusion": "success",
+      "retained": true
+    },
+    {
+      "job": 164704656139,
+      "name": "measure macos-15 compare-128-1",
+      "conclusion": "cancelled",
+      "retained": false
+    },
+    {
+      "job": 164704656143,
+      "name": "measure macos-15 extended64",
+      "conclusion": "success",
+      "retained": true
+    },
+    {
+      "job": 164704656152,
+      "name": "measure macos-15 compare-1024-4",
+      "conclusion": "success",
+      "retained": true
+    },
+    {
+      "job": 164704656158,
+      "name": "measure ubuntu-24.04 extended128",
+      "conclusion": "success",
+      "retained": true
+    },
+    {
+      "job": 164704656161,
+      "name": "measure ubuntu-24.04 sustain",
+      "conclusion": "success",
+      "retained": true
+    },
+    {
+      "job": 164704656163,
+      "name": "measure ubuntu-24.04 compare-1024-64",
+      "conclusion": "success",
+      "retained": true
+    },
+    {
+      "job": 164704656178,
+      "name": "measure ubuntu-24.04 hour",
+      "conclusion": "failure",
+      "retained": true
+    },
+    {
+      "job": 164704656183,
+      "name": "measure ubuntu-24.04 compare-1024-16",
+      "conclusion": "success",
+      "retained": true
+    },
+    {
+      "job": 164704656185,
+      "name": "measure ubuntu-24.04 compare-1024-4",
+      "conclusion": "success",
+      "retained": true
+    },
+    {
+      "job": 164704656188,
+      "name": "measure macos-15 compare-128-4",
+      "conclusion": "cancelled",
+      "retained": false
+    },
+    {
+      "job": 164704656190,
+      "name": "measure ubuntu-24.04 retention",
+      "conclusion": "success",
+      "retained": true
+    },
+    {
+      "job": 164704656196,
+      "name": "measure macos-15 compare-128-16",
+      "conclusion": "success",
+      "retained": true
+    },
+    {
+      "job": 164704656197,
+      "name": "measure ubuntu-24.04 compare-16384-4",
+      "conclusion": "success",
+      "retained": true
+    },
+    {
+      "job": 164704656204,
+      "name": "measure ubuntu-24.04 compare-16384-1",
+      "conclusion": "success",
+      "retained": true
+    },
+    {
+      "job": 164704656205,
+      "name": "measure ubuntu-24.04 compare-1024-1",
+      "conclusion": "success",
+      "retained": true
+    },
+    {
+      "job": 164704656208,
+      "name": "measure ubuntu-24.04 compare-16384-16",
+      "conclusion": "success",
+      "retained": true
+    },
+    {
+      "job": 164704656223,
+      "name": "measure ubuntu-24.04 compare-128-16",
+      "conclusion": "success",
+      "retained": true
+    },
+    {
+      "job": 164704656225,
+      "name": "measure ubuntu-24.04 compare-128-1",
+      "conclusion": "success",
+      "retained": true
+    },
+    {
+      "job": 164704656239,
+      "name": "measure ubuntu-24.04 compare-128-64",
+      "conclusion": "success",
+      "retained": true
+    },
+    {
+      "job": 164704656257,
+      "name": "measure ubuntu-24.04 compare-128-4",
+      "conclusion": "success",
+      "retained": true
+    },
+    {
+      "job": 164704656272,
+      "name": "measure ubuntu-24.04 compare-16384-64",
+      "conclusion": "success",
+      "retained": true
+    },
+    {
+      "job": 164704657993,
+      "name": "measure macos-15 compare-16384-4",
+      "conclusion": "cancelled",
+      "retained": false
+    },
+    {
+      "job": 164704658046,
+      "name": "measure macos-15 compare-16384-16",
+      "conclusion": "success",
+      "retained": true
+    },
+    {
+      "job": 164704658114,
+      "name": "measure macos-15 compare-16384-1",
+      "conclusion": "success",
+      "retained": true
+    },
+    {
+      "job": 164704658225,
+      "name": "measure macos-15 compare-16384-64",
+      "conclusion": "success",
+      "retained": true
+    }
+  ],
+  "parts": [
+    {
+      "sha": "94630168162831b598f1a300b8aa8cb6a4a956be",
+      "sha256": "afc0a686e20cd6a2f0429e8502b21c8c4145f6d1a642d42988b60e35ee8a5165",
+      "bytes": 4194304,
+      "system": "ubuntu-24.04",
+      "shard": "sustain",
+      "part": 0,
+      "job": 164704656161
+    },
+    {
+      "sha": "1fdc808b901e3c95abf7f6e3ac1f8a7654a65103",
+      "sha256": "ded1675fd17b2ecac487fcd22400f9f5a9510db1387ba01415041933f1f72d53",
+      "bytes": 4194304,
+      "system": "ubuntu-24.04",
+      "shard": "sustain",
+      "part": 1,
+      "job": 164704656161
+    },
+    {
+      "sha": "9ac277f6460f5acff60179c155f65ca3ce0ef70d",
+      "sha256": "f250ef7cee651c77143b5e18e108c95dbd304653db0301f08c52440af24079da",
+      "bytes": 4194304,
+      "system": "ubuntu-24.04",
+      "shard": "sustain",
+      "part": 2,
+      "job": 164704656161
+    },
+    {
+      "sha": "eed65534577f2056406134df2054556932d2a371",
+      "sha256": "f8e067482241710d2947a8f96067d1293d50cfe8d807b57a95d234ee26e742d1",
+      "bytes": 4194304,
+      "system": "ubuntu-24.04",
+      "shard": "sustain",
+      "part": 3,
+      "job": 164704656161
+    },
+    {
+      "sha": "574fe8770161541c361dd1675bc523a8341932db",
+      "sha256": "9cc16284f490ffe805d9ac47e1fab4fb03c0485d92d19cd55322d4872fffb608",
+      "bytes": 341847,
+      "system": "ubuntu-24.04",
+      "shard": "sustain",
+      "part": 4,
+      "job": 164704656161
+    },
+    {
+      "sha": "0cfb9e97c040386b115285810112b424f31b5976",
+      "sha256": "29be826f8f562675d8872aabcea760d30ceb5cf7adc2ac70efe31d32669859e7",
+      "bytes": 1328786,
+      "system": "ubuntu-24.04",
+      "shard": "arrival",
+      "part": 0,
+      "job": 164704656127
+    },
+    {
+      "sha": "39d76e8bba0284c30ee57c9c957d09e47274e662",
+      "sha256": "6e308f310e52925ae27c052c383c08d349184d8b45716ea5e3bff51e7c928e73",
+      "bytes": 3268813,
+      "system": "ubuntu-24.04",
+      "shard": "election",
+      "part": 0,
+      "job": 164704656113
+    },
+    {
+      "sha": "566ccb77a66f7cc4053f05751e7023849ed5d60f",
+      "sha256": "613c0cde4dd2881abc791182ea1186048bd6188611cb3895914b5d5552d35092",
+      "bytes": 1779709,
+      "system": "ubuntu-24.04",
+      "shard": "retention",
+      "part": 0,
+      "job": 164704656190
+    },
+    {
+      "sha": "f19568cc7d5378b8d6167189ae8650bdc5858cdd",
+      "sha256": "d14088962dac58d380ec8f1df60df18821337d4154d54586ffca7b111ad3bcc6",
+      "bytes": 1997159,
+      "system": "ubuntu-24.04",
+      "shard": "extended64",
+      "part": 0,
+      "job": 164704656117
+    },
+    {
+      "sha": "c894caeed6fff9783eaee04f82d6e2a5e338c5d0",
+      "sha256": "1596f6305cb2f849dd35bab372bd03349ca1182820aed60f30940a46efb6ca6a",
+      "bytes": 3970748,
+      "system": "ubuntu-24.04",
+      "shard": "extended128",
+      "part": 0,
+      "job": 164704656158
+    },
+    {
+      "sha": "6d7f9cbb42381a8cdb1d579393307cf74dce8f92",
+      "sha256": "2bcd496052c067edfb76be575be9321d6fc6790960f01635b244ffcb30248969",
+      "bytes": 1062198,
+      "system": "ubuntu-24.04",
+      "shard": "hour",
+      "part": 0,
+      "job": 164704656178
+    },
+    {
+      "sha": "3fa3edbe0bf343500cf52cf3d3fb741873845080",
+      "sha256": "a8969189b010a9431a03e0e530a9c1c5dc944e5c31f550f2496496f15cf0d6bd",
+      "bytes": 3037550,
+      "system": "ubuntu-24.04",
+      "shard": "compare-128-1",
+      "part": 0,
+      "job": 164704656225
+    },
+    {
+      "sha": "55d62cf8e0a50bf06d120524c9f218c0c5754847",
+      "sha256": "db60589525809d93713bd440dccd87d6742f14bd70925e9a30457c403c02cb8b",
+      "bytes": 3463344,
+      "system": "ubuntu-24.04",
+      "shard": "compare-128-4",
+      "part": 0,
+      "job": 164704656257
+    },
+    {
+      "sha": "6ad2f1c6c4efcd2191de4081e62464a446c0f2db",
+      "sha256": "07e6ee312c2a591db0b14dce0b5a1f96fde41cc8f554a8308dc34d7b73bc760e",
+      "bytes": 3471915,
+      "system": "ubuntu-24.04",
+      "shard": "compare-128-16",
+      "part": 0,
+      "job": 164704656223
+    },
+    {
+      "sha": "cd699ed6134ebfceac0a9c2cce346a2689827ea3",
+      "sha256": "e22b1540a533948d80924a66258825e6b6a1c6b8c407be59b574dd16eba60940",
+      "bytes": 3031231,
+      "system": "ubuntu-24.04",
+      "shard": "compare-128-64",
+      "part": 0,
+      "job": 164704656239
+    },
+    {
+      "sha": "479313813a596092dbb978b229ee9a7aaec1fe71",
+      "sha256": "0f0c6530d883e47968e73ba5e7ca7bc5c9a073a494e015d2547c5d4130f1b419",
+      "bytes": 3341143,
+      "system": "ubuntu-24.04",
+      "shard": "compare-1024-1",
+      "part": 0,
+      "job": 164704656205
+    },
+    {
+      "sha": "ffa05d02c1750a65fabe845326362308e653118c",
+      "sha256": "1487212b959e93032fd0b02835d0d62f2ee8d2f9db4cbcfc2f83532a6c4ff627",
+      "bytes": 3065830,
+      "system": "ubuntu-24.04",
+      "shard": "compare-1024-4",
+      "part": 0,
+      "job": 164704656185
+    },
+    {
+      "sha": "86977cbb3a2f9939e43b1c7f291780b68c649cf5",
+      "sha256": "bd20511b12204aee1e3de73e49b9d8bf7ae84cc271f93cfdf1ef3872f667c20e",
+      "bytes": 3084309,
+      "system": "ubuntu-24.04",
+      "shard": "compare-1024-16",
+      "part": 0,
+      "job": 164704656183
+    },
+    {
+      "sha": "e74a260ef6a98ee3bb0cf37a39585404873825d7",
+      "sha256": "29d375ca168ff0d272e347ce4182d119bee0e919f4bd9bd071b33ecf8183a471",
+      "bytes": 3103777,
+      "system": "ubuntu-24.04",
+      "shard": "compare-1024-64",
+      "part": 0,
+      "job": 164704656163
+    },
+    {
+      "sha": "036d2b12dc35589fca398248e8f86c72c4426b73",
+      "sha256": "37b82be4e87cd4b627e012624dd517889799fd2f7d9fdae9ac3554164a9972bd",
+      "bytes": 4194304,
+      "system": "ubuntu-24.04",
+      "shard": "compare-16384-1",
+      "part": 0,
+      "job": 164704656204
+    },
+    {
+      "sha": "d23daff92781f64b061b99b0e78b3b488b969722",
+      "sha256": "e9de877044839a57aefa56dbf061dd65c9a28c595df247cb042ab034d6e7965e",
+      "bytes": 1868666,
+      "system": "ubuntu-24.04",
+      "shard": "compare-16384-1",
+      "part": 1,
+      "job": 164704656204
+    },
+    {
+      "sha": "0a85c800052ea229509470295328082a3a1b28c1",
+      "sha256": "5ac587a95cf27a711741fa678adec1f734848cd25253a9e60b3596f6fa1da5e8",
+      "bytes": 4194304,
+      "system": "ubuntu-24.04",
+      "shard": "compare-16384-4",
+      "part": 0,
+      "job": 164704656197
+    },
+    {
+      "sha": "c620c1eea7df77cf337dc615d9d80c0a746c80f7",
+      "sha256": "0c44ef3607095274b464a1681110cf8135cba4ccd028ed04f412c810f2d8469c",
+      "bytes": 1883573,
+      "system": "ubuntu-24.04",
+      "shard": "compare-16384-4",
+      "part": 1,
+      "job": 164704656197
+    },
+    {
+      "sha": "8dda84bf92224a181537cd93244f24709af80f7d",
+      "sha256": "702b502310bb41a01c3ac9063fd54d7f312a0059dc4cf0792dd4b2bd968b2431",
+      "bytes": 4194304,
+      "system": "ubuntu-24.04",
+      "shard": "compare-16384-16",
+      "part": 0,
+      "job": 164704656208
+    },
+    {
+      "sha": "c26b95086ec827ae97a35d479a2aaf35a1d5f140",
+      "sha256": "50eb42a00e8ca8c20a3ca56a31b805b2b2c34848ec8741cf481ca173e789a8bc",
+      "bytes": 2069636,
+      "system": "ubuntu-24.04",
+      "shard": "compare-16384-16",
+      "part": 1,
+      "job": 164704656208
+    },
+    {
+      "sha": "d8049bfde5c46cefc835f48ba3d917a479a34a52",
+      "sha256": "0b3a44603550b0bb499db465ffa58f9146079c434a8b3503bc5ed9b87cd6232e",
+      "bytes": 4194304,
+      "system": "ubuntu-24.04",
+      "shard": "compare-16384-64",
+      "part": 0,
+      "job": 164704656272
+    },
+    {
+      "sha": "d5b1fd593c3bb674cb526d19dbe20c2acfde0b8f",
+      "sha256": "3a5fae420de439241853b5a45fb936103626532a445b965e280e2728d26a47de",
+      "bytes": 2201704,
+      "system": "ubuntu-24.04",
+      "shard": "compare-16384-64",
+      "part": 1,
+      "job": 164704656272
+    },
+    {
+      "sha": "091ab5398e2ed4457cef1858569aac726f45b968",
+      "sha256": "4455f37f725637d226a4ab12805253eadbaf6bc36c47f0edc5071dbc2b3118ab",
+      "bytes": 4194304,
+      "system": "macos-15",
+      "shard": "sustain",
+      "part": 0,
+      "job": 164704656097
+    },
+    {
+      "sha": "b359d5975de4c96b10d48e29e0aaa46577052b78",
+      "sha256": "7cb7a1d397b381a9f1a7e8b25800a797689ff7123ee4351f550ef817c3a381a5",
+      "bytes": 439087,
+      "system": "macos-15",
+      "shard": "sustain",
+      "part": 1,
+      "job": 164704656097
+    },
+    {
+      "sha": "a229817106842377686349105873acc3fb9c1d52",
+      "sha256": "2a52faa8cce452c6fc27cd343c491937a755deed06f3263e2f6330d38736ba92",
+      "bytes": 1667499,
+      "system": "macos-15",
+      "shard": "retention",
+      "part": 0,
+      "job": 164704656056
+    },
+    {
+      "sha": "1ae35f2b747ba7702435c97a1717bb70f9560cf5",
+      "sha256": "af9b573bf616815f3c9b3e5b7cf2dbc187be0efbeec5ed567285e098450e86ea",
+      "bytes": 1928016,
+      "system": "macos-15",
+      "shard": "extended64",
+      "part": 0,
+      "job": 164704656143
+    },
+    {
+      "sha": "8dc0ee68fb6ba0fb1653bebd38e76899f821315e",
+      "sha256": "a958d684bcb0bf7a10c932f32e9c9a5f725359309d059d021df2f405e7800900",
+      "bytes": 3387692,
+      "system": "macos-15",
+      "shard": "extended128",
+      "part": 0,
+      "job": 164704656075
+    },
+    {
+      "sha": "f8b181e5df377e05adb1a0e9c77ee9d22c8c58f5",
+      "sha256": "a2ed470c337e9b7724c441fd7703e289c28efcc98af614a5f670c56a2b70ed95",
+      "bytes": 1510126,
+      "system": "macos-15",
+      "shard": "hour",
+      "part": 0,
+      "job": 164704656138
+    },
+    {
+      "sha": "a577467f54ed2812120414bde00feaf8708211d3",
+      "sha256": "fa20e7d722ec0b541dfd8ac0e073c373fa8a17cea83734ac976c0092325bbedc",
+      "bytes": 2710093,
+      "system": "macos-15",
+      "shard": "compare-128-16",
+      "part": 0,
+      "job": 164704656196
+    },
+    {
+      "sha": "b5f2d57fdededc45e280d372e21d8df90e61426e",
+      "sha256": "8d9026160478b3d688bd7a214db7c8d1d0e2e58eae363efee905ceb4708c8141",
+      "bytes": 2920614,
+      "system": "macos-15",
+      "shard": "compare-1024-1",
+      "part": 0,
+      "job": 164704656080
+    },
+    {
+      "sha": "3fa10bf055635621aaf492dbf5624644d092a7ad",
+      "sha256": "242151f0dd98c2849c92ed3fa87fe733d9a547979fa954df45bd34070308b71a",
+      "bytes": 2898966,
+      "system": "macos-15",
+      "shard": "compare-1024-4",
+      "part": 0,
+      "job": 164704656152
+    },
+    {
+      "sha": "79fa91b423141493e17bb9569732a7f36060784b",
+      "sha256": "cf20e5eb0dd84e4eca747ec83fbe08b3afc8fc5a68931a490cd45a312fecab6c",
+      "bytes": 2750277,
+      "system": "macos-15",
+      "shard": "compare-1024-16",
+      "part": 0,
+      "job": 164704656130
+    },
+    {
+      "sha": "f824b49d4eea0aa74f1ce45ab70939d3b8bca290",
+      "sha256": "cdc321fe1ba9d8c343242ee4b091758f33bd7bce4ce7ba6111940712e5a4a398",
+      "bytes": 2674598,
+      "system": "macos-15",
+      "shard": "compare-1024-64",
+      "part": 0,
+      "job": 164704656096
+    },
+    {
+      "sha": "af7242eb7eb40de01393a49a1fa5b4ef0954380a",
+      "sha256": "fcc592e527e899a3d1f64cf650c872e683e2b3e08ca7a47389136009a41abae4",
+      "bytes": 4194304,
+      "system": "macos-15",
+      "shard": "compare-16384-1",
+      "part": 0,
+      "job": 164704658114
+    },
+    {
+      "sha": "50a69e20ea35a8cb557b3c4dbbdb3248f8465969",
+      "sha256": "7e797ce6bab8ee59b12bbe04eb8b83715312e26b820b379cca8ad2fbeb5c54ab",
+      "bytes": 2196989,
+      "system": "macos-15",
+      "shard": "compare-16384-1",
+      "part": 1,
+      "job": 164704658114
+    },
+    {
+      "sha": "592e4e550540ad613a1e10b142e0f01ad769848b",
+      "sha256": "2aeca12e73eaad96a1d0bc345f89f79efec5b21c80b33bef8fb41fb1374c694a",
+      "bytes": 4194304,
+      "system": "macos-15",
+      "shard": "compare-16384-16",
+      "part": 0,
+      "job": 164704658046
+    },
+    {
+      "sha": "ea7b234f2e3c87789546aa8a3a18b7fb5263e328",
+      "sha256": "32c299d5e2ee94d5691137b5cf6534d25ebda5f23fcebb76b92d8cd05c2737a4",
+      "bytes": 1912744,
+      "system": "macos-15",
+      "shard": "compare-16384-16",
+      "part": 1,
+      "job": 164704658046
+    },
+    {
+      "sha": "057105a067def69352de011d26af9965e9233072",
+      "sha256": "a66967dbef8985dc62c5c76e3b86bd2c0f6403d714e3c75d72bf3c7b62bfce73",
+      "bytes": 4194304,
+      "system": "macos-15",
+      "shard": "compare-16384-64",
+      "part": 0,
+      "job": 164704658225
+    },
+    {
+      "sha": "ea1aee610a9cad882d2c3009193ccf03b2c1d7aa",
+      "sha256": "d974ab50a2dd79442eda27e8b8105e052b7b1a4b9d43facdac4e4fe7cc750850",
+      "bytes": 2055194,
+      "system": "macos-15",
+      "shard": "compare-16384-64",
+      "part": 1,
+      "job": 164704658225
+    }
+  ]
+}
