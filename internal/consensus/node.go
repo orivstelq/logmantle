@@ -67,10 +67,13 @@ type FollowerProgress struct {
 // Diagnostics contains bounded process-local observations only. It never
 // participates in elections, application decisions or durable recovery.
 type Diagnostics struct {
+	LagWaits, LagExpirations uint64
+
 	TickMS, TickDelayNS uint64
 	PeerRTT             [5]uint64
 	Phases              ElectionPhases
 
+	storage.Ownership
 	storage.Lifecycle
 	StagingBytes                                                                        uint64
 	ReceiptEvictions, SnapshotBuildNS, TransferSent, TransferReceived, TransferFailures uint64
@@ -304,7 +307,7 @@ func (n *Node) Status() Status {
 	usage := n.disk.Usage()
 	first, _ := n.disk.FirstIndex()
 	replicationFirst, _ := n.view.FirstIndex()
-	status := Status{Publication: n.publication, ReplicationFirst: replicationFirst, Diagnostics: Diagnostics{Phases: n.phases, Lifecycle: usage.Lifecycle, ReceiptEvictions: n.stream.evictions, SnapshotBuildNS: n.buildNS}, Written: usage.Written, SnapshotBytes: usage.SnapshotBytes, SnapshotIndex: first - 1, FirstReadableOffset: n.stream.first(), RetainedBytes: uint64(n.stream.bytes),
+	status := Status{Publication: n.publication, ReplicationFirst: replicationFirst, Diagnostics: Diagnostics{Phases: n.phases, Ownership: usage.Ownership, Lifecycle: usage.Lifecycle, ReceiptEvictions: n.stream.evictions, SnapshotBuildNS: n.buildNS}, Written: usage.Written, SnapshotBytes: usage.SnapshotBytes, SnapshotIndex: first - 1, FirstReadableOffset: n.stream.first(), RetainedBytes: uint64(n.stream.bytes),
 		MutationCapacity: n.stream.canAppend(MaxStreamPayload) && n.hasMutationCapacity(limits.PayloadBytes+32), ID: basic.ID, Term: basic.Term, Leader: basic.Lead, IsLeader: basic.RaftState == raft.StateLeader && n.stopped == nil,
 		Last: last, StorageBytes: usage.Bytes, StorageSegments: usage.Segments, Commit: hard.Commit, Applied: n.applied, Events: n.stream.high(),
 		Pending: len(n.operations), Stopped: n.stopped != nil,

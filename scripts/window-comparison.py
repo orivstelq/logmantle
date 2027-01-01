@@ -52,6 +52,8 @@ def measure(root, window, packed, repeat):
         for a, b in zip(t["Before"]["Status"], t["After"]["Status"]):
             rows.append(dict(voter=b["ID"], publication=b.get("Publication"),
                              delta={k: b["Written"][k]-v for k, v in a["Written"].items()},
+                             waits=b["Diagnostics"]["LagWaits"]-a["Diagnostics"]["LagWaits"],
+                             expired=b["Diagnostics"]["LagExpirations"]-a["Diagnostics"]["LagExpirations"],
                              staged=b["Diagnostics"].get("StagingBytes", 0)-a["Diagnostics"].get("StagingBytes", 0),
                              local=b["Diagnostics"]["Compactions"]-a["Diagnostics"]["Compactions"],
                              installs=b["Diagnostics"]["Installs"]-a["Diagnostics"]["Installs"]))

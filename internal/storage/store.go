@@ -511,7 +511,14 @@ type Lifecycle struct {
 	// local compactions. Reused bytes must not enter the write numerator.
 	SuffixReusedBytes, SuffixRewrittenBytes uint64
 }
+// Ownership separates active ranges from old parts held by live readers.
+// Readers can share files. Count a pinned part exactly once.
+type Ownership struct {
+	Parts, Readers, PinnedBytes, RetiredBytes, CacheBytes uint64
+}
+
 type Usage struct {
+	Ownership       Ownership
 	Lifecycle       Lifecycle
 	Written         WriteStats
 	SnapshotBytes   int
@@ -523,6 +530,13 @@ func (s *Store) Usage() Usage {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	u := Usage{Lifecycle: s.lifetime, Written: s.written, SnapshotBytes: s.snapshotBytes, Segments: len(s.m.segments), Entries: s.m.last() - s.m.base}
+	u.Ownership = Ownership{Parts: uint64(len(s.parts)), Readers: uint64(s.readers), CacheBytes: uint64(cap(s.cache))}
+	for part := range s.pins {
+		u.Ownership.PinnedBytes += uint64(part.size)
+		if s.retired[part] {
+			u.Ownership.RetiredBytes += uint64(part.size)
+		}
+	}
 	for _, segment := range s.m.segments {
 		u.Bytes += segment.size
 	}

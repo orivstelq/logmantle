@@ -11,14 +11,19 @@ import (
 // matched voter one bounded catch-up interval. Peer traffic, ticks,
 // cancellation and the completion of admitted requests continue.
 // Never renew from a timeout, a retry, or lag alone.
+const lagGrace = 750 * time.Millisecond
+
 type lagPacer struct {
+	starts, expired uint64
+	timedOut        bool
+
 	term     uint64
 	deadline time.Time
 }
 
 func (p *lagPacer) wait(now time.Time, s *consensus.Status) time.Duration {
 	if s == nil || !s.IsLeader || s.Term != p.term {
-		*p = lagPacer{}
+		*p = lagPacer{starts: p.starts, expired: p.expired}
 		if s == nil || !s.IsLeader {
 			return 0
 		}
@@ -32,11 +37,17 @@ func (p *lagPacer) wait(now time.Time, s *consensus.Status) time.Duration {
 	}
 	if lag <= 64 {
 		p.deadline = time.Time{}
+		p.timedOut = false
 	} else if lag >= 128 && p.deadline.IsZero() {
-		p.deadline = now.Add(200 * time.Millisecond)
+		p.deadline = now.Add(lagGrace)
+		p.starts++
 	}
 	if p.deadline.IsZero() {
 		return 0
+	}
+	if !now.Before(p.deadline) && !p.timedOut {
+		p.expired++
+		p.timedOut = true
 	}
 	return max(0, p.deadline.Sub(now))
 }

@@ -84,6 +84,8 @@ type accepted struct {
 }
 
 type Host struct {
+	pacing lagPacer
+
 	tickMS, tickDelayNS uint64
 	extended            bool
 
@@ -191,7 +193,6 @@ func (h *Host) run(ctx context.Context, n *consensus.Node, interval time.Duratio
 	clients := make(map[uint64]context.Context)
 	var peerStates [4]int32
 	var lastLog [4]uint64
-	var pacing lagPacer
 	wake := time.NewTimer(time.Hour)
 	wake.Stop()
 	defer wake.Stop()
@@ -212,7 +213,7 @@ func (h *Host) run(ctx context.Context, n *consensus.Node, interval time.Duratio
 		requests := h.inbox
 		var resume <-chan time.Time
 		if h.extended {
-			if delay := pacing.wait(time.Now(), h.view.Load()); delay > 0 {
+			if delay := h.pacing.wait(time.Now(), h.view.Load()); delay > 0 {
 				requests = nil
 				wake.Reset(delay)
 				resume = wake.C
@@ -371,6 +372,7 @@ func (h *Host) admit(n *consensus.Node, req request, start time.Time, clients ma
 
 func (h *Host) publish(n *consensus.Node) {
 	v := n.Status()
+	v.Diagnostics.LagWaits, v.Diagnostics.LagExpirations = h.pacing.starts, h.pacing.expired
 	v.Diagnostics.TickMS, v.Diagnostics.TickDelayNS = h.tickMS, h.tickDelayNS
 	h.lastTurn.Store(time.Now().UnixNano())
 	if prev := h.view.Load(); prev != nil {

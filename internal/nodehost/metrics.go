@@ -193,6 +193,9 @@ func (m *nodeMetrics) attachLifecycle(h *Host) {
 		{"storage_suffix_reused_bytes_total", "WAL extent bytes carried forward by local compaction without a write.", func(d consensus.Diagnostics) uint64 { return d.SuffixReusedBytes }},
 		{"storage_suffix_rewritten_bytes_total", "WAL bytes rewritten by completed local compactions, included in WAL writes.", func(d consensus.Diagnostics) uint64 { return d.SuffixRewrittenBytes }},
 		{"storage_compactions_total", "Completed local image compactions.", func(d consensus.Diagnostics) uint64 { return d.Compactions }},
+		{"storage_unlinked_allocation_bytes_total", "Allocation observed before successful unlink and directory sync. Excludes unknown allocations.", func(d consensus.Diagnostics) uint64 { return d.UnlinkedAllocatedBytes }},
+		{"storage_unmeasured_unlinks_total", "Unlinks without an allocation observation.", func(d consensus.Diagnostics) uint64 { return d.UnmeasuredUnlinks }},
+		{"storage_staging_bytes_total", "Writes to anonymous receive files, included in snapshot writes.", func(d consensus.Diagnostics) uint64 { return d.StagingBytes }},
 		{"storage_reclaimed_bytes_total", "Logical obsolete snapshot and WAL bytes removed after publication.", func(d consensus.Diagnostics) uint64 { return d.ReclaimedBytes }},
 		{"storage_removed_segments_total", "Obsolete WAL segments removed after publication.", func(d consensus.Diagnostics) uint64 { return d.SegmentsRemoved }},
 		{"storage_snapshot_installs_total", "Published remote images.", func(d consensus.Diagnostics) uint64 { return d.Installs }},
@@ -215,6 +218,11 @@ func (m *nodeMetrics) attachLifecycle(h *Host) {
 			}
 			return s.Events + 1 - s.FirstReadableOffset
 		}},
+		{"storage_snapshot_parts", "Parts in the active packed descriptor.", func(s consensus.Status) uint64 { return s.Diagnostics.Parts }},
+		{"storage_snapshot_readers", "Open snapshot readers.", func(s consensus.Status) uint64 { return s.Diagnostics.Readers }},
+		{"storage_snapshot_pinned_bytes", "Distinct bytes pinned by all readers, including active parts.", func(s consensus.Status) uint64 { return s.Diagnostics.PinnedBytes }},
+		{"storage_snapshot_retired_bytes", "Pinned bytes no longer in the active descriptor.", func(s consensus.Status) uint64 { return s.Diagnostics.RetiredBytes }},
+		{"storage_snapshot_cache_bytes", "Capacity of the owner range cache.", func(s consensus.Status) uint64 { return s.Diagnostics.CacheBytes }},
 		{"event_segments", "Independent event files. Always zero for the WAL and image architecture.", func(s consensus.Status) uint64 { return 0 }},
 		{"raft_apply_lag_entries", "Durable commit minus local application.", func(s consensus.Status) uint64 { return s.Commit - s.Applied }},
 		{"storage_snapshot_installing", "Inbound snapshot in progress.", func(s consensus.Status) uint64 {

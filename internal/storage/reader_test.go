@@ -50,6 +50,10 @@ func TestTransferPinOwnsPublishedParts(t *testing.T) {
 		}
 	}
 	checkCount(5)
+	ownership := s.Usage().Ownership
+	if ownership.Readers != 3 || ownership.PinnedBytes != uint64(len(image.Data)) || ownership.RetiredBytes != 32 || ownership.Parts != 3 {
+		t.Fatal("unexpected shared ownership", ownership)
+	}
 	before := s.Usage().Lifecycle.ReclaimedBytes
 	for i, r := range active {
 		tail, err := io.ReadAll(r)
@@ -73,6 +77,9 @@ func TestTransferPinOwnsPublishedParts(t *testing.T) {
 		}
 	}
 	checkCount(3)
+	if end := s.Usage().Ownership; end.Readers != 0 || end.PinnedBytes != 0 || end.RetiredBytes != 0 {
+		t.Fatal("stale ownership", end)
+	}
 	if s.Usage().Lifecycle.ReclaimedBytes-before != 32 {
 		t.Fatal("retirement charged before final release or counted twice")
 	}
