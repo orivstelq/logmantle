@@ -73,3 +73,39 @@ to owned bytes in the Ready handler after persistence. Fetch, backup
 and compaction copy from the pinned current generation. A range failure
 stops the voter. The portable image still allocates during capture and
 transfer. These measurements predate the range cache.
+
+## Streaming publication and transfer
+
+At 7e5a0c4 the owner emitted the existing LMS2 bytes one range at a
+time. A lagging voter installed five snapshots and compacted locally
+only six times. At b382508 a follower's match index was 153 entries
+behind at publication. That observation did not coincide with a send.
+The previous 2 MiB suffix fit fewer than 128 entries at 16 KiB. For
+packed storage with a trigger of at least 512, retain at most half a
+trigger, 256 entries and 4 MiB including spare payload capacity. Never
+wait for a lagging follower to release a log prefix.
+
+[The hosted comparison at bc1dbd7](https://github.com/orivstelq/logmantle/actions/runs/53111558094/job/164466444883)
+observed the following three pairs on one Linux VM. Each side ran
+5,120 appends of 16 KiB at 32 MiB retention. The inline controls missed
+the targets. These are pre-transfer diagnostics.
+
+| Pair | Inline MiB | Packed MiB | Inline max writes | Packed max writes |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 762.55 | 221.94 | 5.174 | 2.255 |
+| 2 | 756.05 | 229.67 | 5.192 | 2.266 |
+| 3 | 771.63 | 223.79 | 5.190 | 2.268 |
+
+The next change pins parts only when a transfer worker opens the exact
+published index and term. A stale queue entry cannot open a new cut.
+Pin at most three readers and 48 MiB of distinct parts. Each reader
+owns at most one part buffer. Send 128 KiB messages under the existing
+deadline. Only the final release can retire an unreferenced part. The
+directory scan includes interrupted generations and pinned parts.
+Missing or corrupt storage stops the affected voter.
+
+The receiving side still reconstructs an LMS2 image in this revision.
+The portable contract and 32 MiB application ceiling are unchanged.
+An LMM3 offline backup uses the same verified committed application
+image as LMM2. Restore writes fresh inline directories. Never switch
+the packed option on an existing voter.

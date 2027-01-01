@@ -1,6 +1,7 @@
 package peer
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/x509"
@@ -12,6 +13,7 @@ import (
 	"github.com/orivstelq/logmantle/internal/limits"
 	"github.com/orivstelq/logmantle/internal/rpcbound"
 	"github.com/orivstelq/logmantle/internal/secure"
+	"github.com/orivstelq/logmantle/internal/storage"
 	"github.com/orivstelq/logmantle/internal/wire"
 	"go.etcd.io/raft/v3/raftpb"
 	"google.golang.org/grpc/codes"
@@ -28,6 +30,7 @@ type Installation struct {
 }
 type snapshotAttempt struct {
 	message raftpb.Message
+	open    func() (*storage.SnapshotReader, error)
 	id      uint64
 }
 
@@ -52,13 +55,13 @@ func (t *Transport) transfer(ctx context.Context, r *route) {
 		case attempt := <-r.snapshots:
 			m := attempt.message
 			call, cancel := context.WithTimeout(ctx, snapshotTimeout)
-			err := sendSnapshot(call, client, t.identity.ClusterID, m)
+			size, err := attempt.send(call, client, t.identity.ClusterID)
 			cancel()
 			if err != nil {
 				t.drop(r)
 				t.failedTransfers.Add(1)
 			} else {
-				t.sent.Add(uint64(len(m.Snapshot.Data)))
+				t.sent.Add(uint64(size))
 			}
 			select {
 			case <-ctx.Done():
@@ -69,19 +72,41 @@ func (t *Transport) transfer(ctx context.Context, r *route) {
 	}
 }
 
+func (a snapshotAttempt) send(ctx context.Context, client wire.PeerClient, cluster string) (int, error) {
+	if a.open == nil {
+		return len(a.message.Snapshot.Data), sendSnapshot(ctx, client, cluster, a.message)
+	}
+	r, err := a.open()
+	if err != nil {
+		return 0, err
+	}
+	err = sendChunks(ctx, client, cluster, a.message, r, r.Size(), r.Digest())
+	return r.Size(), errors.Join(err, r.Close())
+}
+
 func sendSnapshot(ctx context.Context, client wire.PeerClient, cluster string, m raftpb.Message) error {
+	data := m.Snapshot.Data
+	return sendChunks(ctx, client, cluster, m, bytes.NewReader(data), len(data), sha256.Sum256(data))
+}
+
+func sendChunks(ctx context.Context, client wire.PeerClient, cluster string, m raftpb.Message, r io.Reader, total int, sum [32]byte) error {
 	out, err := client.Install(ctx)
 	if err != nil {
 		return err
 	}
 	snap := m.Snapshot
-	sum := sha256.Sum256(snap.Data)
-	for off := 0; off < len(snap.Data); off += chunkBytes {
-		c := &wire.SnapshotChunk{Offset: uint64(off), Data: snap.Data[off:min(off+chunkBytes, len(snap.Data))]}
+	for off := 0; off < total; off += chunkBytes {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		c := &wire.SnapshotChunk{Offset: uint64(off), Data: make([]byte, min(chunkBytes, total-off))}
+		if _, err := io.ReadFull(r, c.Data); err != nil {
+			return err
+		}
 		if off == 0 {
 			c.ClusterId, c.SenderId, c.DestinationId = cluster, m.From, m.To
 			c.Index, c.Term, c.LeaderTerm = snap.Metadata.Index, snap.Metadata.Term, m.Term
-			c.Total, c.Digest = uint64(len(snap.Data)), sum[:]
+			c.Total, c.Digest = uint64(total), sum[:]
 		}
 		if err := out.Send(c); err != nil {
 			return err

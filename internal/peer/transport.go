@@ -18,6 +18,7 @@ import (
 	"github.com/orivstelq/logmantle/internal/limits"
 	"github.com/orivstelq/logmantle/internal/rpcbound"
 	"github.com/orivstelq/logmantle/internal/secure"
+	"github.com/orivstelq/logmantle/internal/storage"
 	"github.com/orivstelq/logmantle/internal/wire"
 	"go.etcd.io/raft/v3/raftpb"
 	"google.golang.org/grpc"
@@ -127,7 +128,7 @@ func (t *Transport) Start(ctx context.Context) {
 }
 
 func (t *Transport) Send(packet consensus.Packet) error {
-	return t.send(packet, 0)
+	return t.send(packet, 0, nil)
 }
 
 // SendSnapshot keeps a local attempt identity through the async RPC.
@@ -136,10 +137,17 @@ func (t *Transport) SendSnapshot(packet consensus.Packet, attempt uint64) error 
 	if attempt == 0 || packet.Message.Type != raftpb.MsgSnap {
 		return errors.New("invalid snapshot attempt")
 	}
-	return t.send(packet, attempt)
+	return t.send(packet, attempt, nil)
 }
 
-func (t *Transport) send(packet consensus.Packet, attempt uint64) error {
+func (t *Transport) StreamSnapshot(packet consensus.Packet, attempt uint64, open func() (*storage.SnapshotReader, error)) error {
+	if attempt == 0 || packet.Message.Type != raftpb.MsgSnap || open == nil {
+		return errors.New("invalid streamed attempt")
+	}
+	return t.send(packet, attempt, open)
+}
+
+func (t *Transport) send(packet consensus.Packet, attempt uint64, open func() (*storage.SnapshotReader, error)) error {
 	if trace.IsEnabled() {
 		defer trace.StartRegion(context.Background(), "enqueue").End()
 	}
@@ -150,11 +158,11 @@ func (t *Transport) send(packet consensus.Packet, attempt uint64) error {
 	}
 	frame := t.routes[m.To]
 	if m.Type == raftpb.MsgSnap {
-		if m.Snapshot == nil || len(m.Snapshot.Data) == 0 || len(m.Snapshot.Data) > limits.SnapshotBytes || t.stopped.Load() {
+		if m.Snapshot == nil || (len(m.Snapshot.Data) == 0) != (open != nil) || len(m.Snapshot.Data) > limits.SnapshotBytes || t.stopped.Load() {
 			return consensus.ErrDelivery
 		}
 		select {
-		case frame.snapshots <- snapshotAttempt{message: m, id: attempt}:
+		case frame.snapshots <- snapshotAttempt{message: m, id: attempt, open: open}:
 			return nil
 		default:
 			t.drop(frame)

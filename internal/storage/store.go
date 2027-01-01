@@ -46,6 +46,9 @@ type location struct {
 // Store serializes mutation, and permits concurrent readers. One Store may
 // own a directory at a time. A failed store must be reopened before reuse.
 type Store struct {
+	pins          map[partRef]int
+	retired       map[partRef]bool
+	readers       int
 	parts         []partRef
 	cached        partRef
 	cache         []byte
@@ -189,13 +192,14 @@ func (s *Store) loadManifest() (manifest, []fs.DirEntry, error) {
 	if err != nil {
 		return manifest{}, nil, fmt.Errorf("open storage directory: %w", err)
 	}
-	// At most two generations can coexist after an interrupted publication.
-	files, readErr := f.ReadDir(2*(limits.Segments+maxParts) + 5)
+	// Include the old and staged generations plus bounded reader pins.
+	const maxFiles = 2*limits.Segments + (2+maxReaders)*maxParts + 5
+	files, readErr := f.ReadDir(maxFiles)
 	err = errors.Join(f.Close(), readErrExceptEOF(readErr))
 	if err != nil {
 		return manifest{}, nil, fmt.Errorf("read storage directory: %w", err)
 	}
-	if len(files) == 2*(limits.Segments+maxParts)+5 {
+	if len(files) == maxFiles {
 		return manifest{}, nil, fmt.Errorf("%w: directory entry count", ErrLimit)
 	}
 	if files == nil {

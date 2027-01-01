@@ -338,7 +338,11 @@ func (n *Node) health() error {
 	if n.stopped != nil {
 		return n.stopped
 	}
-
+	if n.options.Packed {
+		if err := n.disk.Failure(); err != nil {
+			return n.stop(err)
+		}
+	}
 	return nil
 }
 

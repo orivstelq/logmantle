@@ -96,7 +96,7 @@ func (n *Node) handleReady(batch raft.Ready) error {
 			if message.Snapshot == nil || !n.options.V2 || !voter(message.To) {
 				return ErrSnapshot
 			}
-			if n.options.Packed {
+			if _, streamed := n.options.Transport.(streamTransport); n.options.Packed && !streamed {
 				// Resolve metadata outside RawNode, after dependent persistence.
 				// Hand the transport owned portable bytes, never local paths.
 				snap, err := n.disk.Snapshot()

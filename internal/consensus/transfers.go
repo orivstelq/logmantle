@@ -3,6 +3,7 @@ package consensus
 import (
 	"errors"
 
+	"github.com/orivstelq/logmantle/internal/storage"
 	"go.etcd.io/raft/v3"
 	"go.etcd.io/raft/v3/raftpb"
 )
@@ -59,6 +60,13 @@ func (s *transferState) finish(term, index, attempt uint64) bool {
 	return true
 }
 
+// Open only when a worker dequeues the packet. A dropped or superseded
+// queue entry owns no resources. An older generation may no longer exist.
+type streamTransport interface {
+	snapshotTransport
+	StreamSnapshot(Packet, uint64, func() (*storage.SnapshotReader, error)) error
+}
+
 type snapshotTransport interface {
 	SendSnapshot(Packet, uint64) error
 }
@@ -81,7 +89,15 @@ func (n *Node) dispatch(packet Packet) error {
 	if err != nil {
 		return err
 	}
-	if err := t.SendSnapshot(packet, attempt); err != nil {
+	if stream, ok := t.(streamTransport); ok && n.options.Packed {
+		meta := m.Snapshot.Metadata
+		err = stream.StreamSnapshot(packet, attempt, func() (*storage.SnapshotReader, error) {
+			return n.disk.PinSnapshot(meta.Index, meta.Term)
+		})
+	} else {
+		err = t.SendSnapshot(packet, attempt)
+	}
+	if err != nil {
 		state.finish(m.Term, m.Snapshot.Metadata.Index, attempt)
 		return err
 	}

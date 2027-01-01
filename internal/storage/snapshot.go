@@ -214,7 +214,12 @@ func (s *Store) replace(snap raftpb.Snapshot, entries []raftpb.Entry, hard raftp
 				live[r] = true
 			}
 			for _, r := range s.parts {
-				if !live[r] {
+				if !live[r] && s.pins[r] > 0 {
+					if s.retired == nil {
+						s.retired = make(map[partRef]bool)
+					}
+					s.retired[r] = true
+				} else if !live[r] {
 					old = append(old, r.name())
 					removed += uint64(r.size)
 				}
