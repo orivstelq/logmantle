@@ -56,3 +56,15 @@ maximum is the slowest observed call in that group. Use the ROW6 records
 and original payloads for individual trials. Do not join positions into
 a longer timeline. Incomplete cells have no aggregate. This adds reporting
 to the verifier without changing trial boundaries or thresholds.
+
+## Checkpoint after the fourth inventory
+
+The fourth source, CI, evidence commit and independent replay IDs are
+in docs/benchmarks/v2/cycle-6-index.json. Run 53269228045, job
+164965729849, independently retrieved the four inventories including
+all incomplete records. Focused retrieval 53269426199 and PR checks
+53269431778 tested 732f56b. Use the next full push's own ENV6 identity
+as the candidate. Verify both native replays, evidence staging,
+disposition, independent durable readback, the five PR checks and
+tree equivalence. Do not carry over a pass from 732f56b or any
+historical scored tree. Keep PR 3 draft on any incomplete result.
