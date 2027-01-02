@@ -16,7 +16,12 @@ import (
 
 func startPacked(t *testing.T, dir string, fs storage.FS) (*storage.Store, storage.Options, raftpb.Snapshot, []storage.SnapshotPart) {
 	t.Helper()
-	opts := storage.Options{FS: fs, V2: true, Packed: true, Identity: config.Config{ClusterID: "test", NodeID: 1}}
+	return startPackedMode(t, dir, fs, false)
+}
+
+func startPackedMode(t *testing.T, dir string, fs storage.FS, extended bool) (*storage.Store, storage.Options, raftpb.Snapshot, []storage.SnapshotPart) {
+	t.Helper()
+	opts := storage.Options{FS: fs, V2: true, Packed: true, Extended: extended, Identity: config.Config{ClusterID: "test", NodeID: 1}}
 	s, err := storage.Open(dir, opts)
 	if err != nil {
 		t.Fatal(err)
@@ -246,11 +251,12 @@ func TestPortableSeal(t *testing.T) {
 }
 
 func TestPackedPublicationInterruptions(t *testing.T) {
-	t.Run("parts", func(t *testing.T) { checkPublicationInterruptions(t, false) })
-	t.Run("portable", func(t *testing.T) { checkPublicationInterruptions(t, true) })
+	t.Run("parts", func(t *testing.T) { checkPublicationInterruptions(t, false, false) })
+	t.Run("portable", func(t *testing.T) { checkPublicationInterruptions(t, true, false) })
+	t.Run("extended", func(t *testing.T) { checkPublicationInterruptions(t, true, true) })
 }
 
-func checkPublicationInterruptions(t *testing.T, portable bool) {
+func checkPublicationInterruptions(t *testing.T, portable, extended bool) {
 	for _, fault := range []faultfs.Fault{
 		{Operation: faultfs.Create, Prefix: "snap-part-"},
 		{Operation: faultfs.Write, Prefix: "snap-part-", Partial: 1},
@@ -267,7 +273,7 @@ func checkPublicationInterruptions(t *testing.T, portable bool) {
 	} {
 		for _, power := range []bool{false, true} {
 			fs := faultfs.New()
-			s, opts, next, parts := startPacked(t, "/node", fs)
+			s, opts, next, parts := startPackedMode(t, "/node", fs, extended)
 			old, err := s.Snapshot()
 			if err != nil {
 				t.Fatal(err)
@@ -379,6 +385,80 @@ func TestPackedStreamCannotPublishPartialImage(t *testing.T) {
 		got, err := disk.Snapshot()
 		if err != nil || got.Metadata.Index != 3 || !bytes.Equal(old.Data, got.Data) {
 			t.Fatal("partial image published", err)
+		}
+	}
+}
+
+type partHandles struct {
+	*faultfs.FS
+	live, peak int
+}
+
+type partHandle struct {
+	storage.File
+	owner *partHandles
+}
+
+func (h *partHandle) Close() error {
+	h.owner.live--
+	return h.File.Close()
+}
+
+func (fs *partHandles) OpenFile(name string, flags int, mode os.FileMode) (storage.File, error) {
+	f, err := fs.FS.OpenFile(name, flags, mode)
+	match, _ := filepath.Match("snap-part-*.lm", filepath.Base(name))
+	if err != nil || !match || flags&os.O_EXCL == 0 {
+		return f, err
+	}
+	fs.live++
+	fs.peak = max(fs.peak, fs.live)
+	return &partHandle{f, fs}, nil
+}
+
+func TestPortableSealEveryPart(t *testing.T) {
+	// One full group followed by a short group including the trailer.
+	for _, op := range []faultfs.Operation{faultfs.FileSync, faultfs.Write} {
+		for skip := -1; skip < 7; skip++ {
+			fs := &partHandles{FS: faultfs.New()}
+			s, opts, next, _ := startPackedMode(t, "/node", fs, true)
+			old, err := s.Snapshot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if skip >= 0 {
+				fs.Arm(faultfs.Fault{Operation: op, Prefix: "snap-part-", Skip: skip, Partial: 1})
+			}
+			err = s.CompactPortable(next.Metadata, func(_ storage.RangeReader, emit, finish func(uint64, []byte) error) error {
+				for i := range 6 {
+					if err := emit(uint64(i), next.Data[i*1024:(i+1)*1024]); err != nil {
+						return err
+					}
+				}
+				return finish(6, next.Data[6*1024:])
+			})
+			if fs.live != 0 || fs.peak > 4 || fs.Armed() {
+				t.Fatalf("%s %d: live %d peak %d armed %t", op, skip, fs.live, fs.peak, fs.Armed())
+			}
+			want := old
+			if skip < 0 {
+				if err != nil || fs.peak != 4 {
+					t.Fatal(err, fs.peak)
+				}
+				sum := sha256.Sum256(next.Data)
+				want = next
+				want.Data = append(bytes.Clone(next.Data), sum[:]...)
+			} else if !errors.Is(err, storage.ErrFailed) {
+				t.Fatalf("%s %d: %v", op, skip, err)
+			}
+			fs.PowerLoss()
+			reopened, err := storage.OpenExisting("/node", opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := reopened.Snapshot()
+			if err != nil || reopened.HardState().Commit != 4 || got.Metadata.Index != want.Metadata.Index || !bytes.Equal(got.Data, want.Data) {
+				t.Fatalf("%s %d: generation mismatch after restart: %v", op, skip, err)
+			}
 		}
 	}
 }

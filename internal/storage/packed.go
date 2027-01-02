@@ -163,6 +163,8 @@ func (s *Store) pack(m manifest, source packedSource) ([]byte, []partRef, error)
 	h := sha256.New()
 	var scratch []byte
 	var refs []partRef
+	var pending partGroup
+	defer pending.abort()
 	var failed error
 	total := 0
 	finished := false
@@ -204,6 +206,8 @@ func (s *Store) pack(m manifest, source packedSource) ([]byte, []partRef, error)
 				}
 				failed = prior.read(s, scratch[:r.size])
 				r = prior
+			} else if m.extended && source.portable != nil {
+				failed = pending.add(s, r.name(), data)
 			} else {
 				failed = s.writeNew(r.name(), data)
 			}
@@ -239,8 +243,8 @@ func (s *Store) pack(m manifest, source packedSource) ([]byte, []partRef, error)
 	default:
 		return nil, nil, ErrRange
 	}
-	if err != nil || failed != nil || s.failed != nil {
-		return nil, nil, errors.Join(err, failed, s.failed)
+	if err := pending.flush(s, errors.Join(err, failed, s.failed)); err != nil {
+		return nil, nil, err
 	}
 	if total == 0 {
 		return nil, nil, ErrRange

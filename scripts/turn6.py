@@ -1,4 +1,4 @@
-"""Unscored native A/B. Cross the voter build with an explicit process memory control."""
+"""Unscored native A/B. Compare extended publication on the same runner."""
 import json
 import os
 from pathlib import Path
@@ -9,8 +9,8 @@ from assess6 import evaluate
 from plan6 import audit, cell, digest, git, plan, require
 from trial_evidence import emit
 
-base = "302424dac233d98bb5c522e23611ae34464a3e01"
-tree = "256285559200faa6884b8acf2cb15fc0fafa5017"
+base = "e20757bd946ee5fcc9f02e849c34ebdf8c4dc6b2"
+tree = "7e1cce1cb32f8fa0c931996e46ddd2ded8b8a8e6"
 
 
 def experiment(root):
@@ -31,19 +31,14 @@ def experiment(root):
     print("DRIVER6", digest(root/"driver"))
     bad = []
     require("GOMEMLIMIT" not in os.environ, "unexpected memory control")
-    schedule = [("old", 0), ("new", 0), ("new", 48)]
-    for i, (arm, budget) in enumerate(schedule + schedule[::-1]):
+    schedule = ["old", "new"]
+    for i, arm in enumerate(schedule + schedule[::-1]):
         batch = 0 if i < len(schedule) else 64
-        wrapper = root/f"launch-{i}"
-        control = f"export GOMEMLIMIT={budget}MiB\n" if budget else ""
-        wrapper.write_text(f'#!/bin/sh\n{control}exec "$(dirname "$0")/{arm}" "$@"\n')
-        wrapper.chmod(0o700)
-        print("WRAPPER6", i, digest(wrapper), arm, budget, flush=True)
         cfg = cell("window", 64, 16384, batch=batch, window=128)
-        label = f"turn-{i}-{arm}-{budget}"
+        label = f"turn-{i}-{arm}-{batch}"
         path = root/label
         with path.open("xb") as out:
-            result = subprocess.run([root/"driver", "-binary", wrapper, *cfg["args"]],
+            result = subprocess.run([root/"driver", "-binary", root/arm, *cfg["args"]],
                                     stdout=out, stderr=subprocess.DEVNULL)
         try:
             require(emit(label, path), "withheld")
@@ -51,10 +46,9 @@ def experiment(root):
             obs = (t["Series"] or [])+[t["After"]]
             targets = [v.get("Diagnostics", {}).get("MemoryTarget") for v in t["Before"]["Status"]]
             print("TARGET6", label, targets, flush=True)
-            if arm == "new":
-                require(targets == [(budget or 52)*1024**2]*3, "wrong target")
+            require(targets == [52*1024**2]*3, "wrong target")
             print("TURN6", json.dumps(dict(label=label, exit=result.returncode, calls=t["Success"],
-                  failed=len(t["Failed"] or []), seconds=t["DurationNS"]/1e9, peak=t["RSSKiB"],
+                  failed=len(t["Failed"] or []), syncs=t["Syncs"], seconds=t["DurationNS"]/1e9, peak=t["RSSKiB"],
                   tick_ms=[v.get("Diagnostics", {}).get("TickDelayNS", 0)/1e6 for v in t["After"]["Status"]],
                   misses=len(t["SampleFailures"] or []), status_misses=sum(bool(o["Errors"]) for o in obs),
                   max_age=max(s.get("Diagnostics", {}).get("TurnAgeMS", 0) for o in obs for s in o["Status"]))),

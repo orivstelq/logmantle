@@ -453,9 +453,25 @@ func (s *Store) writeNew(name string, data []byte) error {
 	if trace.IsEnabled() {
 		defer trace.StartRegion(context.Background(), "write-new").End()
 	}
+	f, err := s.createCounted(name, data)
+	if err != nil {
+		return err
+	}
+	target := "wal"
+	if name == stageName {
+		target = "manifest"
+	} else if strings.HasPrefix(name, "snap-") {
+		target = "snapshot"
+	}
+	return s.sealFile(f, name, target)
+}
+
+// The caller owns a successfully written file until sealFile or abort.
+// Even a short write is charged to this generation's physical counters.
+func (s *Store) createCounted(name string, data []byte) (File, error) {
 	f, err := s.fs.OpenFile(s.path(name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
-		return fmt.Errorf("create %s: %w", name, err)
+		return nil, fmt.Errorf("create %s: %w", name, err)
 	}
 	n, writeErr := f.Write(data)
 	switch {
@@ -469,16 +485,14 @@ func (s *Store) writeNew(name string, data []byte) error {
 	if n != len(data) && writeErr == nil {
 		writeErr = io.ErrShortWrite
 	}
-	if writeErr == nil {
-		target := "wal"
-		if name == stageName {
-			target = "manifest"
-		} else if strings.HasPrefix(name, "snap-") {
-			target = "snapshot"
-		}
-		writeErr = s.sync(f, target)
+	if writeErr != nil {
+		return nil, fmt.Errorf("write %s: %w", name, errors.Join(writeErr, f.Close()))
 	}
-	if err := errors.Join(writeErr, f.Close()); err != nil {
+	return f, nil
+}
+
+func (s *Store) sealFile(f File, name, target string) error {
+	if err := errors.Join(s.sync(f, target), f.Close()); err != nil {
 		return fmt.Errorf("write or synchronize %s: %w", name, err)
 	}
 	return nil
