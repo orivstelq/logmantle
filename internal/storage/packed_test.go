@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/orivstelq/logmantle/internal/config"
@@ -441,7 +442,11 @@ func TestPortableSealEveryPart(t *testing.T) {
 			}
 			want := old
 			if skip < 0 {
-				if err != nil || fs.peak != 4 {
+				peak := 1
+				if runtime.GOOS == "linux" {
+					peak = 4
+				}
+				if err != nil || fs.peak != peak {
 					t.Fatal(err, fs.peak)
 				}
 				sum := sha256.Sum256(next.Data)

@@ -49,6 +49,7 @@ def experiment(root):
             require(targets == [52*1024**2]*3, "wrong target")
             print("TURN6", json.dumps(dict(label=label, exit=result.returncode, calls=t["Success"],
                   failed=len(t["Failed"] or []), syncs=t["Syncs"], seconds=t["DurationNS"]/1e9, peak=t["RSSKiB"],
+                  slow_syncs=[v["Diagnostics"]["SyncBuckets"][-1] for v in t["After"]["Status"]],
                   tick_ms=[v.get("Diagnostics", {}).get("TickDelayNS", 0)/1e6 for v in t["After"]["Status"]],
                   misses=len(t["SampleFailures"] or []), status_misses=sum(bool(o["Errors"]) for o in obs),
                   max_age=max(s.get("Diagnostics", {}).get("TurnAgeMS", 0) for o in obs for s in o["Status"]))),
