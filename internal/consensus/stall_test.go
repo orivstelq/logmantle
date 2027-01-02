@@ -2,6 +2,7 @@ package consensus
 
 import (
 	"errors"
+	"strconv"
 	"testing"
 
 	"github.com/orivstelq/logmantle/internal/storage/faultfs"
@@ -89,8 +90,15 @@ func TestBothFollowersStalled(t *testing.T) {
 
 // Reproduce the loss of service during a long sync without sleeping or
 // changing any timeout. Keep a durable but unreplicated tail on voter one.
-// The other two see 873 ms without traffic before a controlled campaign.
+// Replay the historical stall and the observed 915.66 ms sync rounded up.
 func TestStalledOwnerReceiptBarrier(t *testing.T) {
+	for _, ms := range []int{873, 916} {
+		t.Run(strconv.Itoa(ms), func(t *testing.T) { stalledOwner(t, ms) })
+	}
+}
+
+func stalledOwner(t *testing.T, ms int) {
+	t.Helper()
 	c := &testNetwork{snapshotEntries: 512, packed: true}
 	for id := uint64(1); id <= 3; id++ {
 		c.disks[id] = faultfs.New()
@@ -103,7 +111,7 @@ func TestStalledOwnerReceiptBarrier(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for range 873 / 60 {
+	for range ms / 60 {
 		for _, voter := range c.nodes[2:] {
 			if err := voter.ControlledTick(); err != nil {
 				t.Fatal(err)
@@ -160,6 +168,77 @@ func TestStalledOwnerReceiptBarrier(t *testing.T) {
 	for _, peer := range c.nodes[1:] {
 		if peer.Status().Events != 1 {
 			t.Fatal("duplicate event or divergent tail", peer.Status())
+		}
+	}
+}
+
+func TestReturningOwnerReceipts(t *testing.T) {
+	// Both followers stop responding. Once the same owner wins a
+	// *new* term, its durable suffix can commit. Only quorum-backed
+	// lookups establish the offsets of the original unknown requests.
+	c := &testNetwork{snapshotEntries: 512, packed: true, extended: true}
+	for id := uint64(1); id <= 3; id++ {
+		c.disks[id] = faultfs.New()
+		c.restart(t, id)
+	}
+	c.elect(t, 1)
+	n := c.nodes[1]
+	term := n.Status().Term
+	c.blocked[1] = true
+	var pending [64]Ticket
+	payload := make([]byte, 16<<10)
+	for i := range pending {
+		payload[0] = byte(i)
+		ticket, err := n.Produce("client", "p"+strconv.Itoa(i), 1, payload, 3000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pending[i] = ticket
+		if err := n.Drain(); err != nil {
+			t.Fatal(err)
+		}
+		c.pump(t)
+		noReceipt(t, ticket)
+	}
+	for range 2 * ElectionTicks {
+		if err := n.Tick(); err != nil {
+			t.Fatal(err)
+		}
+		if err := n.Drain(); err != nil {
+			t.Fatal(err)
+		}
+		c.pump(t)
+	}
+	if n.Status().IsLeader || n.Status().Events != 0 {
+		t.Fatal("isolated writer committed")
+	}
+	for _, ticket := range pending {
+		if r := receipt(t, ticket); !errors.Is(r.Err, ErrUnknown) {
+			t.Fatal("expected unknown", r)
+		}
+	}
+	c.blocked[1] = false
+	c.elect(t, 1)
+	if n.Status().Term <= term {
+		t.Fatal("old term")
+	}
+	for i := range pending {
+		payload[0] = byte(i)
+		ticket, err := n.LookupReceipt("client", "p"+strconv.Itoa(i), 1, payload, 3000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := n.Drain(); err != nil {
+			t.Fatal(err)
+		}
+		c.pump(t)
+		if r := receipt(t, ticket); r.Err != nil || r.Offset != uint64(i+1) || !r.Duplicate {
+			t.Fatal("unreconciled request", i, r)
+		}
+	}
+	for _, voter := range c.nodes[1:] {
+		if voter.Status().Events != uint64(len(pending)) {
+			t.Fatal("lookups changed the stream", voter.Status().Events)
 		}
 	}
 }

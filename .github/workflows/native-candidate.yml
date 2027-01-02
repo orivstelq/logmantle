@@ -776,7 +776,7 @@ jobs:
       - name: Check real stall schedules and independent evaluation
         run: |
           python3 -B scripts/test_cycle6.py -v
-          go test -count=20 -race -run 'Test(StalledOwnerReceiptBarrier|HeartbeatStallBudget|BothFollowersStalled|PortableSeal|PackedPublicationInterruptions)$' ./internal/consensus ./internal/storage
+          go test -count=20 -race -run 'Test(StalledOwnerReceiptBarrier|HeartbeatStallBudget|BothFollowersStalled|ReturningOwnerReceipts|PortableSealWaitsForEverySync|PortableSealEveryPart|PackedPublicationInterruptions)$' ./internal/consensus ./internal/storage
           go test -count=1 ./tools/benchmark
   read_stops:
     if: contains(github.event.head_commit.message, '[triage6]') || contains(github.event.head_commit.message, '[pressure6]')
