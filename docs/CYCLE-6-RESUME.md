@@ -46,3 +46,13 @@ and verifier hashes in each new shard belong to that shard's original
 source. Run the integrity reader against the stored index, then review
 the independent native replay and disposition before any promotion.
 A diagnostic study triggered with [round6] is separate from a full push.
+
+For each complete comparison cell, read the SERIES6 groups keyed by
+driver, study, arm and zero-based fresh store position. Each rate or
+latency statistic is [median, inclusive IQR] across the five rotated
+rounds at that position (two observations for A/A). The ms, first and
+last arrays report p50, p95, p99 and maximum, in that order. The separate
+maximum is the slowest observed call in that group. Use the ROW6 records
+and original payloads for individual trials. Do not join positions into
+a longer timeline. Incomplete cells have no aggregate. This adds reporting
+to the verifier without changing trial boundaries or thresholds.

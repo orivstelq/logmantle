@@ -3,7 +3,7 @@ import math
 import re
 import statistics
 
-from plan6 import audit, matrix, plan, require
+from plan6 import audit, matrix, plan, require, rows
 
 M = 1 << 20
 second = 10**9
@@ -163,7 +163,37 @@ def evaluate(c, t):
     return result
 
 
+def comparison(shard, pairs):
+    # Preserve the position of each fresh store. Never splice its 512
+    # confirmations onto another store or combine drivers or protocols.
+    require([c for c, _ in pairs] == list(rows(shard).values()), "comparison plan")
+    arms = {}
+    for c, v in pairs:
+        key = "/".join((c["driver"], c["study"], c["arm"]))
+        arms.setdefault(key, []).append(v)
+    result = {}
+    for key, group in arms.items():
+        _, study, _ = key.split("/")
+        revised = study == "paired" and shard.startswith("compare-16384-")
+        width = plan["paired16"]["stores"] if revised else 1
+        rounds = 2 if study == "aa" else plan["rounds"]
+        require(len(group) == rounds*width, "comparison length")
+        for pos in range(width):
+            samples = group[pos::width]
+            def spread(values):
+                stats = distribution(values)
+                return [stats["median"], stats["iqr"]]
+            metrics = dict(n=rounds, rate=spread([v["rate"] for v in samples]),
+                           maximum=max(v["ms"][3] for v in samples))
+            for field in (("ms", "first", "last") if revised else ("ms",)):
+                metrics[field] = [spread([v[field][i] for v in samples]) for i in range(4)]
+            result[key+"/"+str(pos)] = metrics
+    return result
+
+
 def series(shard, pairs):
+    if shard.startswith("compare-"):
+        return comparison(shard, pairs), []
     stats, failures = {}, []
     if shard == "sustain":
         for n, field, limit in ((1, "p95", 30), (16, "rate", 400)):

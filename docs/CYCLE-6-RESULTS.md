@@ -220,3 +220,74 @@ to 168 and from 6934 to 6692 respectively. These are isolated controls.
 The original owner assignment and accounting remain in force. No
 throughput guarantee or qualification credit follows from these pairs.
 See docs/benchmarks/v2/cycle-6-index.json for historical identities.
+
+## Fourth campaign and publication barriers, 2027-01-02
+
+Run 53245213639 tested 33ce743. Linux replay 164909807914 accepted 1918
+of 1921 records. The hour completed 37222 calls and 68 common disjoint
+advances, with 73 local compactions and 73 real removals on each voter.
+The five 16-producer rates were 2110.10, 2145.70, 2127.38, 2152.27 and
+2132.45/s. Median single-producer p95 was 4.99 ms. Steady and turnover
+60 ms recovery medians were 850.88 and 724.85 ms. The largest measured
+required peak among valid rows was 231.76 MiB and the highest voter
+ratio was 2.399 rounded up. The separate inline control reached 821.77
+MiB and 5.137. The 400/s schedule missed 14 of 4000 slots (13 busy
+owners, one late wake) and six of 24000 (four busy, two late). At
+1000/s, 197 busy, 31 late and three setup misses left 9769 successes.
+
+The first two 128 MiB runs in job 164889858893 confirmed 11411 and
+9913 writes. Each left 64 unknown outcomes. In both runs the followers
+lagged one compaction at interruption. Sampled turn ages exceeded
+850 ms on both followers. Each voter accumulated 43 to 105 syncs in
+the slowest bucket (>25 ms). The original owner returned in term 3.
+Neither that return nor the eventual stream length identifies receipts.
+A separate 16 KiB sequence transport control in job 164889859046 stopped
+after 262 warmups. The last observed slow syncs were 916, 292 and
+492 ms. Preserve all three failed rows. No measured comparison follows
+from an interrupted warmup.
+
+The receipt diagnostic used a ninth channel to the returning leader
+with all eight listener slots already occupied. Run 53247570610
+reproduced that failure with real TLS voters, then checked all 64
+receipts over an existing idle channel on each native platform.
+This change affects only read-only reconciliation after interrupted
+work. It cannot resubmit, recover historical bytes or credit a row.
+
+### Extended window controls
+
+Each entry below covers 32768 calls in a fresh 128 MiB store. Pair
+within a runner only. The serial control was e20757b. Both caps used
+the same workload and normal durability. Peak is synchronized KiB.
+
+| Run | System | Cap | Serial seconds | Trial seconds | Serial peak | Trial peak |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 53248002993 | Linux | default | 44.86 | 44.69 | 198400 | 196752 |
+| 53248002993 | Linux | 64 | 43.67 | 42.50 | 198148 | 199644 |
+| 53248002993 | Darwin | default | 76.21 | 83.41 | 218192 | 216272 |
+| 53248002993 | Darwin | 64 | 66.08 | 71.27 | 217392 | 217600 |
+| 53250698030 | Linux | default | 43.68 | 41.94 | 197772 | 195224 |
+| 53250698030 | Linux | 64 | 38.03 | 38.38 | 195992 | 196496 |
+| 53250698030 | Darwin | default | 104.51 | 107.90 | 216080 | 217872 |
+| 53250698030 | Darwin | 64 | 95.70 | 93.09 | 216512 | 217152 |
+
+The first study issued four exclusive writes before sequential syncs.
+Darwin slowed at both caps. Restore serial write, sync and close there.
+The Linux pair did not reproduce a single slowest-bucket sync. The
+second study tested concurrent Linux OS file syncs within the exclusive
+store lock. The owner waits for every distinct sync and close before
+writing the descriptor. The default maximum tick delay changed from
+431 to 328 ms. With cap 64 it rose from 287 to 352 ms. Individual
+slow sync counts increased. Overlapping waits can reduce elapsed time
+without reducing IO. Do not claim uniform gains or guaranteed recovery
+during shared-device stalls. No group applies to WAL, manifests,
+directories, transfer installs or non-extended snapshots.
+
+Job 164911935207 replayed both extended stops and the sequence
+interruption. The three final event counts were 11640, 10214 and 262,
+each unanimous across voters. The new sequence leader returned code 5
+for producer 70 sequence 33. Keep it unresolved. Job 164911935469 ran
+20 race-enabled repetitions of the quorum and publication regressions.
+After an isolated owner returns in a new term, lookup must resolve
+the exact 64 offsets without additional appends in the simulated case.
+In the competing-owner case a missing receipt must stay unknown until
+the separate idempotent request. These results cannot fill old gaps.

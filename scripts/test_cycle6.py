@@ -161,6 +161,32 @@ class Contract(unittest.TestCase):
                 finally:
                     plan["mac_jobs"][job] = group
 
+    def test_comparison_strata(self):
+        shard = "compare-16384-1"
+        pairs = []
+        counter = 0
+        for c in rows(shard).values():
+            rate = 1
+            if c["study"] == "paired" and c["arm"] == "sequence":
+                rate = 100*(counter % 4+1)+counter//4
+                counter += 1
+            pairs.append((c, dict(rate=rate, ms=[1, 2, 3, rate+4],
+                                  first=[1, 1, 2, 3], last=[3, 4, 5, 6])))
+        groups, failures = series(shard, pairs)
+        self.assertEqual(failures, [])
+        self.assertEqual(groups["c6/aa/c6/0"]["n"], 2)
+        self.assertEqual(groups["c2/matched/c1/0"]["n"], 5)
+        self.assertNotIn("first", groups["c6/short/c1/0"])
+        for pos in range(4):
+            metric = groups[f"c6/paired/sequence/{pos}"]
+            self.assertEqual(metric["rate"], [100*(pos+1)+2, 2])
+            self.assertEqual(metric["maximum"], 100*(pos+1)+8)
+            self.assertEqual(metric["first"][0], [1, 0])
+            self.assertEqual(metric["last"][2], [5, 0])
+        for bad in (pairs[:-1], pairs[::-1], pairs[:1]+pairs[:-1]):
+            with self.assertRaises(ValueError):
+                series(shard, bad)
+
     def test_numerical(self):
         self.assertEqual(quantiles(list(range(1, 101))), [50, 95, 99, 100])
         with self.assertRaises(ValueError):
