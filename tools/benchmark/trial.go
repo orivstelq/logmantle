@@ -474,7 +474,17 @@ func (g *trialGroup) reconcileFailures(t *trialResult) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	for id := uint64(1); id <= 3; id++ {
-		c, err := streamclient.Dial(g.ports[id+2], benchCluster, id, demokit.TLSFiles(filepath.Join(g.dir, "client"), "stream"))
+		// The original listener may still have every slot occupied by
+		// this trial. Its channels are idle now. Borrow one without
+		// changing the listener budget or replaying a mutation.
+		var c *streamclient.Client
+		var err error
+		borrow := id == g.leader && len(g.clients) > 0
+		if borrow {
+			c = g.clients[0]
+		} else {
+			c, err = streamclient.Dial(g.ports[id+2], benchCluster, id, demokit.TLSFiles(filepath.Join(g.dir, "client"), "stream"))
+		}
 		for i := range t.Failed {
 			t.Failed[i].LookupCode[id-1] = ^uint32(0)
 		}
@@ -500,7 +510,9 @@ func (g *trialGroup) reconcileFailures(t *trialResult) {
 			}
 		}
 		stop()
-		c.Close()
+		if !borrow {
+			c.Close()
+		}
 	}
 	for i := range t.Failed {
 		f := &t.Failed[i]
