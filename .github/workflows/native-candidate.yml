@@ -752,6 +752,9 @@ jobs:
           test -z "$(gofmt -l internal/storage internal/consensus)"
           go test -race -count=1 -run 'Test(CanonicalOwnership|PortableSeal|Packed|Extended)' ./internal/storage ./internal/consensus
           go test -race -count=1 -run TestNodeMemory ./cmd/logmantle
+          test -z "$(gofmt -l internal/nodehost)"
+          go test -race -count=3 -run TestStatusRuntime ./internal/nodehost
+          go test -run '^$' -bench '^BenchmarkStatusRuntime$' -benchmem -count=5 ./internal/nodehost
           python3 -B scripts/turn6.py
   stall:
     if: contains(github.event.head_commit.message, '[stall6]')

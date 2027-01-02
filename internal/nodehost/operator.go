@@ -5,11 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"net"
 	"net/http"
-	"runtime"
-	"runtime/metrics"
 	"time"
 
 	"github.com/orivstelq/logmantle/internal/rpcbound"
@@ -81,37 +78,7 @@ func (s *operatorServer) start(h *Host) {
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		v := h.Status()
-		var m runtime.MemStats
-		runtime.ReadMemStats(&m)
-		v.GCPauseNS = m.PauseTotalNs
-		d := &v.Diagnostics
-		// These are overlapping runtime classes, never additive RSS estimates.
-		d.ManagedBytes = m.Sys - m.HeapReleased
-		d.UnusedSpanBytes = m.HeapInuse - m.HeapAlloc
-		d.StackBytes = m.StackInuse
-		d.HeapObjects = m.HeapObjects
-		d.HeapReleased = m.HeapReleased
-		d.HeapLive, d.HeapInUse, d.HeapGoal, d.Goroutines = m.HeapAlloc, m.HeapInuse, m.NextGC, uint64(runtime.NumGoroutine())
-		samples := []metrics.Sample{{Name: "/cpu/classes/gc/mark/assist:cpu-seconds"}, {Name: "/sched/latencies:seconds"}, {Name: "/gc/gomemlimit:bytes"}}
-		metrics.Read(samples)
-		if target := samples[2].Value.Uint64(); target < math.MaxInt64 {
-			d.MemoryTarget = target
-		}
-		d.AssistNS = uint64(samples[0].Value.Float64() * 1e9)
-		hist := samples[1].Value.Float64Histogram()
-		var sum, total uint64
-		for _, count := range hist.Counts {
-			total += count
-		}
-		for i, count := range hist.Counts {
-			sum += count
-			if total > 0 && sum*100 >= 99*total {
-				if bound := hist.Buckets[i+1]; bound > 0 && !math.IsInf(bound, 1) {
-					d.SchedulerP99NS = uint64(bound * 1e9)
-				}
-				break
-			}
-		}
+		observeRuntime(&v)
 		json.NewEncoder(w).Encode(v)
 	})
 	// Only the configured loopback authority may make these observations.

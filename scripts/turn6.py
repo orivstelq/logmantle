@@ -1,16 +1,16 @@
-"""Unscored native A/B. Compare extended publication on the same runner."""
+"""Unscored native A/B. Compare status collection during extended publication on the same runner."""
 import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 
-from assess6 import evaluate
+from assess6 import evaluate, quantiles
 from plan6 import audit, cell, digest, git, plan, require
 from trial_evidence import emit
 
-base = "e20757bd946ee5fcc9f02e849c34ebdf8c4dc6b2"
-tree = "7e1cce1cb32f8fa0c931996e46ddd2ded8b8a8e6"
+base = "3ac3f28ff15bc0810344d1b724e4b998c6532a7f"
+tree = "d5f3b911c50dfca75c430ad33fcc2bc382dc7c68"
 
 
 def experiment(root):
@@ -47,6 +47,7 @@ def experiment(root):
             targets = [v.get("Diagnostics", {}).get("MemoryTarget") for v in t["Before"]["Status"]]
             print("TARGET6", label, targets, flush=True)
             require(targets == [52*1024**2]*3, "wrong target")
+            print("OBSERVER6", label, quantiles([v for o in obs for v in o["StatusNS"]]), flush=True)
             print("TURN6", json.dumps(dict(label=label, exit=result.returncode, calls=t["Success"],
                   failed=len(t["Failed"] or []), syncs=t["Syncs"], seconds=t["DurationNS"]/1e9, peak=t["RSSKiB"],
                   slow_syncs=[v["Diagnostics"]["SyncBuckets"][-1] for v in t["After"]["Status"]],
