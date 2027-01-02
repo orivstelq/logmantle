@@ -18,6 +18,12 @@ Verify the observed cap 8, 60 ms tick, ten election ticks and packed format.
 For standalone extended nodes the omitted runtime policy must report
 54525952 bytes on every voter across rejoin and cold restart. No environment
 override or wrapper is eligible. Measure actual RSS independently.
+On the revised production path two live operations and uncommitted work
+permit one bounded admission interval per term and tail index. Use the
+lesser of one sixteenth of the tick and 4 ms. The cap, deadline, FIFO
+order, service and drain accounting remain fixed. No catch-up, trial
+substitution or exclusion of scheduling outliers. Preserve earlier
+attempts with the policies implemented in their exact trees.
 Explicit alternatives are identified in each command. Use the release
 link flags and zero CGO for the current voter. Build comparators from
 their recorded Git trees. Use the historical C2 driver only on its

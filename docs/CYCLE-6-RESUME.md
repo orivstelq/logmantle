@@ -37,3 +37,12 @@ release credit. Check that the evidence commit is reachable from
 evidence/cycle-6 before relying on it.
 
 Do not advance a failed or partial set. Rebuild after a changed tree.
+
+The evidence/cycle-6 branch checks the retained inventories on a new
+standard hosted machine via scripts/evidence_readback.py. Its READBACK6
+lines report run, part count, compressed bytes and trial count. This
+branch and all prior commits stay outside the release tree. The protocol
+and verifier hashes in each new shard belong to that shard's original
+source. Run the integrity reader against the stored index, then review
+the independent native replay and disposition before any promotion.
+A diagnostic study triggered with [round6] is separate from a full push.

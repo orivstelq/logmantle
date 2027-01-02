@@ -22,7 +22,9 @@ for a live group is read-only. Check [published versions](https://github.com/ori
 before choosing a binary. A source version alone does not establish publication.
 
 New voters use packed storage, a 60 ms tick and up to eight already queued
-appends per turn. Retention requires an explicit policy. The normal ceiling
+appends per turn. While another proposal awaits quorum, a busy leader can
+defer admission by up to 3.75 ms at the default tick. Retention requires
+an explicit policy. The normal ceiling
 is 32 MiB of payload. An extended group requires explicit settings and fresh
 directories on all voters. Existing inline stores remain inline. Follow the
 [engine contract](docs/V2-ENGINE.md) for an offline v1 import, ownership

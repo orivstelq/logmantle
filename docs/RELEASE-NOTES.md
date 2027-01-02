@@ -18,7 +18,9 @@ An explicit GOMEMLIMIT takes precedence. Monitor RSS and collection work
 during compaction. This soft target does not limit retained bytes.
 
 Omitted settings select a 60 ms tick and a maximum of eight already
-queued appends. Explicit 100 ms and one preserve the previous scheduling
+queued appends. During an outstanding replication round with multiple
+operations the leader may defer a partial queue for up to 3.75 ms at
+the default tick. Explicit 100 ms and one preserve the previous scheduling
 settings. There is no automatic expiration. Inline rewrites can consume
 considerably more memory and disk bandwidth. Read the [engine guide](V2-ENGINE.md)
 and [archive instructions](V2-USAGE.md) before cutover. Use

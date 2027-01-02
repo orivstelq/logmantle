@@ -11,3 +11,18 @@
 | 5.2 | 100 ms missed recovery targets. A shorter tick trades stall tolerance for speed. | Retain 60 ms with ten ticks, measure 50 and 100 ms independently under the same phases. | Default binding, alternatives controls |
 | 5.3 | One queued proposal per durable turn serialized bursts. | Take up to eight already waiting proposals, without a timer. Retain per-request results, deadlines, queue snapshot and read barriers. Verify explicit one. | Default binding. Larger caps are controls. |
 | 6 | Fixed owners sometimes miss intended start times even below closed-loop throughput. | Keep every slot, cache fixed producer names and add a 60 second run and zero-service calibration. | Accurate accounting binding. Zero misses at 400/s diagnostic and 1000/s stretch. |
+
+## Admission correction, 2027-01-02
+
+The original queue snapshot rule remains the control in c163dcf.
+On the standard Darwin runner many synchronous proposals carried only
+four of the eight possible appends. Cycle 6 section 5.3 permits bounded
+adaptive grouping with explicit cancellation and fallback. Under overlap
+only, reserve at most one sixteenth of a tick, capped at 4 ms, for the
+current quorum round. The timer cannot restart for the same term and
+tail. Full queues and single operations bypass it. Context checks,
+independent tickets, admission limits, ordering and all persistence
+boundaries stay in effect. An additional 3.75 ms of queueing at the
+default tick is a cost for overlapping work, including queued reads.
+Do not confuse the intentional budget with a latency bound. Keep the
+same frozen workloads, environments, review and numerical gates.

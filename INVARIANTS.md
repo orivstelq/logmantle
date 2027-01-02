@@ -147,6 +147,14 @@ reconciliation after retention and restart with a native test executable.
 
 ### Grouped local proposals
 
+With two live clients and proposals awaiting quorum the owner may
+defer a partial inbox once per term and last index. This MUST NOT renew
+on packets, timer wakes, cancellation or spurious queue notifications.
+The budget is min(tick/16, 4 ms). Serial mode, no pending work and
+single-operation rounds bypass this gate. TestAdmissionRound covers the
+deadline, progress, cancellation count and role changes. No admitted
+write can be withdrawn because a caller canceled.
+
 The host owner MUST split at the first intervening control, the configured
 count or the encoded byte ceiling. Each admitted append retains its own
 entry and ticket. A local MsgProp rejection completes every reservation

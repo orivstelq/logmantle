@@ -45,6 +45,18 @@
     {
       "commit": "8aa0d5e7913687ab17dcf9b30dbf05428c3a4747",
       "run": 53192772949
+    },
+    {
+      "run": 53237225872,
+      "commit": "1dfc4a43de3275c8f27971f881bb454e689e82c8"
+    },
+    {
+      "run": 53238663001,
+      "commit": "8f55ca1595836ca5d35fea644110114f7c4c2bb2"
+    },
+    {
+      "run": 53242043669,
+      "commit": "3a81295bb44aa78014517612987171743707a2ec"
     }
   ],
   "campaigns": [
@@ -79,6 +91,45 @@
         164704656139,
         164704656188,
         164704657993
+      ]
+    },
+    {
+      "commit": "70cfd813303417ebff401310dbbae590bdcfb393",
+      "tree": "d37e05505c0da5ced033fd69d2545bbd7809d31c",
+      "run": 53204285680,
+      "verify": 53204291689,
+      "attempt": 1,
+      "decision": "HOLD",
+      "linuxReplay": 164775091478,
+      "macReplay": 164859464169,
+      "evidence": "422dba56bbbbc080c5a15372aa752659c4417679",
+      "path": "docs/benchmarks/v2/records/53204285680/index.json",
+      "unassigned": [
+        164765488127,
+        164765488210,
+        164765489979
+      ],
+      "rows": 3725,
+      "missing": 117,
+      "invalid": 6
+    },
+    {
+      "commit": "c163dcf585d9d387df6a6370901a3ff7e1cf59f1",
+      "tree": "57890c0e231fccabe79417e6b3fa090ecbc25404",
+      "run": 53219524340,
+      "verify": 53219529391,
+      "attempt": 1,
+      "decision": "HOLD",
+      "linuxReplay": 164828810380,
+      "macReplay": 164887284344,
+      "evidence": "ee2fa799d81006703538ab9aa74b9f60eb0b89ee",
+      "path": "docs/benchmarks/v2/records/53219524340/index.json",
+      "rows": 3842,
+      "missing": 0,
+      "invalid": 1,
+      "failures": [
+        "CMP",
+        "RATE"
       ]
     }
   ]

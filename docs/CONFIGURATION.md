@@ -28,7 +28,7 @@ The input is strict TOML, limited to 16 KiB. Unknown keys are rejected. The iden
 | `runtime.client_connections` | Default 8 when enabled, range 1 to 16 |
 | `runtime.operator_listen` | Loopback IP:port, default 127.0.0.1:7900 plus the voter ID |
 
-To pin the v2 default, add `append_batch_size = 8` under `[runtime]` on each voter. The owner takes at most that many consecutive appends already in the queue. It never waits for a batch to fill. Reads and checkpoint writes end a batch. Each append keeps its own deadline and result. Set the value to 1 to drain after each append. The setting takes effect at startup and does not change stored data.
+To pin the v2 default, add `append_batch_size = 8` under `[runtime]` on each voter. The owner takes at most that many consecutive appends already in the queue. With at least two active operations and an uncommitted proposal, the leader can defer a partial queue once per term and log position. The budget is one sixteenth of a tick, at most 4 ms. A full queue or quorum completion can end it sooner. The first write has no such wait. Reads and checkpoint writes end a batch. Each append keeps its own deadline and result. Set the value to 1 to drain after each append. The setting takes effect at startup and does not change stored data.
 
 The peer and client authorities must use separate keys. TLS key files must be private regular files. The certificate namespace uses the lowercase hex SHA-256 of the cluster identifier split into two 32-character DNS labels followed by `.logmantle.invalid`.
 

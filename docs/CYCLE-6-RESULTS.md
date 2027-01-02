@@ -174,3 +174,49 @@ RSS guarantee from the runtime setting. Leave explicit settings intact.
 The primary qualification must use unwrapped release binaries and verify
 the actual target, peak, receipts, timelines and costs again. No control
 or old attempt contributes a row to that decision.
+
+## Third campaign and admission study, 2027-01-02
+
+Campaign 53219524340 at c163dcf retained 3842 rows. Linux replay validated
+all 1921. Darwin validated 1920. On compare-1024-16-104-paired-c1 multiple
+successive status sweeps exceeded the 350 ms deadline on all voters.
+The frozen C1 arm confirmed 1099 of 1115 calls. Keep the other 16 unknown.
+The records cannot establish a device cause or loss. No substitution,
+inference from a later offset or adjustment of deadlines is eligible.
+
+| Measurement | Linux | Darwin |
+| --- | ---: | ---: |
+| Median 16-producer rate per second | 1685.31 | 330.99 |
+| Median single-producer p95 ms | 5.19 | 22.85 |
+| Steady recovery median ms | 789.36 | 727.99 |
+| Turnover recovery median ms | 797.57 | 760.48 |
+| Peak required RSS MiB | 222.60 | 245.66 |
+| Worst required voter write ratio | 2.411 | 2.389 |
+| Confirmed hour writes | 43508 | 36130 |
+| Disjoint hour advances | 80 | 64 |
+| Misses among 4000 scheduled slots | 49 | 1825 |
+| Misses among 24000 scheduled slots | 298 | 10902 |
+
+Darwin failed RATE. A leader that begins a new durable round with a
+partial queue often carries only four writes per group under concurrent
+load. The unscored study in 53237225872 tested a partial queue hold
+during an outstanding proposal. Linux median throughput rose from
+1726.69 to 2145.96/s. Darwin rose from 304.34 to 434.68/s but one
+single-producer p95 reached 34.72 ms against 20.16 ms on the control.
+
+The revised rule bypasses that hold with fewer than two live requests.
+In 53238663001, replayed by 164879381747, Linux five-run medians moved
+from 1598.06 to 2125.00/s and single-producer p95 from 5.14 to 5.25 ms.
+Darwin measured 404.97/s with the revision and 20.85 ms p95 against
+23.33 ms on the single-producer control. Do not report a five-run Darwin
+throughput baseline. Its first control finished 17807 writes but lost a
+status request on voter 2 at 352.71 ms. The reader now reports every arm
+and still fails the incomplete set. A Darwin single-producer trial on the
+revision reached 32.7 ms. Both the offset data and slow tails matter.
+
+In the ten-second 400/s control, missed slots moved from 14 to 12 on
+Linux and from 2036 to 676 on Darwin. At 1000/s they changed from 2316
+to 168 and from 6934 to 6692 respectively. These are isolated controls.
+The original owner assignment and accounting remain in force. No
+throughput guarantee or qualification credit follows from these pairs.
+See docs/benchmarks/v2/cycle-6-index.json for historical identities.

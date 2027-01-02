@@ -41,7 +41,17 @@ operator_principal = "maintenance"
 
 Every append has its own deadline, log entry, request ID and outcome.
 When multiple appends are queued, one local Raft proposal carries the
-accepted prefix as distinct entries. The owner adds no waiting time.
+accepted prefix as distinct entries. When two or more live requests
+overlap an uncommitted proposal, the leader may defer a partial inbox
+until the next quorum response, a full queue or a deadline. The same
+term and last index never renew the deadline. Its budget is one sixteenth
+of a tick capped at 4 ms, or 3.75 ms at the default tick. This budget
+limits intentional waiting. It cannot limit OS scheduling, a synchronous
+write, compaction or the separate extended-window lag guard. The first
+request, a lone producer and serial mode have no grouping wait. Ticks,
+transport, shutdown and cancellation continue during the interval.
+No extra request buffer is allocated. On admission the owner snapshots
+the available prefix once and checks each original context.
 It drains Ready before crossing a control or byte boundary. A cancellation
 cannot withdraw a replicated entry. The owner may consume a term-local
 request number on a rejected proposal. This prevents reuse and does not

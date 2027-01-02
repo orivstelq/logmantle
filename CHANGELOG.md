@@ -2,7 +2,9 @@
 
 ## v2.0.0
 
-* Take up to eight queued appends per turn without a wait timer. Set
+* Take up to eight queued appends per turn. A leader with two or more
+  live operations can briefly defer a partial queue during replication.
+  The budget is one sixteenth of a tick, capped at 4 ms. Set
   append_batch_size to 1 for the previous grouping behavior. Report
   the effective limit in diagnostics.
 * Store byte positions and lengths within a verified packed image as
