@@ -636,6 +636,35 @@ jobs:
         env:
           LOG_READER: ${{ github.token }}
         run: python3 -B scripts/retrieve-public.py --archive
+  admission:
+    if: contains(github.event.head_commit.message, '[round6]')
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ubuntu-26.04, macos-26]
+    steps:
+      - name: Admit checkout and pinned toolchain
+        shell: bash
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          echo "$ImageOS $ImageVersion"
+          uname -sm
+          python3 -B -c 'import os,shutil; paths=[".",os.environ["RUNNER_TEMP"],os.environ["RUNNER_TOOL_CACHE"]]; free=[shutil.disk_usage(p).free for p in paths]; print(free); raise SystemExit(int(min(free)<10000000000))'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Compare bounded admission under unchanged persistence
+        run: |
+          test -z "$(gofmt -l internal/nodehost)"
+          go test -race -count=3 -run 'Test(AdmissionRound|AppendBatch|NetworkQueuedAppends|BatchSyncFailure)' ./internal/nodehost
+          python3 -B scripts/round6.py
   compaction:
     if: contains(github.event.head_commit.message, '[turn6]')
     runs-on: ${{ matrix.system }}

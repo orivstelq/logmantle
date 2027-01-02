@@ -86,6 +86,8 @@ type accepted struct {
 type Host struct {
 	pacing lagPacer
 
+	groupReady chan struct{}
+
 	tickMS, tickDelayNS uint64
 	extended            bool
 
@@ -151,6 +153,7 @@ func StartLogged(ctx context.Context, cfg config.Config, events *slog.Logger) (*
 	ctx, cancel := context.WithCancel(ctx)
 	h := &Host{cluster: cfg.ClusterID, tickMS: uint64(r.TickMS), extended: r.Extended,
 		appendBatchSize: *r.AppendBatchSize,
+		groupReady:      make(chan struct{}, 1),
 		inbox:           make(chan request, limits.Operations), done: make(chan struct{}),
 		cancel: cancel, transport: transport, closing: make(chan struct{}), metrics: metrics, log: events, streamEnabled: stream != nil,
 	}
@@ -197,6 +200,7 @@ func (h *Host) run(ctx context.Context, n *consensus.Node, interval time.Duratio
 	// previous group before the next synchronous proposal write.
 	// Always return to the full select after one preferred packet.
 	preferred := false
+	var round admissionRound
 	wake := time.NewTimer(time.Hour)
 	wake.Stop()
 	defer wake.Stop()
@@ -223,6 +227,15 @@ func (h *Host) run(ctx context.Context, n *consensus.Node, interval time.Duratio
 				resume = wake.C
 			}
 		}
+		var filled <-chan struct{}
+		if requests != nil {
+			if delay := round.remaining(time.Now(), interval, h.view.Load(), h.appendBatchSize, len(requests)); delay > 0 {
+				requests = nil
+				filled = h.groupReady
+				wake.Reset(delay)
+				resume = wake.C
+			}
+		}
 		if !preferred && h.appendBatchSize > 1 && len(requests) > 0 {
 			select {
 			case packet := <-h.transport.Inbox():
@@ -240,6 +253,8 @@ func (h *Host) run(ctx context.Context, n *consensus.Node, interval time.Duratio
 		preferred = false
 		select {
 		case <-resume:
+			continue
+		case <-filled:
 			continue
 		case <-ctx.Done():
 			return nil
@@ -462,7 +477,14 @@ func (h *Host) doSized(ctx context.Context, kind requestKind, size int, run acti
 		h.metrics.queuedBytes.Add(-int64(size))
 		return consensus.Result{}, consensus.ErrStopped
 	case h.inbox <- req:
-		h.metrics.notePeak(len(h.inbox))
+		depth := len(h.inbox)
+		h.metrics.notePeak(depth)
+		if h.appendBatchSize > 1 && depth >= h.appendBatchSize {
+			select {
+			case h.groupReady <- struct{}{}:
+			default:
+			}
+		}
 	default:
 		h.metrics.queuedBytes.Add(-int64(size))
 		if kind != readRequest {
