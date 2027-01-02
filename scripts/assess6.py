@@ -72,6 +72,24 @@ def extended(t, window):
     return cost
 
 
+def periodic(t):
+    previous = t["Before"]["AtNS"]
+    skew = slowest = 0
+    for o in t["Series"] or []:
+        starts, elapsed = o["StatusStartNS"], o["StatusNS"]
+        require(not o["Errors"] and o["StatusErrors"] == [[0]*32]*3 and
+                [s["ID"] for s in o["Status"]] == [1, 2, 3], "periodic results")
+        require(len(starts) == len(elapsed) == 3 and
+                all(type(v) is int for v in starts+elapsed+[o["AtNS"], o["StartedNS"]])
+                and previous <= o["StartedNS"] <= min(starts) and min(elapsed) > 0
+                and max(s+d for s, d in zip(starts, elapsed)) <= o["AtNS"]
+                <= t["Foreground"]["AtNS"], "periodic intervals")
+        previous = o["AtNS"]
+        skew = max(skew, max(starts)-min(starts))
+        slowest = max(slowest, max(elapsed))
+    return dict(observations=len(t["Series"] or []), skew_ns=skew, status_ns=slowest)
+
+
 def evaluate(c, t):
     mode, size, arm, n = (c[k] for k in ("mode", "size", "arm", "n"))
     count = audit["number"](t["Success"])
@@ -114,6 +132,7 @@ def evaluate(c, t):
     rss, gap = audit["rss"](t)
     result.update(peak=rss, gap_ms=gap/1e6)
     require(all(not o["Errors"] for o in (t["Series"] or [])+[t["Foreground"]]), "status")
+    result.update(periodic(t))
     if arm not in ("c6", "sequence"):
         audit["history"](t, revised)
         return result

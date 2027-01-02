@@ -48,8 +48,9 @@ var (
 )
 
 type observation struct {
-	StatusErrors [3][32]byte
-	StatusNS     [3]int64
+	StatusErrors  [3][32]byte
+	StatusStartNS [3]int64
+	StatusNS      [3]int64
 
 	StartedNS int64
 	Errors    []string
@@ -186,16 +187,38 @@ func readStatus(client *http.Client, addr string, id uint64, out *consensus.Stat
 }
 
 func (g *trialGroup) observe(skip uint64) observation {
+	return g.sweep(skip, false)
+}
+
+// Only periodic observations fan out. Keep the original order for
+// readiness, recovery and all foreground and terminal barriers.
+func (g *trialGroup) sweep(skip uint64, parallel bool) observation {
 	s := observation{StartedNS: time.Since(g.start).Nanoseconds()}
-	for i, addr := range g.ports[6:] {
-		if uint64(i+1) == skip {
-			continue
-		}
+	var wg sync.WaitGroup
+	var failed [3]bool
+	read := func(i int, addr string) {
 		start := time.Now()
+		s.StatusStartNS[i] = start.Sub(g.start).Nanoseconds()
 		err := readStatus(&g.http, addr, uint64(i+1), &s.Status[i])
 		s.StatusNS[i] = time.Since(start).Nanoseconds()
 		if err != nil {
 			s.StatusErrors[i] = sha256.Sum256([]byte(err.Error()))
+			failed[i] = true
+		}
+	}
+	for i, addr := range g.ports[6:] {
+		if uint64(i+1) == skip {
+			continue
+		}
+		if parallel {
+			wg.Go(func() { read(i, addr) })
+		} else {
+			read(i, addr)
+		}
+	}
+	wg.Wait()
+	for _, bad := range failed {
+		if bad {
 			s.Errors = append(s.Errors, "unknown")
 		}
 	}
@@ -845,7 +868,7 @@ func qualification(binary string, batch int) (t trialResult, err error) {
 			case <-stop:
 				return
 			case <-tick.C:
-				t.Series = append(t.Series, g.observe(0))
+				t.Series = append(t.Series, g.sweep(0, true))
 			}
 		}
 	}()

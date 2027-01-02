@@ -291,3 +291,23 @@ After an isolated owner returns in a new term, lookup must resolve
 the exact 64 offsets without additional appends in the simulated case.
 In the competing-owner case a missing receipt must stay unknown until
 the separate idempotent request. These results cannot fill old gaps.
+
+Darwin replay 164963409724 validated 1920 of 1921 rows. The 16-producer
+rates were 698.46, 698.95, 489.62, 504.25 and 507.00/s. Single-producer
+median p95 was 16.90 ms. Steady and turnover recovery medians were
+754.80 and 739.76 ms. Peak required RSS was 245.375 MiB and worst write
+ratio 2.398. The hour confirmed 35857 appends, 64 shared advances and
+70 local compactions and removals per voter. Inline reached 823.72 MiB
+and 4.784. The short 400/s run missed 188 slots (184 busy, three late,
+one setup) and the longer run missed 2329 (2257 busy, 68 late, four
+setup). At 1000/s, 5324 busy, 59 late and 11 setup misses left 4606
+confirmations. Neither platform established zero misses at 400/s.
+
+In compare-16384-4-079-paired-c5 the historical server confirmed all
+512 measured calls but the first periodic request in a sweep failed.
+Durations were 354.81, 89.28 and 4.04 ms. The last observed syncs on
+the three voters took 688, 685 and 682 ms. A common delay is plausible.
+The data do not identify its source. With sequential polls, starting
+the third request waited over 444 ms. Preserve the timeout and all
+four incomplete rows. Run 53245213639 failed disposition. The raw
+inventory contains 147907619 compressed bytes in 45 parts at ac939fb.

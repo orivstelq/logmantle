@@ -122,3 +122,17 @@ campaign. Record evidence outside the tested source tree. After merge
 verify tree identity and CI, rebuild and compare before tagging. Verify
 draft assets before publication. Anonymous downloads and live Pages
 are subsequent checks and must pass before reporting a verified release.
+
+## Periodic observations, 2027-01-02
+
+Starting with the next candidate the current driver launches all three
+periodic status reads in one sweep. Each retains its original 350 ms HTTP
+timeout. Record each start and elapsed time, wait for all responses and
+reject any failed voter. Never overlap consecutive sweeps. Keep the
+1 s cadence (5 s during endurance), polling order at operation barriers,
+recovery probes, RSS samples, workloads and historical drivers unchanged.
+This bounds avoidable cross-voter skew when the first request stalls.
+It cannot repair a lost observation. Earlier sequential sweeps remain
+separate under the original driver hashes. Check raw start and end
+times independently. Report the maximum start skew and longest request
+in nanoseconds. Preserve the same thresholds and failure rules.

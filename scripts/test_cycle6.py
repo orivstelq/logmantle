@@ -5,7 +5,7 @@ import hashlib
 import json
 import unittest
 
-from assess6 import evaluate, quantiles, series, verify_recovery
+from assess6 import evaluate, periodic, quantiles, series, verify_recovery
 from decision6 import bound, check_env, extended_target, inventory
 from inspect6 import inspect
 from plan6 import cell, plan, placements, provenance, rows
@@ -160,6 +160,22 @@ class Contract(unittest.TestCase):
                         placements("macos-26")
                 finally:
                     plan["mac_jobs"][job] = group
+
+    def test_periodic(self):
+        t = fixture()
+        sample = dict(t["Before"], StatusStartNS=[4, 6, 5], StatusNS=[9, 2, 5],
+                      StatusErrors=[[0]*32]*3, StartedNS=3, AtNS=13)
+        t["Series"] = [sample]
+        self.assertEqual(periodic(t), dict(observations=1, skew_ns=2, status_ns=9))
+        for bad in (dict(AtNS=12), dict(StatusNS=[9, 0, 1]), dict(StartedNS=1),
+                    dict(Errors=["unknown"]), dict(StatusErrors=[[1]*32]*3),
+                    dict(StatusStartNS=[5, 6]), dict(Status=sample["Status"][1:])):
+            t["Series"] = [dict(sample, **bad)]
+            with self.assertRaises(ValueError):
+                periodic(t)
+        t["Series"] = [sample, sample]
+        with self.assertRaises(ValueError):
+            periodic(t)
 
     def test_comparison_strata(self):
         shard = "compare-16384-1"
