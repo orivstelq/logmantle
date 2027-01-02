@@ -1,0 +1,140 @@
+package consensus
+
+import (
+	"bytes"
+	"errors"
+	"strconv"
+	"testing"
+
+	"github.com/orivstelq/logmantle/internal/storage/faultfs"
+)
+
+// Reproduce the prefix, isolation, pre-vote window and term transition
+// separately. Logical ticks do not reproduce the runner's device latency.
+func TestInterruptedHourPrefix(t *testing.T) {
+	c := &testNetwork{snapshotEntries: 512, packed: true}
+	for id := uint64(1); id <= 3; id++ {
+		c.disks[id] = faultfs.New()
+		c.restart(t, id)
+	}
+	c.elect(t, 2)
+	n := c.nodes[2]
+	finish := func(ticket Ticket, err error) Result {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := n.Drain(); err != nil {
+			t.Fatal(err)
+		}
+		c.pump(t)
+		return receipt(t, ticket)
+	}
+	if r := finish(n.SetRetention("client", 512, 512<<10, 3000)); r.Err != nil {
+		t.Fatal(r)
+	}
+	body := bytes.Repeat([]byte{0x6a}, 1024)
+	for i := range 480 {
+		r := finish(n.Produce("client", "producer-"+strconv.Itoa(64+i%8), uint64(i/8+1), body, 3000))
+		if r.Err != nil || r.Duplicate || r.Offset != uint64(i+1) {
+			t.Fatal("warm", i, r)
+		}
+	}
+	for i := uint64(1); i <= 31572; i++ {
+		r := finish(n.Produce("client", "producer-0", i, body, 3000))
+		if r.Err != nil || r.Duplicate || r.Offset != 480+i {
+			t.Fatal("prefix", i, r)
+		}
+	}
+	check := func(high uint64) {
+		t.Helper()
+		for _, peer := range c.nodes[1:] {
+			s := peer.Status()
+			if s.Events != high || s.FirstReadableOffset != high-511 || s.RetainedBytes != 512<<10 {
+				t.Fatal("window", s.ID, s.Events, s.FirstReadableOffset, s.RetainedBytes)
+			}
+			if _, ok := peer.AppliedEvent(high - 512); ok {
+				t.Fatal("expired offset readable")
+			}
+			for offset := high - 511; offset <= high; offset++ {
+				e, ok := peer.AppliedEvent(offset)
+				if !ok || e.Payload != string(body) {
+					t.Fatal("bad payload", s.ID, offset)
+				}
+			}
+		}
+	}
+	check(32052)
+	t.Log("prefix", n.Status().Term, n.Status().Applied, n.Status().Events, n.Status().Diagnostics.Compactions)
+	c.blocked[2] = true
+	pending, err := n.Produce("client", "producer-0", 31573, body, 3000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Voter 1 started pre-vote 892 ms after the last heartbeat. No
+	// Ready completion or receipt from voter 2 while its sync is stuck.
+	for range 892 / 60 {
+		for _, id := range []int{1, 3} {
+			if err := c.nodes[id].ControlledTick(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	noReceipt(t, pending)
+	n = c.nodes[1]
+	if err := n.Campaign(); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Drain(); err != nil {
+		t.Fatal(err)
+	}
+	c.pump(t)
+	noReceipt(t, pending)
+	if err := c.nodes[2].Drain(); err != nil {
+		t.Fatal(err)
+	}
+	c.pump(t)
+	noReceipt(t, pending)
+	c.blocked[2] = false
+	for range 4 {
+		if err := n.Tick(); err != nil {
+			t.Fatal(err)
+		}
+		if err := n.Drain(); err != nil {
+			t.Fatal(err)
+		}
+		c.pump(t)
+	}
+	if r := receipt(t, pending); !errors.Is(r.Err, ErrUnknown) {
+		t.Fatal("stale response", r)
+	}
+	check(32052)
+	t.Log("successor", n.Status().Term, n.Status().Applied, n.Status().Events)
+	lookups := func() {
+		t.Helper()
+		if r := finish(n.LookupReceipt("client", "producer-0", 31572, body, 3000)); r.Err != nil || !r.Duplicate || r.Offset != 32052 {
+			t.Fatal("acknowledged receipt", r)
+		}
+		if r := finish(n.LookupReceipt("client", "producer-0", 31573, body, 3000)); !errors.Is(r.Err, ErrReceiptUnknown) {
+			t.Fatal("absent receipt", r)
+		}
+	}
+	lookups()
+	for id := uint64(1); id <= 3; id++ {
+		c.nodes[id].Stop()
+		c.disks[id].PowerLoss()
+		c.restart(t, id)
+	}
+	c.elect(t, 3)
+	n = c.nodes[3]
+	check(32052)
+	lookups()
+	for _, duplicate := range []bool{false, true} {
+		r := finish(n.Produce("client", "producer-0", 31573, body, 3000))
+		if r.Err != nil || r.Duplicate != duplicate || r.Offset != 32053 {
+			t.Fatal("retry", r)
+		}
+	}
+	check(32053)
+	t.Log("after cold restart and explicit replay", n.Status().Term, n.Status().Events)
+}

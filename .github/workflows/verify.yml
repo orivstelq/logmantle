@@ -147,3 +147,62 @@ jobs:
         env:
           LOG_READER: ${{ github.token }}
         run: python3 -B scripts/evidence_readback.py
+  flush_witness:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/evidence/cycle-6' && github.repository == 'orivstelq/logmantle' && contains(github.event.head_commit.message, '[flush6]')
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ubuntu-26.04, ubuntu-24.04]
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 85
+    steps:
+      - name: Admit checkout and pinned toolchain
+        shell: bash
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          echo "$ImageOS $ImageVersion"
+          uname -sm
+          python3 -B -c 'import os,shutil; paths=[".",os.environ["RUNNER_TEMP"],os.environ["RUNNER_TOOL_CACHE"]]; free=[shutil.disk_usage(p).free for p in paths]; print(free); raise SystemExit(int(min(free)<10000000000))'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Time actual file and directory syncs without the engine
+        run: python3 -B scripts/evidence_flush.py
+  prefix_replay:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/evidence/cycle-6' && github.repository == 'orivstelq/logmantle' && contains(github.event.head_commit.message, '[prefix6]')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - name: Admit checkout and pinned toolchain
+        shell: bash
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          echo "$ImageOS $ImageVersion"
+          uname -sm
+          python3 -B -c 'import os,shutil; paths=[".",os.environ["RUNNER_TEMP"],os.environ["RUNNER_TOOL_CACHE"]]; free=[shutil.disk_usage(p).free for p in paths]; print(free); raise SystemExit(int(min(free)<10000000000))'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Replay the interrupted prefix with one additional test and unchanged product sources
+        run: |
+          sha=3ac3f28ff15bc0810344d1b724e4b998c6532a7f
+          test "$(git rev-parse "$sha^{tree}")" = d5f3b911c50dfca75c430ad33fcc2bc382dc7c68
+          test "$(git rev-parse origin/release/v2.0.0)" = "$sha"
+          src="$(mktemp -d "$RUNNER_TEMP/prefix.XXXXXXXX")"
+          git archive "$sha" | tar -x -C "$src"
+          target="$src/internal/consensus/observed_hour_test.go"
+          test ! -e "$target"
+          cp scripts/evidence_hour.txt "$target"
+          sha256sum "$target"
+          cd "$src"
+          test -z "$(gofmt -l internal/consensus)"
+          go test -count=1 -v -timeout=35m -run '^TestInterruptedHourPrefix$' ./internal/consensus
