@@ -311,3 +311,73 @@ The data do not identify its source. With sequential polls, starting
 the third request waited over 444 ms. Preserve the timeout and all
 four incomplete rows. Run 53245213639 failed disposition. The raw
 inventory contains 147907619 compressed bytes in 45 parts at ac939fb.
+
+## Fifth campaign, 2027-01-02
+
+Run 53270418914 tested 3ac3f28. Linux replay 164985462942 validated
+1920 rows, including all four 128 MiB windows and every comparison.
+Each 128 MiB run confirmed 32768 calls and two complete advances.
+Darwin replay 165044675284 validated 1466 rows. The inventory at
+4917e10 on evidence/cycle-6 preserves 3388 records including both
+invalid rows. Keep the other 454 missing. No prior row substitutes
+for a failed, canceled or incomplete run.
+
+| Measurement | Linux | Darwin |
+| --- | ---: | ---: |
+| Median 16-producer rate per second | 2401.45 | 404.66 |
+| Median single-producer p95 ms | 4.33 | 20.10 |
+| Steady recovery median ms | 723.66 | 751.34 |
+| Turnover recovery median ms | 638.42 | 647.05 |
+| Largest validated required RSS MiB | 219.91 | 250.00 |
+| Worst validated required voter write ratio | 2.410 | 2.394 |
+| Confirmed hour writes | 31572 interrupted | 36010 |
+| Common hour advances | incomplete | 65 |
+| Misses among 4000 scheduled slots | 14 | 347 |
+| Misses among 24000 scheduled slots | 7 | 2825 |
+| Misses among 10000 scheduled slots at 1000/s | 179 | 5664 |
+
+The Linux hour stopped after 2749.739 s. Voter 2 reported a 1326 ms
+sync. No compaction occurred between the last periodic observation
+and the failed call. Voter 1 began pre-vote about 892 ms after the
+last heartbeat. Term 3 converged at applied index 32058 and event
+32052, consistent with 480 warmups and 31572 confirmations. The new
+leader returned code 5 to a lookup for sequence 31573. Preserve the
+unknown result. No evidence establishes loss of a confirmed write.
+
+Diagnostic run 53277508942 used the exact candidate sources plus a
+test file. Job 164992345755 reproduced term 2, applied index 32057,
+62 compactions and all 512 retained payloads, then the new term and
+applied index. After cold restart, the explicit retry created offset
+32053 once and returned it again as a duplicate. This cannot resolve
+the original unknown. Separate one-hour tests without Logmantle
+recorded two append-file syncs above 600 ms on Ubuntu 26.04 (maximum
+642.66 ms) and a 539.28 ms maximum on Ubuntu 24.04. This supports an
+environmental contribution without establishing the exact cause.
+See docs/benchmarks/v2/records/hour-53270418914.json at 3a72896 on
+evidence/cycle-6.
+
+Darwin extended128-001-window-c6 confirmed all 32768 calls. Voter 1
+missed a periodic status deadline after 352.72 ms. Voters 2 and 3
+responded in 1.39 and 1.47 ms. Job 164976109417 had runner ID zero
+and no steps. GitHub canceled it without executing the 16 KiB cells
+at one and four producers. The missing records explain the retention
+failure. The downstream disposition correctly blocked promotion.
+
+### Status collection
+
+Run 53285081183 compared the original handler with fresh runtime
+metrics without a global allocation cache flush. The median of five
+collection benchmarks fell from 22.710 microseconds for the original
+allocator read alone to 0.764 for the full Linux probe. On Darwin the
+figures were 41.591 and 1.057 microseconds. In 128 MiB windows the
+default-cap status p95 moved from 1.70 to 1.44 ms on Linux and from
+9.64 to 3.58 ms on Darwin. All paired runs completed. Darwin cap 64
+elapsed time increased from 83.84 to 90.26 s. A specific timeout
+cannot be attributed to allocator sampling from those controls alone.
+
+The revised status records the longest sync over 25 ms and its
+target even after later syncs. Request the second pair of Darwin
+runners after the first pair exits. Preserve the same 1921 rows per
+platform, placements, deadlines, guards, concurrency and thresholds.
+The focused checks at c55fa28 and five PR jobs passed. The voter
+binary changed, so fresh candidate measurements are required.

@@ -81,6 +81,14 @@
     {
       "commit": "732f56b2ee6829b0bd0717bb9ed4fe474dbc9102",
       "run": 53269426199
+    },
+    {
+      "commit": "5ba437d54ba7030992149913cb14d0c325ddce51",
+      "run": 53285081183
+    },
+    {
+      "commit": "c55fa2832be8be57c37f86774b1cec3f5402e4ae",
+      "run": 53286514354
     }
   ],
   "campaigns": [
@@ -176,6 +184,31 @@
         "C6-16"
       ],
       "readback": 164965729849
+    },
+    {
+      "commit": "3ac3f28ff15bc0810344d1b724e4b998c6532a7f",
+      "tree": "d5f3b911c50dfca75c430ad33fcc2bc382dc7c68",
+      "run": 53270418914,
+      "verify": 53270424426,
+      "attempt": 1,
+      "decision": "HOLD",
+      "linuxReplay": 164985462942,
+      "macReplay": 165044675284,
+      "evidence": "4917e107843811374dab3aa1541c9181ca8f4237",
+      "path": "docs/benchmarks/v2/records/53270418914/index.json",
+      "rows": 3388,
+      "missing": 454,
+      "invalid": 2,
+      "unassigned": [
+        164976109417
+      ],
+      "failures": [
+        "HOUR",
+        "EXT",
+        "CMP",
+        "C6-16"
+      ],
+      "readback": 165198132972
     }
   ]
 }
