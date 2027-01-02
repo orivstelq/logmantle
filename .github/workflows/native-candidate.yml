@@ -890,6 +890,7 @@ jobs:
           python3 -B scripts/test_qualification_guard.py -v
           python3 -B scripts/test_candidate.py -v
           python3 -B scripts/test_cycle6.py -v
+          go test -race -count=3 -run '^TestStatus(Runtime|SlowSync)$' ./internal/nodehost
           python3 -B scripts/plan6.py | sha256sum
   study_linux:
     name: measure ubuntu-26.04 ${{ matrix.shard }}
@@ -964,7 +965,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        shard: ${{ fromJSON(contains(github.event.head_commit.message, '[cycle6]') && '["native-load","native-small","native-wide","native-bulk"]' || '["check"]') }}
+        shard: ${{ fromJSON(contains(github.event.head_commit.message, '[cycle6]') && '["native-load","native-small"]' || '["check"]') }}
     steps:
       - name: Admit checkout and pinned toolchain
         shell: bash
@@ -989,8 +990,40 @@ jobs:
             LOGMANTLE_CALIBRATE=1 go test -count=1 -v -run TestGeneratorCalibration ./tools/benchmark
           fi
           python3 -B scripts/run6.py "$SHARD"
+  study_mac_large:
+    name: measure macos-26 ${{ matrix.shard }}
+    needs: [contract, study_mac]
+    if: always() && needs.contract.result == 'success' && contains(github.event.head_commit.message, '[cycle6]') && !cancelled()
+    runs-on: macos-26
+    timeout-minutes: 280
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        shard: [native-wide, native-bulk]
+    steps:
+      - name: Admit checkout and pinned toolchain
+        shell: bash
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          echo "$ImageOS $ImageVersion"
+          uname -sm
+          python3 -B -c 'import os,shutil; paths=[".",os.environ["RUNNER_TEMP"],os.environ["RUNNER_TOOL_CACHE"]]; free=[shutil.disk_usage(p).free for p in paths]; print(free); raise SystemExit(int(min(free)<10000000000))'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Run serialized shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          python3 -B scripts/run6.py "$SHARD"
   replay_mac:
-    needs: [study_mac, capacity, darwin]
+    needs: [study_mac, study_mac_large, capacity, darwin]
     if: always() && (contains(github.event.head_commit.message, '[cycle6]') || contains(github.event.head_commit.message, '[check6]'))
     permissions:
       actions: read
@@ -1019,7 +1052,7 @@ jobs:
           MODE: ${{ contains(github.event.head_commit.message, '[cycle6]') && 'full' || 'check' }}
         run: python3 -B scripts/decision6.py macos-26 "$MODE"
   evidence:
-    needs: [study_linux, study_mac]
+    needs: [study_linux, study_mac, study_mac_large]
     if: ${{ always() && github.repository == 'orivstelq/logmantle' && github.ref == 'refs/heads/release/v2.0.0' && github.event_name == 'push' && contains(github.event.head_commit.message, '[cycle6]') }}
     permissions:
       actions: read
@@ -1048,7 +1081,7 @@ jobs:
         run: python3 -B scripts/pack6.py
   disposition:
     if: always() && contains(github.event.head_commit.message, '[cycle6]')
-    needs: [contract, evidence, study_linux, study_mac, replay_linux, replay_mac, capacity, verify, darwin, formats, compatibility]
+    needs: [contract, evidence, study_linux, study_mac, study_mac_large, replay_linux, replay_mac, capacity, verify, darwin, formats, compatibility]
     permissions:
       contents: read
       actions: read

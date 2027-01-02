@@ -85,6 +85,8 @@ def read_shard(root, log, identity, system, shard, builds, job):
                                                   if o["Errors"]][:3],
                       lifecycle=t["ExtendedCheck"]["Stage"], errors=len(errors),
                       unresolved=sum(not f["ResolvedOffset"] for f in errors),
+                      longest=[s.get("Diagnostics", {}).get("LongestSlowSync")
+                               for s in t["After"]["Status"]],
                       sync=[s.get("Diagnostics", {}).get("LastSlowSync")
                             for s in t["After"]["Status"]])),
                       flush=True)

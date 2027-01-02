@@ -4,6 +4,7 @@ import (
 	"runtime"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/orivstelq/logmantle/internal/consensus"
 )
@@ -48,4 +49,34 @@ func BenchmarkStatusRuntime(b *testing.B) {
 			observeRuntime(&s)
 		}
 	})
+}
+
+func TestStatusSlowSync(t *testing.T) {
+	m := newMetrics()
+	var d consensus.Diagnostics
+	m.observeSync("wal", 25*time.Millisecond)
+	m.fill(&d, 0)
+	if d.LongestSlowSync != [3]uint64{} || d.LastSlowSync != [2]uint64{} {
+		t.Fatal("slow boundary")
+	}
+	for i, target := range []string{"wal", "manifest", "snapshot", "directory", "other"} {
+		m.observeSync(target, time.Duration(50+i)*time.Millisecond)
+		m.fill(&d, 0)
+		if d.LongestSlowSync != [3]uint64{d.LastSlowSync[0], d.LastSlowSync[1], uint64(i + 1)} {
+			t.Fatal("target", target, d.LongestSlowSync)
+		}
+	}
+	var wg sync.WaitGroup
+	for i := range 64 {
+		wg.Go(func() {
+			m.observeSync("wal", time.Duration(1263+i)*time.Millisecond)
+		})
+	}
+	wg.Wait()
+	m.observeSync("directory", 448*time.Millisecond)
+	m.fill(&d, 0)
+	if d.LongestSlowSync[1] != 1326000000 || d.LongestSlowSync[2] != 1 ||
+		d.LastSlowSync[1] != 448000000 || d.SyncBuckets[4] != 70 {
+		t.Fatal("lost peak or double count", d)
+	}
 }

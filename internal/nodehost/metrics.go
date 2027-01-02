@@ -17,7 +17,7 @@ type nodeMetrics struct {
 	age, peak, groups, items, bytes atomic.Uint64
 	queuedBytes                     atomic.Int64
 	buckets                         [5]atomic.Uint64
-	slowSync                        atomic.Pointer[[2]uint64]
+	slowSync                        atomic.Pointer[slowRecord]
 
 	registry                              *prometheus.Registry
 	admission, operations, unknown, dedup *prometheus.CounterVec
@@ -150,6 +150,40 @@ func (m *nodeMetrics) observe(kind string, mutation bool, start time.Time, r con
 	}
 }
 
+type slowRecord struct {
+	last [2]uint64
+	peak [3]uint64
+}
+
+// Keep the original last observation and one bounded high-water record.
+// Do not lose the initiating stall behind a slower-than-normal catch-up.
+func (m *nodeMetrics) recordSlow(target string, elapsed time.Duration) {
+	var kind uint64
+	switch target {
+	case "wal":
+		kind = 1
+	case "manifest":
+		kind = 2
+	case "snapshot":
+		kind = 3
+	case "directory":
+		kind = 4
+	default:
+		kind = 5
+	}
+	now, ns := uint64(time.Now().UnixNano()), uint64(elapsed)
+	for {
+		prior := m.slowSync.Load()
+		next := &slowRecord{last: [2]uint64{now, ns}, peak: [3]uint64{now, ns, kind}}
+		if prior != nil && prior.peak[1] >= ns {
+			next.peak = prior.peak
+		}
+		if m.slowSync.CompareAndSwap(prior, next) {
+			return
+		}
+	}
+}
+
 func (m *nodeMetrics) observeSync(target string, elapsed time.Duration) {
 	m.sync.Observe(elapsed.Seconds())
 	m.syncTarget.WithLabelValues(target).Observe(elapsed.Seconds())
@@ -162,7 +196,7 @@ func (m *nodeMetrics) observeSync(target string, elapsed time.Duration) {
 	}
 	m.buckets[i].Add(1)
 	if i == len(m.buckets)-1 {
-		m.slowSync.Store(&[2]uint64{uint64(time.Now().UnixNano()), uint64(elapsed)})
+		m.recordSlow(target, elapsed)
 	}
 }
 func (m *nodeMetrics) notePeak(n int) {
@@ -185,7 +219,8 @@ func (m *nodeMetrics) fill(d *consensus.Diagnostics, n int) {
 	d.QueueWaitNS = m.age.Load()
 	d.Groups, d.GroupAppends, d.GroupBytes = m.groups.Load(), m.items.Load(), m.bytes.Load()
 	if slow := m.slowSync.Load(); slow != nil {
-		d.LastSlowSync = *slow
+		d.LastSlowSync = slow.last
+		d.LongestSlowSync = slow.peak
 	}
 	for i := range d.SyncBuckets {
 		d.SyncBuckets[i] = m.buckets[i].Load()

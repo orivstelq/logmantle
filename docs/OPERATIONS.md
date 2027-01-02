@@ -34,6 +34,20 @@ Initialize each new voter once with `logmantle node init --file node.toml`. Star
 
 ## Inspect and operate
 
+The loopback status response samples runtime counters on demand. The
+heap, stack and released memory fields overlap. Use process measurements
+for RSS. In Diagnostics, LastSlowSync records the most recent observed
+sync over 25 ms as Unix nanoseconds and duration in nanoseconds.
+LongestSlowSync adds the target of the longest such observation since
+process start. Read its three numbers as observation time, duration and
+target (1 WAL, 2 manifest, 3 snapshot, 4 directory, 5 other). Zero means
+no observation. A missing field on an older binary is unavailable.
+For a group of Linux extended parts, timings cover each file's own
+sync and are reported together after the barrier. Never sum these
+overlapping durations. Correlate them with turn age, term changes and
+the per-target histogram. A stall alone cannot establish the outcome
+of a write. Reconcile the exact producer, sequence and payload.
+
 Use `logmantle node status --file node.toml` to inspect lifecycle state, term, known leader, durable commit, applied index, event high-water mark and capacity. On the leader, Followers gives each follower ID, acknowledged match index and lag in Raft entries relative to the durable last index. The Prometheus gauge logmantle_raft_replication_lag_entries uses a fixed voter label. These counts include bookkeeping and uncommitted entries. A follower can be healthy while refusing leader operations. Readiness performs a bounded quorum read. Use `/metrics` on the loopback operator endpoint for operation latency and admission, peer queue and delivery, storage synchronization and capacity metrics.
 
 Pass `--target`, `--cluster`, `--node`, `--ca`, `--cert` and `--key` to the client. Use the reported voter hint after a not-leader response. Use the original principal, producer, sequence and payload when retrying a mutation whose result is uncertain. A transport timeout may follow durable commitment. Checkpoints store acknowledged consumer progress in the log.

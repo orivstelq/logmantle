@@ -83,6 +83,9 @@ type Diagnostics struct {
 	// LastSlowSync holds the completion time (Unix ns) and elapsed ns
 	// of the most recent sync in the slowest histogram bucket.
 	LastSlowSync [2]uint64
+	// LongestSlowSync records the process maximum above 25 ms as
+	// observation time (Unix ns), duration (ns) and storage target ID.
+	LongestSlowSync [3]uint64
 
 	storage.Ownership
 	storage.Lifecycle
