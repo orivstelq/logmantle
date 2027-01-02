@@ -27,19 +27,20 @@ import (
 const samples = 128
 
 type result struct {
-	Operation          string   `json:"operation"`
-	Payload            int      `json:"payload_bytes"`
-	Concurrency        int      `json:"concurrency"`
-	Attempts           int      `json:"attempts"`
-	Successes          int      `json:"successes"`
-	ErrorCount         int      `json:"error_count"`
-	Ambiguous          int      `json:"ambiguous_count"`
-	Seconds            float64  `json:"seconds"`
-	OpsPerSecond       float64  `json:"successful_ops_per_second"`
-	Medians            pcts     `json:"latency_ms"`
-	WriteBytes         uint64   `json:"bytes_written,omitempty"`
-	WriteAmplification float64  `json:"write_amplification,omitempty"`
-	Errors             []string `json:"errors,omitempty"`
+	Raw                []time.Duration `json:"successful_latency_ns,omitempty"`
+	Operation          string          `json:"operation"`
+	Payload            int             `json:"payload_bytes"`
+	Concurrency        int             `json:"concurrency"`
+	Attempts           int             `json:"attempts"`
+	Successes          int             `json:"successes"`
+	ErrorCount         int             `json:"error_count"`
+	Ambiguous          int             `json:"ambiguous_count"`
+	Seconds            float64         `json:"seconds"`
+	OpsPerSecond       float64         `json:"successful_ops_per_second"`
+	Medians            pcts            `json:"latency_ms"`
+	WriteBytes         uint64          `json:"bytes_written,omitempty"`
+	WriteAmplification float64         `json:"write_amplification,omitempty"`
+	Errors             []string        `json:"errors,omitempty"`
 }
 
 type pcts struct {
@@ -126,6 +127,7 @@ func summarize(name string, payload, workers int, elapsed time.Duration, stats [
 		r.OpsPerSecond = float64(r.Successes) / elapsed.Seconds()
 	}
 	if len(durations) > 0 {
+		r.Raw = append(r.Raw, durations...)
 		sort.Slice(durations, func(i, j int) bool { return durations[i] < durations[j] })
 		percentile := func(p float64) float64 {
 			i := int(math.Ceil(float64(len(durations))*p)) - 1
@@ -162,7 +164,7 @@ func (f *countingFile) Write(data []byte) (int, error) {
 
 func storageTrial(dir string, size int) ([]result, error) {
 	filesystem := new(countingFS)
-	opts := storage.Options{Identity: config.Config{ClusterID: "benchmark", NodeID: 1}, FS: filesystem}
+	opts := storage.Options{V2: true, Identity: config.Config{ClusterID: "benchmark", NodeID: 1}, FS: filesystem}
 	log, err := storage.Open(dir, opts)
 	if err != nil {
 		return nil, err
@@ -220,23 +222,45 @@ func systemText(binary string, args ...string) string {
 func main() {
 	binary := flag.String("binary", "bin/logmantle", "native Logmantle executable to benchmark")
 	storageName := flag.String("storage", "native temporary directory", "verified storage environment description")
-	workload := flag.String("workload", "full", "full suite, append (1 and 8 producers), or burst (8 producers in rounds)")
-	batchSize := flag.Int("append-batch-size", 1, "runtime append batch size on every voter (1 to 8)")
+	workload := flag.String("workload", "full", "full, append, burst, matrix, or turnover")
+	batchSize := flag.Int("append-batch-size", 1, "runtime append batch size on every voter (1 to 64)")
 	flag.Parse()
 	if *batchSize < 1 || *batchSize > config.MaxAppendBatchSize {
 		fmt.Fprintf(os.Stderr, "append-batch-size must be between 1 and %d\n", config.MaxAppendBatchSize)
 		os.Exit(2)
 	}
+	if *trialMode != "" {
+		omitBatch = true
+		flag.Visit(func(f *flag.Flag) {
+			if f.Name == "append-batch-size" {
+				omitBatch = false
+			}
+		})
+		t, err := qualification(*binary, *batchSize)
+		if e := json.NewEncoder(os.Stdout).Encode(t); e != nil {
+			fmt.Fprintln(os.Stderr, e)
+			os.Exit(1)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	var sizes, concurrencies []int
 	switch *workload {
 	case "full":
 		sizes, concurrencies = []int{128, 1024, 16384}, []int{1, 4}
+	case "matrix":
+		sizes, concurrencies = []int{1024, 128, 16384}, []int{16, 1, 4, 64}
+	case "turnover":
+		sizes, concurrencies = []int{1024}, []int{16}
 	case "append":
 		sizes, concurrencies = []int{1024}, []int{1, 8}
 	case "burst":
 		sizes, concurrencies = []int{1024}, []int{8}
 	default:
-		fmt.Fprintln(os.Stderr, "workload must be full, append or burst")
+		fmt.Fprintln(os.Stderr, "workload must be full, append, burst, matrix or turnover")
 		os.Exit(2)
 	}
 	path, err := filepath.Abs(*binary)

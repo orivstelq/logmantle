@@ -73,6 +73,10 @@ func (s *simulation) invokeOperation(op Operation, deadline uint64) {
 		err = consensus.ErrStopped
 	case op.Kind == "append":
 		ticket, err = s.nodes[node].Append(op.Payload, s.now+deadline)
+	case op.Kind == "receipt":
+		ticket, err = s.nodes[node].LookupReceipt(op.Actor, op.Producer, op.Sequence, []byte(op.Payload), s.now+deadline)
+	case op.Kind == "retention":
+		ticket, err = s.nodes[node].SetRetention(op.Actor, uint64(op.Count), uint64(op.Bytes), s.now+deadline)
 	case op.Kind == "produce":
 		ticket, err = s.nodes[node].Produce(op.Actor, op.Producer, op.Sequence, []byte(op.Payload), s.now+deadline)
 	case op.Kind == "checkpoint":
@@ -158,7 +162,15 @@ func (s *simulation) poll(disks [4]durableState) {
 }
 
 func semanticError(err error) string {
+	var expired *consensus.OffsetExpired
+	if errors.As(err, &expired) {
+		return "offset-expired"
+	}
 	switch {
+	case errors.Is(err, consensus.ErrReceiptExpired):
+		return "expired"
+	case errors.Is(err, consensus.ErrReceiptUnknown):
+		return "absent"
 	case errors.Is(err, consensus.ErrSequence):
 		return "sequence"
 	case errors.Is(err, consensus.ErrConflict):

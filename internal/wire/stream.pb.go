@@ -246,12 +246,13 @@ func (x *Event) GetPayload() []byte {
 }
 
 type FetchReply struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Events        []*Event               `protobuf:"bytes,1,rep,name=events,proto3" json:"events,omitempty"`
-	HighWater     uint64                 `protobuf:"varint,2,opt,name=high_water,json=highWater,proto3" json:"high_water,omitempty"`
-	NextOffset    uint64                 `protobuf:"varint,3,opt,name=next_offset,json=nextOffset,proto3" json:"next_offset,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	Events              []*Event               `protobuf:"bytes,1,rep,name=events,proto3" json:"events,omitempty"`
+	HighWater           uint64                 `protobuf:"varint,2,opt,name=high_water,json=highWater,proto3" json:"high_water,omitempty"`
+	NextOffset          uint64                 `protobuf:"varint,3,opt,name=next_offset,json=nextOffset,proto3" json:"next_offset,omitempty"`
+	FirstReadableOffset uint64                 `protobuf:"varint,4,opt,name=first_readable_offset,json=firstReadableOffset,proto3" json:"first_readable_offset,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *FetchReply) Reset() {
@@ -301,6 +302,13 @@ func (x *FetchReply) GetHighWater() uint64 {
 func (x *FetchReply) GetNextOffset() uint64 {
 	if x != nil {
 		return x.NextOffset
+	}
+	return 0
+}
+
+func (x *FetchReply) GetFirstReadableOffset() uint64 {
+	if x != nil {
+		return x.FirstReadableOffset
 	}
 	return 0
 }
@@ -446,11 +454,13 @@ func (x *CheckpointReply) GetOffset() uint64 {
 }
 
 type FailureDetail struct {
-	state          protoimpl.MessageState `protogen:"open.v1"`
-	Classification string                 `protobuf:"bytes,1,opt,name=classification,proto3" json:"classification,omitempty"`
-	LeaderId       uint64                 `protobuf:"varint,2,opt,name=leader_id,json=leaderId,proto3" json:"leader_id,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	Classification      string                 `protobuf:"bytes,1,opt,name=classification,proto3" json:"classification,omitempty"`
+	LeaderId            uint64                 `protobuf:"varint,2,opt,name=leader_id,json=leaderId,proto3" json:"leader_id,omitempty"`
+	FirstReadableOffset uint64                 `protobuf:"varint,3,opt,name=first_readable_offset,json=firstReadableOffset,proto3" json:"first_readable_offset,omitempty"`
+	HighWater           uint64                 `protobuf:"varint,4,opt,name=high_water,json=highWater,proto3" json:"high_water,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *FailureDetail) Reset() {
@@ -497,6 +507,220 @@ func (x *FailureDetail) GetLeaderId() uint64 {
 	return 0
 }
 
+func (x *FailureDetail) GetFirstReadableOffset() uint64 {
+	if x != nil {
+		return x.FirstReadableOffset
+	}
+	return 0
+}
+
+func (x *FailureDetail) GetHighWater() uint64 {
+	if x != nil {
+		return x.HighWater
+	}
+	return 0
+}
+
+type RetentionRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	MaxEvents     uint64                 `protobuf:"varint,1,opt,name=max_events,json=maxEvents,proto3" json:"max_events,omitempty"`
+	MaxBytes      uint64                 `protobuf:"varint,2,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RetentionRequest) Reset() {
+	*x = RetentionRequest{}
+	mi := &file_internal_wire_stream_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RetentionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RetentionRequest) ProtoMessage() {}
+
+func (x *RetentionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_wire_stream_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RetentionRequest.ProtoReflect.Descriptor instead.
+func (*RetentionRequest) Descriptor() ([]byte, []int) {
+	return file_internal_wire_stream_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *RetentionRequest) GetMaxEvents() uint64 {
+	if x != nil {
+		return x.MaxEvents
+	}
+	return 0
+}
+
+func (x *RetentionRequest) GetMaxBytes() uint64 {
+	if x != nil {
+		return x.MaxBytes
+	}
+	return 0
+}
+
+type RetentionReply struct {
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	FirstReadableOffset uint64                 `protobuf:"varint,1,opt,name=first_readable_offset,json=firstReadableOffset,proto3" json:"first_readable_offset,omitempty"`
+	HighWater           uint64                 `protobuf:"varint,2,opt,name=high_water,json=highWater,proto3" json:"high_water,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *RetentionReply) Reset() {
+	*x = RetentionReply{}
+	mi := &file_internal_wire_stream_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RetentionReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RetentionReply) ProtoMessage() {}
+
+func (x *RetentionReply) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_wire_stream_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RetentionReply.ProtoReflect.Descriptor instead.
+func (*RetentionReply) Descriptor() ([]byte, []int) {
+	return file_internal_wire_stream_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *RetentionReply) GetFirstReadableOffset() uint64 {
+	if x != nil {
+		return x.FirstReadableOffset
+	}
+	return 0
+}
+
+func (x *RetentionReply) GetHighWater() uint64 {
+	if x != nil {
+		return x.HighWater
+	}
+	return 0
+}
+
+type BackupRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BackupRequest) Reset() {
+	*x = BackupRequest{}
+	mi := &file_internal_wire_stream_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BackupRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BackupRequest) ProtoMessage() {}
+
+func (x *BackupRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_wire_stream_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BackupRequest.ProtoReflect.Descriptor instead.
+func (*BackupRequest) Descriptor() ([]byte, []int) {
+	return file_internal_wire_stream_proto_rawDescGZIP(), []int{11}
+}
+
+type BackupChunk struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Offset        uint64                 `protobuf:"varint,1,opt,name=offset,proto3" json:"offset,omitempty"`
+	Total         uint64                 `protobuf:"varint,2,opt,name=total,proto3" json:"total,omitempty"`
+	Data          []byte                 `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BackupChunk) Reset() {
+	*x = BackupChunk{}
+	mi := &file_internal_wire_stream_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BackupChunk) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BackupChunk) ProtoMessage() {}
+
+func (x *BackupChunk) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_wire_stream_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BackupChunk.ProtoReflect.Descriptor instead.
+func (*BackupChunk) Descriptor() ([]byte, []int) {
+	return file_internal_wire_stream_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *BackupChunk) GetOffset() uint64 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+func (x *BackupChunk) GetTotal() uint64 {
+	if x != nil {
+		return x.Total
+	}
+	return 0
+}
+
+func (x *BackupChunk) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
 var File_internal_wire_stream_proto protoreflect.FileDescriptor
 
 const file_internal_wire_stream_proto_rawDesc = "" +
@@ -516,26 +740,46 @@ const file_internal_wire_stream_proto_rawDesc = "" +
 	"\tmax_bytes\x18\x03 \x01(\rR\bmaxBytes\"9\n" +
 	"\x05Event\x12\x16\n" +
 	"\x06offset\x18\x01 \x01(\x04R\x06offset\x12\x18\n" +
-	"\apayload\x18\x02 \x01(\fR\apayload\"\x80\x01\n" +
+	"\apayload\x18\x02 \x01(\fR\apayload\"\xb4\x01\n" +
 	"\n" +
 	"FetchReply\x122\n" +
 	"\x06events\x18\x01 \x03(\v2\x1a.logmantle.stream.v1.EventR\x06events\x12\x1d\n" +
 	"\n" +
 	"high_water\x18\x02 \x01(\x04R\thighWater\x12\x1f\n" +
 	"\vnext_offset\x18\x03 \x01(\x04R\n" +
-	"nextOffset\"G\n" +
+	"nextOffset\x122\n" +
+	"\x15first_readable_offset\x18\x04 \x01(\x04R\x13firstReadableOffset\"G\n" +
 	"\x17CommitCheckpointRequest\x12\x14\n" +
 	"\x05group\x18\x01 \x01(\tR\x05group\x12\x16\n" +
 	"\x06offset\x18\x02 \x01(\x04R\x06offset\"-\n" +
 	"\x15ReadCheckpointRequest\x12\x14\n" +
 	"\x05group\x18\x01 \x01(\tR\x05group\")\n" +
 	"\x0fCheckpointReply\x12\x16\n" +
-	"\x06offset\x18\x01 \x01(\x04R\x06offset\"T\n" +
+	"\x06offset\x18\x01 \x01(\x04R\x06offset\"\xa7\x01\n" +
 	"\rFailureDetail\x12&\n" +
 	"\x0eclassification\x18\x01 \x01(\tR\x0eclassification\x12\x1b\n" +
-	"\tleader_id\x18\x02 \x01(\x04R\bleaderId2\xf1\x02\n" +
+	"\tleader_id\x18\x02 \x01(\x04R\bleaderId\x122\n" +
+	"\x15first_readable_offset\x18\x03 \x01(\x04R\x13firstReadableOffset\x12\x1d\n" +
+	"\n" +
+	"high_water\x18\x04 \x01(\x04R\thighWater\"N\n" +
+	"\x10RetentionRequest\x12\x1d\n" +
+	"\n" +
+	"max_events\x18\x01 \x01(\x04R\tmaxEvents\x12\x1b\n" +
+	"\tmax_bytes\x18\x02 \x01(\x04R\bmaxBytes\"c\n" +
+	"\x0eRetentionReply\x122\n" +
+	"\x15first_readable_offset\x18\x01 \x01(\x04R\x13firstReadableOffset\x12\x1d\n" +
+	"\n" +
+	"high_water\x18\x02 \x01(\x04R\thighWater\"\x0f\n" +
+	"\rBackupRequest\"O\n" +
+	"\vBackupChunk\x12\x16\n" +
+	"\x06offset\x18\x01 \x01(\x04R\x06offset\x12\x14\n" +
+	"\x05total\x18\x02 \x01(\x04R\x05total\x12\x12\n" +
+	"\x04data\x18\x03 \x01(\fR\x04data2\xf6\x04\n" +
 	"\x06Stream\x12N\n" +
-	"\x06Append\x12\".logmantle.stream.v1.AppendRequest\x1a .logmantle.stream.v1.AppendReply\x12K\n" +
+	"\x06Append\x12\".logmantle.stream.v1.AppendRequest\x1a .logmantle.stream.v1.AppendReply\x12Z\n" +
+	"\fSetRetention\x12%.logmantle.stream.v1.RetentionRequest\x1a#.logmantle.stream.v1.RetentionReply\x12P\n" +
+	"\x06Backup\x12\".logmantle.stream.v1.BackupRequest\x1a .logmantle.stream.v1.BackupChunk0\x01\x12U\n" +
+	"\rLookupReceipt\x12\".logmantle.stream.v1.AppendRequest\x1a .logmantle.stream.v1.AppendReply\x12K\n" +
 	"\x05Fetch\x12!.logmantle.stream.v1.FetchRequest\x1a\x1f.logmantle.stream.v1.FetchReply\x12f\n" +
 	"\x10CommitCheckpoint\x12,.logmantle.stream.v1.CommitCheckpointRequest\x1a$.logmantle.stream.v1.CheckpointReply\x12b\n" +
 	"\x0eReadCheckpoint\x12*.logmantle.stream.v1.ReadCheckpointRequest\x1a$.logmantle.stream.v1.CheckpointReplyB.Z,github.com/orivstelq/logmantle/internal/wireb\x06proto3"
@@ -552,7 +796,7 @@ func file_internal_wire_stream_proto_rawDescGZIP() []byte {
 	return file_internal_wire_stream_proto_rawDescData
 }
 
-var file_internal_wire_stream_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_internal_wire_stream_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_internal_wire_stream_proto_goTypes = []any{
 	(*AppendRequest)(nil),           // 0: logmantle.stream.v1.AppendRequest
 	(*AppendReply)(nil),             // 1: logmantle.stream.v1.AppendReply
@@ -563,22 +807,32 @@ var file_internal_wire_stream_proto_goTypes = []any{
 	(*ReadCheckpointRequest)(nil),   // 6: logmantle.stream.v1.ReadCheckpointRequest
 	(*CheckpointReply)(nil),         // 7: logmantle.stream.v1.CheckpointReply
 	(*FailureDetail)(nil),           // 8: logmantle.stream.v1.FailureDetail
+	(*RetentionRequest)(nil),        // 9: logmantle.stream.v1.RetentionRequest
+	(*RetentionReply)(nil),          // 10: logmantle.stream.v1.RetentionReply
+	(*BackupRequest)(nil),           // 11: logmantle.stream.v1.BackupRequest
+	(*BackupChunk)(nil),             // 12: logmantle.stream.v1.BackupChunk
 }
 var file_internal_wire_stream_proto_depIdxs = []int32{
-	3, // 0: logmantle.stream.v1.FetchReply.events:type_name -> logmantle.stream.v1.Event
-	0, // 1: logmantle.stream.v1.Stream.Append:input_type -> logmantle.stream.v1.AppendRequest
-	2, // 2: logmantle.stream.v1.Stream.Fetch:input_type -> logmantle.stream.v1.FetchRequest
-	5, // 3: logmantle.stream.v1.Stream.CommitCheckpoint:input_type -> logmantle.stream.v1.CommitCheckpointRequest
-	6, // 4: logmantle.stream.v1.Stream.ReadCheckpoint:input_type -> logmantle.stream.v1.ReadCheckpointRequest
-	1, // 5: logmantle.stream.v1.Stream.Append:output_type -> logmantle.stream.v1.AppendReply
-	4, // 6: logmantle.stream.v1.Stream.Fetch:output_type -> logmantle.stream.v1.FetchReply
-	7, // 7: logmantle.stream.v1.Stream.CommitCheckpoint:output_type -> logmantle.stream.v1.CheckpointReply
-	7, // 8: logmantle.stream.v1.Stream.ReadCheckpoint:output_type -> logmantle.stream.v1.CheckpointReply
-	5, // [5:9] is the sub-list for method output_type
-	1, // [1:5] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	3,  // 0: logmantle.stream.v1.FetchReply.events:type_name -> logmantle.stream.v1.Event
+	0,  // 1: logmantle.stream.v1.Stream.Append:input_type -> logmantle.stream.v1.AppendRequest
+	9,  // 2: logmantle.stream.v1.Stream.SetRetention:input_type -> logmantle.stream.v1.RetentionRequest
+	11, // 3: logmantle.stream.v1.Stream.Backup:input_type -> logmantle.stream.v1.BackupRequest
+	0,  // 4: logmantle.stream.v1.Stream.LookupReceipt:input_type -> logmantle.stream.v1.AppendRequest
+	2,  // 5: logmantle.stream.v1.Stream.Fetch:input_type -> logmantle.stream.v1.FetchRequest
+	5,  // 6: logmantle.stream.v1.Stream.CommitCheckpoint:input_type -> logmantle.stream.v1.CommitCheckpointRequest
+	6,  // 7: logmantle.stream.v1.Stream.ReadCheckpoint:input_type -> logmantle.stream.v1.ReadCheckpointRequest
+	1,  // 8: logmantle.stream.v1.Stream.Append:output_type -> logmantle.stream.v1.AppendReply
+	10, // 9: logmantle.stream.v1.Stream.SetRetention:output_type -> logmantle.stream.v1.RetentionReply
+	12, // 10: logmantle.stream.v1.Stream.Backup:output_type -> logmantle.stream.v1.BackupChunk
+	1,  // 11: logmantle.stream.v1.Stream.LookupReceipt:output_type -> logmantle.stream.v1.AppendReply
+	4,  // 12: logmantle.stream.v1.Stream.Fetch:output_type -> logmantle.stream.v1.FetchReply
+	7,  // 13: logmantle.stream.v1.Stream.CommitCheckpoint:output_type -> logmantle.stream.v1.CheckpointReply
+	7,  // 14: logmantle.stream.v1.Stream.ReadCheckpoint:output_type -> logmantle.stream.v1.CheckpointReply
+	8,  // [8:15] is the sub-list for method output_type
+	1,  // [1:8] is the sub-list for method input_type
+	1,  // [1:1] is the sub-list for extension type_name
+	1,  // [1:1] is the sub-list for extension extendee
+	0,  // [0:1] is the sub-list for field type_name
 }
 
 func init() { file_internal_wire_stream_proto_init() }
@@ -592,7 +846,7 @@ func file_internal_wire_stream_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_wire_stream_proto_rawDesc), len(file_internal_wire_stream_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   9,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -1,5 +1,40 @@
 # Logmantle
 
+## Logmantle v2.0.0
+
+Replicate one ordered event stream on three fixed Raft voters. The
+leader confirms a durable quorum and applies a write before replying.
+Use a stable producer identity, sequence and payload to reconcile an
+interrupted reply. External side effects need their own deduplication.
+
+Start with the [archive guide](docs/V2-USAGE.md) or build from a verified
+source revision with Go 1.27.5.
+
+```sh
+go install -mod=readonly ./cmd/logmantle
+logmantle version
+logmantle lab
+```
+
+Use the private launcher printed by the lab. The disposable group can
+exercise elections and retention. Stop it with Ctrl+C. The [console](docs/LAB.md)
+for a live group is read-only. Check [published versions](https://github.com/orivstelq/logmantle/releases)
+before choosing a binary. A source version alone does not establish publication.
+
+New voters use packed storage, a 60 ms tick and up to eight already queued
+appends per turn. While another proposal awaits quorum, a busy leader can
+defer admission by up to 3.75 ms at the default tick. Retention requires
+an explicit policy. The normal ceiling
+is 32 MiB of payload. An extended group requires explicit settings and fresh
+directories on all voters. Existing inline stores remain inline. Follow the
+[engine contract](docs/V2-ENGINE.md) for an offline v1 import, ownership
+rules and rollback. Keep the original group fenced.
+
+[Operations](docs/OPERATIONS.md) · [Go client](docs/GO-CLIENT.md) ·
+[Qualification protocol](docs/CYCLE-6-PROTOCOL.md) · [Evidence register](docs/CYCLE-6-RESULTS.md)
+
+## Released v1.0.0
+
 Logmantle stores one ordered event stream on three fixed Raft
 voters. Append binary events, fetch committed pages and record
 how far a consumer has processed. The log is bounded at 32 MiB

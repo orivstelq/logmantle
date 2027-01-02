@@ -20,6 +20,9 @@ const _ = grpc.SupportPackageIsVersion9
 
 const (
 	Stream_Append_FullMethodName           = "/logmantle.stream.v1.Stream/Append"
+	Stream_SetRetention_FullMethodName     = "/logmantle.stream.v1.Stream/SetRetention"
+	Stream_Backup_FullMethodName           = "/logmantle.stream.v1.Stream/Backup"
+	Stream_LookupReceipt_FullMethodName    = "/logmantle.stream.v1.Stream/LookupReceipt"
 	Stream_Fetch_FullMethodName            = "/logmantle.stream.v1.Stream/Fetch"
 	Stream_CommitCheckpoint_FullMethodName = "/logmantle.stream.v1.Stream/CommitCheckpoint"
 	Stream_ReadCheckpoint_FullMethodName   = "/logmantle.stream.v1.Stream/ReadCheckpoint"
@@ -30,6 +33,9 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type StreamClient interface {
 	Append(ctx context.Context, in *AppendRequest, opts ...grpc.CallOption) (*AppendReply, error)
+	SetRetention(ctx context.Context, in *RetentionRequest, opts ...grpc.CallOption) (*RetentionReply, error)
+	Backup(ctx context.Context, in *BackupRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[BackupChunk], error)
+	LookupReceipt(ctx context.Context, in *AppendRequest, opts ...grpc.CallOption) (*AppendReply, error)
 	Fetch(ctx context.Context, in *FetchRequest, opts ...grpc.CallOption) (*FetchReply, error)
 	CommitCheckpoint(ctx context.Context, in *CommitCheckpointRequest, opts ...grpc.CallOption) (*CheckpointReply, error)
 	ReadCheckpoint(ctx context.Context, in *ReadCheckpointRequest, opts ...grpc.CallOption) (*CheckpointReply, error)
@@ -47,6 +53,45 @@ func (c *streamClient) Append(ctx context.Context, in *AppendRequest, opts ...gr
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(AppendReply)
 	err := c.cc.Invoke(ctx, Stream_Append_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *streamClient) SetRetention(ctx context.Context, in *RetentionRequest, opts ...grpc.CallOption) (*RetentionReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RetentionReply)
+	err := c.cc.Invoke(ctx, Stream_SetRetention_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *streamClient) Backup(ctx context.Context, in *BackupRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[BackupChunk], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &Stream_ServiceDesc.Streams[0], Stream_Backup_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[BackupRequest, BackupChunk]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Stream_BackupClient = grpc.ServerStreamingClient[BackupChunk]
+
+func (c *streamClient) LookupReceipt(ctx context.Context, in *AppendRequest, opts ...grpc.CallOption) (*AppendReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AppendReply)
+	err := c.cc.Invoke(ctx, Stream_LookupReceipt_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -88,6 +133,9 @@ func (c *streamClient) ReadCheckpoint(ctx context.Context, in *ReadCheckpointReq
 // for forward compatibility.
 type StreamServer interface {
 	Append(context.Context, *AppendRequest) (*AppendReply, error)
+	SetRetention(context.Context, *RetentionRequest) (*RetentionReply, error)
+	Backup(*BackupRequest, grpc.ServerStreamingServer[BackupChunk]) error
+	LookupReceipt(context.Context, *AppendRequest) (*AppendReply, error)
 	Fetch(context.Context, *FetchRequest) (*FetchReply, error)
 	CommitCheckpoint(context.Context, *CommitCheckpointRequest) (*CheckpointReply, error)
 	ReadCheckpoint(context.Context, *ReadCheckpointRequest) (*CheckpointReply, error)
@@ -103,6 +151,15 @@ type UnimplementedStreamServer struct{}
 
 func (UnimplementedStreamServer) Append(context.Context, *AppendRequest) (*AppendReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method Append not implemented")
+}
+func (UnimplementedStreamServer) SetRetention(context.Context, *RetentionRequest) (*RetentionReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetRetention not implemented")
+}
+func (UnimplementedStreamServer) Backup(*BackupRequest, grpc.ServerStreamingServer[BackupChunk]) error {
+	return status.Error(codes.Unimplemented, "method Backup not implemented")
+}
+func (UnimplementedStreamServer) LookupReceipt(context.Context, *AppendRequest) (*AppendReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method LookupReceipt not implemented")
 }
 func (UnimplementedStreamServer) Fetch(context.Context, *FetchRequest) (*FetchReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method Fetch not implemented")
@@ -148,6 +205,53 @@ func _Stream_Append_Handler(srv interface{}, ctx context.Context, dec func(inter
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(StreamServer).Append(ctx, req.(*AppendRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Stream_SetRetention_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RetentionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StreamServer).SetRetention(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Stream_SetRetention_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StreamServer).SetRetention(ctx, req.(*RetentionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Stream_Backup_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(BackupRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(StreamServer).Backup(m, &grpc.GenericServerStream[BackupRequest, BackupChunk]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Stream_BackupServer = grpc.ServerStreamingServer[BackupChunk]
+
+func _Stream_LookupReceipt_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AppendRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StreamServer).LookupReceipt(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Stream_LookupReceipt_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StreamServer).LookupReceipt(ctx, req.(*AppendRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -218,6 +322,14 @@ var Stream_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _Stream_Append_Handler,
 		},
 		{
+			MethodName: "SetRetention",
+			Handler:    _Stream_SetRetention_Handler,
+		},
+		{
+			MethodName: "LookupReceipt",
+			Handler:    _Stream_LookupReceipt_Handler,
+		},
+		{
 			MethodName: "Fetch",
 			Handler:    _Stream_Fetch_Handler,
 		},
@@ -230,6 +342,12 @@ var Stream_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _Stream_ReadCheckpoint_Handler,
 		},
 	},
-	Streams:  []grpc.StreamDesc{},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "Backup",
+			Handler:       _Stream_Backup_Handler,
+			ServerStreams: true,
+		},
+	},
 	Metadata: "internal/wire/stream.proto",
 }

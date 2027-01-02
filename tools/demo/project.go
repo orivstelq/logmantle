@@ -67,7 +67,7 @@ func provision(dir, subnet string, base int) (*project, error) {
 		cfg := config.Config{ClusterID: cluster, NodeID: id, Runtime: &config.Runtime{
 			DataDir: "/var/lib/logmantle/voter", PeerListen: "0.0.0.0:7800", ClientListen: "0.0.0.0:7850",
 			OperatorListen: "127.0.0.1:7900", Peers: peers, PeerTLS: demokit.TLSFiles(creds, "peer"), ClientTLS: &stream,
-			TickMS: 100, PeerTimeoutMS: 300, Queue: 16, Connections: 8, ClientConnections: 8,
+			PeerTimeoutMS: 300, Queue: 16, Connections: 8, ClientConnections: 8,
 		}}
 		if _, err := cfg.Node(); err != nil {
 			return nil, err

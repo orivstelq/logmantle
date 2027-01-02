@@ -48,11 +48,11 @@ func lostReply(s *simulation) {
 
 // Seed identical stopped logs with no-ops to exercise the actual hard
 // admission boundary without exceeding the bounded operation history.
-func capacity(s *simulation) {
+func seedCapacity(s *simulation, end uint64) {
 	// Version 1 allows a smaller per-log segment limit. With 64-byte
 	// segments each bootstrap entry occupies one segment. Two no-ops
 	// fit each remaining segment. The election fills the last slot.
-	const end = 3 + (limits.Segments-16-3)*2 - 1
+
 	s.phase("seed-stopped-prefix", 0, func() {
 		entries := make([]raftpb.Entry, end-3)
 		for i := range entries {
@@ -78,9 +78,54 @@ func capacity(s *simulation) {
 			s.open(id)
 		}
 	})
+}
+func capacity(s *simulation) {
+	const end = 3 + (limits.Segments-16-3)*2 - 1
+	seedCapacity(s, end)
 	s.elect(1)
 	op := s.append(1, "no space")
 	s.require(op, rejected)
 	s.expect(s.nodes[1] != nil && !s.nodes[1].Status().MutationCapacity && s.nodes[1].Status().Last == end+1, "INV-17", "reserve was consumed")
 	s.require(s.read(1, 1), success)
+}
+
+func receiptCapacity(s *simulation) {
+	seedCapacity(s, 3+(limits.Segments-16-3-3)*2)
+	s.elect(1)
+	call := func(kind, p string) Operation {
+		s.phase(kind, 1, func() {
+			s.invokeOperation(Operation{Node: 1, Actor: "a", Kind: kind, Producer: p, Sequence: 1, Payload: "B"}, 1000)
+		})
+		return s.lastOperation()
+	}
+	s.requireOffset(call("produce", "p"), 1)
+	// Suppress the observed success in the client history.
+	s.result.History[0].Outcome = unknown
+	s.result.History[0].Result = nil
+	s.requireOffset(call("produce", "q"), 2)
+	s.require(call("produce", "p"), rejected)
+	s.requireOffset(call("receipt", "p"), 1)
+	s.expect(!s.nodes[1].Status().MutationCapacity, "INV-17", "expected full log")
+}
+
+func snapshotRecovery(s *simulation) {
+	s.elect(1)
+	s.powerOff(3)
+	for i := range 14 {
+		s.requireOffset(s.append(1, "record"), uint64(i+1))
+	}
+	s.restart(3)
+	s.phase("interrupt-install", 3, func() { s.disks[3].Arm(faultfs.Fault{Operation: faultfs.Write, Prefix: "snap-", Partial: 20}) })
+	s.heartbeat(1, 4)
+	s.expect(s.nodes[3] == nil, "INV-23", "installation interruption did not stop follower")
+	if s.nodes[3] != nil {
+		return
+	}
+	s.restart(3)
+	s.heartbeat(1, 6)
+	s.expect(s.nodes[3] != nil && s.nodes[3].Status().SnapshotIndex >= 16, "INV-23", "lagging follower did not install a snapshot")
+	s.requireReplicated(14)
+	s.powerOff(1)
+	s.elect(3)
+	s.requireValue(s.read(3, 14), "record")
 }

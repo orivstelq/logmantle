@@ -1,16 +1,20 @@
 package consensus
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"maps"
 	"math"
+	"runtime/trace"
 	"slices"
 
 	"github.com/orivstelq/logmantle/internal/limits"
+	"github.com/orivstelq/logmantle/internal/storage"
 	"github.com/orivstelq/logmantle/internal/wire"
 	"go.etcd.io/raft/v3"
+	"go.etcd.io/raft/v3/raftpb"
 )
 
 var (
@@ -29,6 +33,8 @@ type Ticket struct {
 }
 
 type Result struct {
+	High                 uint64
+	Image                []byte
 	Duplicate            bool
 	Page                 *wire.FetchReply
 	Offset               uint64
@@ -59,12 +65,55 @@ func (n *Node) Append(payload string, deadline uint64) (Ticket, error) {
 	return n.propose(op, command.encode())
 }
 
+type proposalGroup struct {
+	entries []raftpb.Entry
+	ids     []uint64
+	bytes   int
+}
+
+// ProposeTogether submits a bounded FIFO prefix as one local MsgProp.
+// The owner may only admit appends in submit. It must not Step, Tick or
+// Drain until this method returns. Each entry retains its original request
+// and index. Ready still owns persistence and release of every response.
+func (n *Node) ProposeTogether(submit func()) {
+	var group proposalGroup
+	n.group = &group
+	submit()
+	n.group = nil
+	if len(group.entries) == 0 {
+		return
+	}
+	err := n.raw.Step(raftpb.Message{Type: raftpb.MsgProp, From: n.options.Identity.NodeID, Entries: group.entries})
+	if err == nil {
+		return
+	}
+	// The pinned leader rejects the proposal as a unit before append.
+	// Resolve every reserved caller. Do not replay individual requests.
+	n.queuedBytes -= group.bytes
+	n.queuedEntries -= len(group.entries)
+	for _, id := range group.ids {
+		op := n.operations[id]
+		op.complete(Result{Term: op.term, Err: fmt.Errorf("propose append: %w", err)})
+		delete(n.operations, id)
+	}
+}
+
 func (n *Node) propose(op *operation, data []byte) (Ticket, error) {
+	if trace.IsEnabled() {
+		defer trace.StartRegion(context.Background(), "propose").End()
+	}
 	size := len(data) + 32
 	if !n.hasMutationCapacity(size) {
 		return Ticket{}, fmt.Errorf("%w: Raft log mutation capacity", ErrCapacity)
 	}
-	if err := n.raw.Propose(data); err != nil {
+	if g := n.group; g != nil {
+		if len(g.ids) >= 64 || g.bytes+size > limits.MessageBytes {
+			return Ticket{}, ErrCapacity
+		}
+		g.entries = append(g.entries, raftpb.Entry{Data: data})
+		g.ids = append(g.ids, n.sequence)
+		g.bytes += size
+	} else if err := n.raw.Propose(data); err != nil {
 		return Ticket{}, fmt.Errorf("propose append: %w", err)
 	}
 	n.queuedEntries++
@@ -200,6 +249,9 @@ func (n *Node) reconcileLeadership() {
 }
 
 func (n *Node) resolve() {
+	if trace.IsEnabled() {
+		defer trace.StartRegion(context.Background(), "resolve").End()
+	}
 	for _, id := range slices.Sorted(maps.Keys(n.operations)) {
 		op := n.operations[id]
 		if op.index == 0 || n.applied < op.index {
@@ -208,6 +260,13 @@ func (n *Node) resolve() {
 		result := op.result
 		if op.read && op.done != nil {
 			result = op.readResult()
+			if n.stopped != nil {
+				return
+			}
+			if errors.Is(result.Err, storage.ErrFailed) || errors.Is(result.Err, storage.ErrCorrupt) || errors.Is(result.Err, storage.ErrRange) {
+				n.stop(result.Err)
+				return
+			}
 		}
 		result.Index, result.Applied, result.Term = op.index, n.applied, op.term
 		op.complete(result)

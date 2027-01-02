@@ -418,3 +418,41 @@ summary {
   padding: 8px 0;
   text-decoration: underline;
 }
+
+.mode {font: 600 12px/18px var(--mono); letter-spacing:.045em; text-transform:uppercase;color:#174a7b}
+body[data-mode="lab"] .mode {color:#873c0f}
+.faults,#lab:not(:empty){display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+#lab:not(:empty){margin:24px 0;padding:18px;border:1px solid var(--line);border-top:3px solid #94480b;background:#fffaf4}
+#lab>h2,#lab>p,#lab>div{width:100%;min-width:0;margin:0}
+#lab label,#lab input{max-width:100%;min-width:0}
+#lab button,#lab select{min-height:36px}
+#lab .scroll{max-height:11rem}
+#lab .kill,#lab .retain{color:#8d240c;border-color:#934529}
+#lab .append,#lab .heal{color:#fff;background:#165448}
+#lab .append:hover,#lab .heal:hover{color:#fff;background:#113e34}
+#lab .faults{padding:10px 0;border-block:1px solid #d4c7b6}
+#lab [role=status]{font:600 13px/20px var(--mono)}
+#lab h3{margin:8px 0}
+#lab input[type=file]{display:block}
+#lab label{font-weight:500}
+#lab label select{background:white}
+#lifecycle h2{margin-top:24px}
+#lifecycle p{color:var(--muted)}
+:focus-visible{outline:3px solid #1455a0;outline-offset:3px}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
+
+.tour,.path{display:grid;gap:16px;grid-template-columns:repeat(3,minmax(0,1fr));padding:0;list-style:none}
+.tour li,.path li{padding:16px 0;border-top:2px solid var(--accent)}
+.tour strong,.tour a{display:block;margin-bottom:8px}
+.tour strong{font:12px/18px var(--mono);color:var(--muted)}
+.path{grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;counter-reset:hop}
+.path li{background:#eff5fb;padding:14px;font-weight:600;counter-increment:hop}
+.path li:before{content:"0" counter(hop);display:block;font:12px/20px var(--mono);color:#174a7b}
+.home h2{margin-top:34px}
+.home .method{display:grid;grid-template-columns:9rem 1fr;gap:14px 24px;max-width:72ch}
+.home .method dt{font-weight:600;color:var(--accent)}
+.home .method dd{margin:0;overflow-wrap:anywhere}
+.home summary{cursor:pointer;font-weight:600;padding:12px 0}
+.home :target{scroll-margin-top:4rem}
+@media(max-width:540px){.home .method{grid-template-columns:1fr;gap:6px}.home .method dd{margin-bottom:12px}}
+@media(max-width:740px){.tour,.path{grid-template-columns:1fr}.path li:before{display:inline;margin-right:10px}}

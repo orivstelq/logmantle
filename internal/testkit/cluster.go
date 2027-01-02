@@ -122,7 +122,11 @@ func Addresses(t testing.TB, count int) []string {
 
 func Configs(t testing.TB, cluster string) ([4]config.Config, Authority) {
 	t.Helper()
-	addresses := Addresses(t, 6)
+	return configsAt(t, cluster, Addresses(t, 6))
+}
+
+func configsAt(t testing.TB, cluster string, addresses []string) ([4]config.Config, Authority) {
+	t.Helper()
 	ca := NewAuthority(t, "peer-ca")
 	var out [4]config.Config
 	var peers []config.Peer
@@ -141,9 +145,55 @@ func Configs(t testing.TB, cluster string) ([4]config.Config, Authority) {
 
 func StreamConfigs(t testing.TB, cluster string) ([4]config.Config, config.TLSFiles, config.TLSFiles) {
 	t.Helper()
-	cfgs, _ := Configs(t, cluster)
+	return streamConfigsAt(t, cluster, Addresses(t, 9))
+}
+
+// ReservedStreamConfigs holds the three endpoints of each voter across
+// slow child initialization. Release only the voter about to start.
+func ReservedStreamConfigs(t testing.TB, cluster string) ([4]config.Config, config.TLSFiles, func(uint64)) {
+	t.Helper()
+	all, release := reserveEndpoints(t, 9)
+	cfgs, actor, _ := streamConfigsAt(t, cluster, all)
+	return cfgs, actor, release
+}
+
+// ReservedConfigs keeps both endpoints per voter during certificate
+// generation and child initialization, including when no client is enabled.
+func ReservedConfigs(t testing.TB, cluster string) ([4]config.Config, func(uint64)) {
+	t.Helper()
+	all, release := reserveEndpoints(t, 6)
+	cfgs, _ := configsAt(t, cluster, all)
+	return cfgs, release
+}
+
+func reserveEndpoints(t testing.TB, count int) ([]string, func(uint64)) {
+	t.Helper()
+	sockets := make([]net.Listener, count)
+	var all []string
+	for i := range sockets {
+		socket, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sockets[i] = socket
+		all = append(all, socket.Addr().String())
+		t.Cleanup(func() { socket.Close() })
+	}
+	return all, func(id uint64) {
+		t.Helper()
+		for i := int(id) - 1; i < len(sockets); i += 3 {
+			if err := sockets[i].Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+func streamConfigsAt(t testing.TB, cluster string, all []string) ([4]config.Config, config.TLSFiles, config.TLSFiles) {
+	t.Helper()
+	cfgs, _ := configsAt(t, cluster, all[:6])
 	ca := NewAuthority(t, "stream-ca")
-	addresses := Addresses(t, 3)
+	addresses := all[6:]
 	now := time.Now()
 	for id := uint64(1); id <= 3; id++ {
 		cfgs[id].Runtime.ClientListen = addresses[id-1]

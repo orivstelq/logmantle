@@ -51,6 +51,8 @@ type Failure struct {
 }
 
 type NodeState struct {
+	SnapshotIndex uint64 `json:"snapshot_index,omitempty"`
+	First         uint64 `json:"first_readable,omitempty"`
 	ID            uint64 `json:"id"`
 	Running       bool   `json:"running"`
 	Corrupt       bool   `json:"corrupt,omitempty"`
@@ -106,6 +108,7 @@ type crashPoint struct {
 }
 
 type simulation struct {
+	archive                              []raftpb.Entry
 	result                               Report
 	now, order                           uint64
 	calendar                             calendar
@@ -175,10 +178,29 @@ func Run(options Options) (Report, error) {
 }
 
 func (s *simulation) open(id uint64) {
-	n, err := consensus.Open(nodePath, consensus.Options{
+	var interval uint64
+	if s.result.Scenario == "snapshot-recovery" || cycleEnabled(s.result.Scenario) {
+		interval = 4
+	}
+	n, err := consensus.Open(nodePath, consensus.Options{V2: s.result.Scenario == "retention" || interval != 0, SnapshotEntries: interval,
 		Identity: config.Config{ClusterID: clusterID, NodeID: id},
 		FS:       s.disks[id], Transport: s, Logger: &raft.DefaultLogger{Logger: log.New(io.Discard, "", 0)},
 		Boundary: func(phase consensus.Phase, status consensus.Status) error {
+			if phase == consensus.AfterPersist && interval != 0 {
+				// Record the actual durable commands before a subsequent compaction
+				// can erase them. The witness never supplies data to a running voter.
+				r, entries, err := storage.InspectLog(nodePath, s.disks[id].DurableView())
+				if err != nil || r.Base > uint64(len(s.archive)) {
+					return errors.New("missing committed snapshot witness")
+				}
+				for _, e := range entries[:r.Commit-r.Base] {
+					if e.Index > uint64(len(s.archive)) {
+						s.archive = append(s.archive, e)
+					} else if !sameEntry(s.archive[e.Index-1], e) {
+						return errors.New("changed archived commitment")
+					}
+				}
+			}
 			kind := "persisted"
 			if phase == consensus.AfterApply {
 				kind = "applied"

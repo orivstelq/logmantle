@@ -1,5 +1,12 @@
 # Progress and verification
 
+## Version 2 development
+
+Cycle 1 implements the [engine contract](docs/V2-ENGINE.md). The
+[qualification record](docs/V2-QUALIFICATION.md) identifies the exercised
+faults and remaining work. Throughput, latency, memory and failover goals
+remain open. The following progress history predates this branch.
+
 The workspace was empty and Git was initialized on main. Development platform is Darwin arm64 with Go 1.27.4 and Git 2.54.0.
 
 Context7 MCP is unavailable in this session and its public endpoint returned HTTP 429. Pinned Go package documentation and module source are the available API references.

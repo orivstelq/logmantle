@@ -5,6 +5,7 @@ option go_package = "github.com/orivstelq/logmantle/internal/wire";
 service Peer {
   // Deliver admits a message to the receiver's owner queue.
   rpc Deliver(PeerMessage) returns (PeerAccepted);
+  rpc Install(stream SnapshotChunk) returns (PeerAccepted);
 }
 
 message PeerMessage {
@@ -15,3 +16,16 @@ message PeerMessage {
 }
 
 message PeerAccepted {}
+
+message SnapshotChunk {
+  string cluster_id = 1;
+  uint64 sender_id = 2;
+  uint64 destination_id = 3;
+  uint64 leader_term = 4;
+  uint64 index = 5;
+  uint64 term = 6;
+  uint64 total = 7;
+  bytes digest = 8;
+  uint64 offset = 9;
+  bytes data = 10;
+}

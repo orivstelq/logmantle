@@ -67,13 +67,13 @@ peers = [
 		name, value string
 		want        int
 	}{
-		{"omitted", "", 1},
+		{"omitted", "", 8},
 		{"disabled", "1", 1},
 		{"intermediate", "4", 4},
-		{"maximum", "8", 8},
+		{"maximum", "64", 64},
 		{"zero", "0", 0},
 		{"negative", "-1", 0},
-		{"above maximum", "9", 0},
+		{"above maximum", "65", 0},
 		{"fraction", "1.5", 0},
 		{"string", "'8'", 0},
 	} {

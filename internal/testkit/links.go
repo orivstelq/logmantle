@@ -14,6 +14,13 @@ import (
 // each group's membership and cuts active connections across the new boundary.
 func Partition(t testing.TB, cfgs [4]config.Config) func([4]uint8) {
 	t.Helper()
+	// The voter addresses have been chosen but are not bound yet.
+	// Hold collisions until every link is bound, then free them for Start.
+	reserved := make(map[string]bool)
+	for _, cfg := range cfgs[1:] {
+		r := cfg.Runtime
+		reserved[r.PeerListen], reserved[r.OperatorListen], reserved[r.ClientListen] = true, true, true
+	}
 	var links [4][4]*link
 	for from := 1; from <= 3; from++ {
 		for i, p := range cfgs[from].Runtime.Peers {
@@ -23,6 +30,13 @@ func Partition(t testing.TB, cfgs [4]config.Config) func([4]uint8) {
 			listener, err := net.Listen("tcp", "127.0.0.1:0")
 			if err != nil {
 				t.Fatal(err)
+			}
+			for reserved[listener.Addr().String()] {
+				defer listener.Close()
+				listener, err = net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					t.Fatal(err)
+				}
 			}
 			l := &link{listener: listener, target: p.Address, active: map[net.Conn]net.Conn{}}
 			cfgs[from].Runtime.Peers[i].Address = listener.Addr().String()

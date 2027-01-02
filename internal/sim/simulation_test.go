@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -25,8 +26,8 @@ func mustRun(t *testing.T, options Options) Report {
 }
 
 func TestRegressionScenarios(t *testing.T) {
-	if len(Names()) != 22 {
-		t.Fatalf("got %d scenarios, want 22", len(Names()))
+	if len(Names()) != 41 {
+		t.Fatalf("got %d scenarios, want 41", len(Names()))
 	}
 	for _, name := range Names() {
 		for _, seed := range regressionSeeds {
@@ -55,11 +56,19 @@ func TestNormalizedReplay(t *testing.T) {
 }
 
 func TestGeneratedSeeds(t *testing.T) {
-	const generatedSeedCount = 64
+	generatedSeedCount := 64
+	if os.Getenv("LOGMANTLE_EXTENDED_SIM") == "1" {
+		generatedSeedCount = 1000
+	}
 	random := rand.New(rand.NewPCG(20261206, 37001))
 	names := Names()
+	seen := make(map[uint64]bool, generatedSeedCount)
 	for i := range generatedSeedCount {
 		seed := random.Uint64()
+		if seen[seed] {
+			t.Fatalf("duplicate generated seed %d", seed)
+		}
+		seen[seed] = true
 		name := names[i%len(names)]
 		t.Run(fmt.Sprintf("%s/seed-%d", name, seed), func(t *testing.T) {
 			mustRun(t, Options{Scenario: name, Seed: seed, MaxSteps: DefaultSteps})
@@ -109,5 +118,19 @@ func TestFrameEvidence(t *testing.T) {
 	}
 	if len(r.History) != 2 || r.History[0].Outcome != unknown || !r.History[1].Result.Duplicate || r.Nodes[0].Events != 1 {
 		t.Fatal("lost response evidence incomplete")
+	}
+}
+
+func TestReorderedFinalCommit(t *testing.T) {
+	for _, seed := range []uint64{11629316690298021066, 8290448660617985893} {
+		r := mustRun(t, Options{Scenario: "concurrent-history", Seed: seed, MaxSteps: DefaultSteps})
+		if len(r.History) != 10 {
+			t.Fatal("missing operation")
+		}
+		for _, n := range r.Nodes {
+			if n.Events != 5 || n.DurableCommit != n.DurableLast || n.Applied != n.DurableCommit {
+				t.Fatalf("seed %d: follower did not converge %+v", seed, n)
+			}
+		}
 	}
 }

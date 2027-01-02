@@ -13,13 +13,26 @@ import (
 	"github.com/orivstelq/logmantle/internal/storage/faultfs"
 )
 
-var scenarios = []struct {
+type scenario struct {
 	name string
 	run  func(*simulation)
-}{
+}
+
+var cycleScenarios = []string{"snapshot-catchup", "compaction-under-load", "receipt-after-restart", "superseded-after-restart", "conflicting-after-expiry", "empty-window", "byte-only", "count-only", "restore-disabled", "checkpoint-gap", "actor-isolation", "sequence-hole", "concurrent-receipts", "read-during-install", "checkpoint-regression", "retained-leader-loss"}
+
+func init() {
+	for _, name := range cycleScenarios {
+		scenarios = append(scenarios, scenario{name, cycleScenario})
+	}
+}
+
+var scenarios = []scenario{
 	{"healthy", healthy},
 	{"manifest-interruption", manifestInterruption},
 	{"capacity", capacity},
+	{"snapshot-recovery", snapshotRecovery},
+	{"retention", retention},
+	{"receipt-capacity", receiptCapacity},
 	{"lost-reply", lostReply},
 	{"leader-before-quorum", leaderBeforeQuorum},
 	{"leader-after-quorum", leaderAfterQuorum},
@@ -363,6 +376,10 @@ func concurrentHistory(s *simulation) {
 	for _, op := range s.result.History {
 		s.require(op, success)
 	}
+	// Draining the calendar does not tick Raft. A reordered append may
+	// leave a follower with a durable entry and an older commit watermark.
+	// Give the leader one ordinary heartbeat to propagate the commit.
+	s.heartbeat(1, 1)
 	s.requireReplicated(5)
 }
 

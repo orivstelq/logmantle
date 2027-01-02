@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	version    = "v1.0.0"
+	version    = "v2.0.0"
 	toolchain  = "go1.27.5"
 	maxArchive = 40 << 20
 	maxBinary  = 32 << 20
@@ -59,7 +59,9 @@ var members = []archiveMember{
 	{"node2.toml", "examples/node2.toml", 0644},
 	{"node3.toml", "examples/node3.toml", 0644},
 	{"RECOVERY.md", "docs/RECOVERY.md", 0644},
-	{"USAGE.md", "docs/RELEASE-USAGE.md", 0644},
+	{"USAGE.md", "docs/V2-USAGE.md", 0644},
+	{"LAB.md", "docs/LAB.md", 0644},
+	{"V2-ENGINE.md", "docs/V2-ENGINE.md", 0644},
 	{"logmantle.toml", "logmantle.toml", 0644},
 }
 

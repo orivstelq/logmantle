@@ -38,7 +38,7 @@ func TestAppendBatchBoundAndSnapshot(t *testing.T) {
 		for i := 1; i <= queued; i++ {
 			h.inbox <- makeRequest(i)
 		}
-		if err := h.admitBatch(t.Context(), nil, makeRequest(0), start, clients); err != nil {
+		if err := h.admitBatch(t.Context(), &consensus.Node{}, makeRequest(0), start, clients); err != nil {
 			t.Fatal(err)
 		}
 		want := min(tc.limit, queued+1)
@@ -50,6 +50,7 @@ func TestAppendBatchBoundAndSnapshot(t *testing.T) {
 
 func TestNetworkQueuedAppends(t *testing.T) {
 	t.Run("omitted", func(t *testing.T) { testQueuedAppends(t, nil) })
+	t.Run("single", func(t *testing.T) { testQueuedAppends(t, new(1)) })
 	t.Run("enabled", func(t *testing.T) { testQueuedAppends(t, new(8)) })
 }
 
@@ -94,7 +95,7 @@ func testQueuedAppends(t *testing.T, size *int) {
 				first = n.Status().Last
 			}
 			wantLast := first
-			if size == nil {
+			if size != nil && *size == 1 {
 				wantLast += proposed
 			}
 			if got := n.Status().Last; got != wantLast {

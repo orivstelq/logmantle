@@ -43,11 +43,25 @@ func (g *group) pump(t *testing.T) {
 }
 func openGroup(t *testing.T, root, cluster string, existing bool) (*group, []string) {
 	t.Helper()
+	return openStorageGroup(t, root, cluster, existing, false)
+}
+
+func openStorageGroup(t *testing.T, root, cluster string, existing, packed bool) (*group, []string) {
+	t.Helper()
+	return openFormatGroup(t, root, cluster, existing, packed, false)
+}
+
+func openFormatGroup(t *testing.T, root, cluster string, existing, packed, extended bool) (*group, []string) {
+	t.Helper()
 	g := new(group)
+	var threshold uint64
+	if packed {
+		threshold = 5
+	}
 	var dirs []string
 	for id := 1; id <= 3; id++ {
 		dir := filepath.Join(root, fmt.Sprintf("node-%d", id))
-		n, err := consensus.Open(dir, consensus.Options{RequireExisting: existing, Identity: config.Config{ClusterID: cluster, NodeID: uint64(id)}, Transport: g})
+		n, err := consensus.Open(dir, consensus.Options{RequireExisting: existing, V2: packed, Packed: packed, Extended: extended, SnapshotEntries: threshold, Identity: config.Config{ClusterID: cluster, NodeID: uint64(id)}, Transport: g})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -301,5 +315,76 @@ func TestConcurrentRestorePublishesOnce(t *testing.T) {
 	}
 	if wins != 1 || exists != 1 {
 		t.Fatal(wins, exists)
+	}
+}
+
+func TestPackedDonorIndependentRestore(t *testing.T) {
+	for _, format := range []string{"auto", "packed", "extended"} {
+		t.Run(format, func(t *testing.T) { donorIndependent(t, format) })
+	}
+}
+
+func donorIndependent(t *testing.T, format string) {
+	base := t.TempDir()
+	donor := filepath.Join(base, "source")
+	if err := os.Mkdir(donor, 0700); err != nil {
+		t.Fatal(err)
+	}
+	g, dirs := openStorageGroup(t, donor, "packed", false, true)
+	n := g.nodes[1]
+	ticket, err := n.SetRetention("operator", 7, 2048, 100)
+	g.result(t, ticket, err)
+	for i := uint64(1); i <= 25; i++ {
+		ticket, err := n.Produce("buyer", "events", i, []byte{0, byte(i), 255}, 100)
+		g.result(t, ticket, err)
+	}
+	ticket, err = n.CommitCheckpoint("buyer", "reader", 22, 100)
+	g.result(t, ticket, err)
+	for _, v := range g.nodes[1:] {
+		if v.Status().SnapshotIndex == 0 {
+			t.Fatal("missing compacted generation")
+		}
+		v.Stop()
+	}
+	path := filepath.Join(base, "backup")
+	report, err := Backup(path, dirs)
+	if err != nil || report.HighWater != 25 || report.First != 19 || report.Version != 2 {
+		t.Fatal(report, err)
+	}
+	if err := os.Rename(donor, filepath.Join(base, "offline")); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(base, "target")
+	if _, err := restoreAs(path, target, "fresh", report.SHA256, format, failSecond{}); err == nil {
+		t.Fatal("interrupted publication succeeded")
+	}
+	if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("partial group visible")
+	}
+	if original, err := Verify(path); err != nil || original != report {
+		t.Fatal("source changed", err)
+	}
+	if _, err := RestoreAs(path, target, "fresh", report.SHA256, format); err != nil {
+		t.Fatal(err)
+	}
+	fresh, _ := openFormatGroup(t, target, "fresh", true, format != "auto", format == "extended")
+	leader := fresh.nodes[1]
+	ticket, err = leader.ReadCheckpoint("buyer", "reader", 100)
+	if fresh.result(t, ticket, err).Offset != 22 {
+		t.Fatal("checkpoint moved")
+	}
+	ticket, err = leader.Produce("buyer", "events", 25, []byte{0, 25, 255}, 100)
+	if r := fresh.result(t, ticket, err); !r.Duplicate || r.Offset != 25 {
+		t.Fatal(r)
+	}
+	ticket, err = leader.Fetch(19, 7, 2048, 100)
+	page := fresh.result(t, ticket, err).Page
+	if len(page.Events) != 7 {
+		t.Fatal("wrong retained range")
+	}
+	for i, event := range page.Events {
+		if event.Offset != uint64(19+i) || !bytes.Equal(event.Payload, []byte{0, byte(19 + i), 255}) {
+			t.Fatal("wrong event", i)
+		}
 	}
 }

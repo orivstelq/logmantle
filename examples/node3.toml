@@ -7,7 +7,6 @@ peer_listen = "127.0.0.1:7803"
 client_listen = "127.0.0.1:7853"
 operator_listen = "127.0.0.1:7903"
 client_connections = 8
-tick_ms = 100
 peer_timeout_ms = 500
 peer_queue = 16
 peer_connections = 8

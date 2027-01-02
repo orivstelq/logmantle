@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"runtime/trace"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/orivstelq/logmantle/internal/limits"
 	"github.com/orivstelq/logmantle/internal/rpcbound"
 	"github.com/orivstelq/logmantle/internal/secure"
+	"github.com/orivstelq/logmantle/internal/storage"
 	"github.com/orivstelq/logmantle/internal/wire"
 	"go.etcd.io/raft/v3/raftpb"
 	"google.golang.org/grpc"
@@ -29,13 +31,22 @@ import (
 const WireBytes = limits.MessageBytes + 128
 
 type route struct {
-	conn   *grpc.ClientConn
-	queue  chan *wire.PeerMessage
-	failed atomic.Bool
-	state  atomic.Int32
+	snapshots chan snapshotAttempt
+	conn      *grpc.ClientConn
+	queue     chan *wire.PeerMessage
+	failed    atomic.Bool
+	state     atomic.Int32
 }
 
 type Transport struct {
+	rtt [5]atomic.Uint64
+
+	extended                        bool
+	staging                         atomic.Uint64
+	receiving                       atomic.Bool
+	sent, received, failedTransfers atomic.Uint64
+	reports                         chan Delivery
+	installations                   chan Installation
 	wire.UnimplementedPeerServer
 	authority secure.Material
 	identity  config.Config
@@ -69,7 +80,7 @@ func New(identity config.Config, settings config.Runtime) (*Transport, error) {
 	if err != nil {
 		return nil, fmt.Errorf("bind peer listener: %w", err)
 	}
-	t := &Transport{
+	t := &Transport{extended: settings.Extended, reports: make(chan Delivery, 2), installations: make(chan Installation),
 		authority: material, identity: identity, listener: rpcbound.Limit(l, settings.Connections),
 		inbox: make(chan consensus.Packet, settings.Queue), timeout: settings.PeerTimeout(),
 		failure: make(chan error, 1),
@@ -100,7 +111,7 @@ func New(identity config.Config, settings config.Runtime) (*Transport, error) {
 			t.Close()
 			return nil, err
 		}
-		t.routes[peer.ID] = &route{conn: conn, queue: make(chan *wire.PeerMessage, settings.Queue)}
+		t.routes[peer.ID] = &route{snapshots: make(chan snapshotAttempt, 1), conn: conn, queue: make(chan *wire.PeerMessage, settings.Queue)}
 	}
 	return t, nil
 }
@@ -115,17 +126,53 @@ func (t *Transport) Start(ctx context.Context) {
 	for _, r := range t.routes {
 		if r != nil {
 			t.workers.Go(func() { t.deliver(ctx, r) })
+			t.workers.Go(func() { t.transfer(ctx, r) })
 		}
 	}
 }
 
 func (t *Transport) Send(packet consensus.Packet) error {
+	return t.send(packet, 0, nil)
+}
+
+// SendSnapshot keeps a local attempt identity through the async RPC.
+// It never adds local bookkeeping to the authenticated wire format.
+func (t *Transport) SendSnapshot(packet consensus.Packet, attempt uint64) error {
+	if attempt == 0 || packet.Message.Type != raftpb.MsgSnap {
+		return errors.New("invalid snapshot attempt")
+	}
+	return t.send(packet, attempt, nil)
+}
+
+func (t *Transport) StreamSnapshot(packet consensus.Packet, attempt uint64, open func() (*storage.SnapshotReader, error)) error {
+	if attempt == 0 || packet.Message.Type != raftpb.MsgSnap || open == nil {
+		return errors.New("invalid streamed attempt")
+	}
+	return t.send(packet, attempt, open)
+}
+
+func (t *Transport) send(packet consensus.Packet, attempt uint64, open func() (*storage.SnapshotReader, error)) error {
+	if trace.IsEnabled() {
+		defer trace.StartRegion(context.Background(), "enqueue").End()
+	}
 	m := packet.Message
 	if packet.ClusterID != t.identity.ClusterID || m.From != t.identity.NodeID || m.To < 1 || m.To > 3 ||
-		t.routes[m.To] == nil || m.Size() > limits.MessageBytes {
+		t.routes[m.To] == nil || m.Type != raftpb.MsgSnap && m.Size() > limits.MessageBytes {
 		return errors.New("invalid local peer frame")
 	}
 	frame := t.routes[m.To]
+	if m.Type == raftpb.MsgSnap {
+		if m.Snapshot == nil || (len(m.Snapshot.Data) == 0) != (open != nil) || len(m.Snapshot.Data) > limits.SnapshotBytes || t.stopped.Load() {
+			return consensus.ErrDelivery
+		}
+		select {
+		case frame.snapshots <- snapshotAttempt{message: m, id: attempt, open: open}:
+			return nil
+		default:
+			t.drop(frame)
+			return consensus.ErrDelivery
+		}
+	}
 	if t.stopped.Load() || len(frame.queue) == cap(frame.queue) {
 		t.drop(frame)
 		return consensus.ErrDelivery
@@ -134,7 +181,7 @@ func (t *Transport) Send(packet consensus.Packet) error {
 	if err != nil {
 		return fmt.Errorf("marshal local Raft packet: %w", err)
 	}
-	message := &wire.PeerMessage{ClusterId: packet.ClusterID, SenderId: m.From, DestinationId: m.To, RaftMessage: data}
+	message := &wire.PeerMessage{ClusterId: t.wireCluster(), SenderId: m.From, DestinationId: m.To, RaftMessage: data}
 	select {
 	case frame.queue <- message:
 		return nil
@@ -158,21 +205,45 @@ func (t *Transport) deliver(ctx context.Context, r *route) {
 			return
 		case msg := <-r.queue:
 			call, cancel := context.WithTimeout(ctx, t.timeout)
+			span := trace.StartRegion(call, "peer.send")
+			start := time.Now()
 			_, err := client.Deliver(call, msg)
+			elapsed := time.Since(start)
+			span.End()
 			cancel()
 			if err != nil {
 				t.drop(r)
 			} else {
+				i := 0
+				for _, limit := range [...]time.Duration{time.Millisecond, 5 * time.Millisecond, 10 * time.Millisecond, 25 * time.Millisecond} {
+					if elapsed <= limit {
+						break
+					}
+					i++
+				}
+				t.rtt[i].Add(1)
 				r.state.Store(1)
 			}
 		}
 	}
 }
 
+// RoundTrips counts successful peer admission calls. This is not
+// follower persistence latency. The leader observes that separately.
+func (t *Transport) RoundTrips() (counts [5]uint64) {
+	for i := range counts {
+		counts[i] = t.rtt[i].Load()
+	}
+	return counts
+}
+
 func (t *Transport) Deliver(ctx context.Context, frame *wire.PeerMessage) (*wire.PeerAccepted, error) {
+	if trace.IsEnabled() {
+		defer trace.StartRegion(context.Background(), "receive").End()
+	}
 	state, ok := rpcbound.TLSState(ctx)
 	id := frame.GetSenderId()
-	if !ok || frame.GetClusterId() != t.identity.ClusterID || id < 1 || id > 3 || id == t.identity.NodeID ||
+	if !ok || frame.GetClusterId() != t.wireCluster() || id < 1 || id > 3 || id == t.identity.NodeID ||
 		!secure.DNSIdentity(state.PeerCertificates[0], secure.PeerName(t.identity.ClusterID, id), x509.ExtKeyUsageClientAuth) {
 		return nil, status.Error(codes.PermissionDenied, "peer identity does not match the authenticated voter")
 	}
@@ -184,8 +255,8 @@ func (t *Transport) Deliver(ctx context.Context, frame *wire.PeerMessage) (*wire
 	if err := decodeMessage(data, &m); err != nil || m.From != id || m.To != frame.GetDestinationId() {
 		return nil, status.Error(codes.InvalidArgument, "invalid Raft message encoding")
 	}
-	packet := consensus.Packet{ClusterID: frame.GetClusterId(), Message: m}
-	if err := consensus.ValidatePacket(packet, t.identity); err != nil {
+	packet := consensus.Packet{ClusterID: t.identity.ClusterID, Message: m}
+	if err := consensus.ValidatePacketFor(packet, t.identity, t.extended); err != nil {
 		return nil, status.Error(codes.InvalidArgument, "invalid Raft message")
 	}
 	if t.stopped.Load() || ctx.Err() != nil {

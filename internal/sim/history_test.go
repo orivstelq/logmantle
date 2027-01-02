@@ -104,3 +104,31 @@ func TestPrincipalIsolationAndUncertainCheckpoint(t *testing.T) {
 		t.Fatal("cross-principal duplicate was accepted")
 	}
 }
+
+// Exercise the checker at its history limit. The first copy in each
+// round has no observed result. The second must report a duplicate.
+func TestDenseReceiptHistory(t *testing.T) {
+	var h []Operation
+	for i := uint64(1); i <= 4; i++ {
+		base := int64(10 * i)
+		op := Operation{Kind: "produce", Actor: "a", Producer: "p", Sequence: i, Payload: "x", Invoked: base, Returned: base + 1, Outcome: unknown}
+		h = append(h, op)
+		op.Invoked, op.Returned, op.Outcome = base+2, base+5, success
+		op.Result = &Receipt{Offset: i, Found: true, Payload: "x", Duplicate: true}
+		h = append(h, op,
+			Operation{Kind: "receipt", Actor: "a", Producer: "p", Sequence: i, Payload: "x", Invoked: base + 3, Returned: base + 4, Outcome: success, Result: &Receipt{Found: true, Duplicate: true, Offset: i}},
+			Operation{Kind: "checkpoint", Actor: "a", Group: "g", Offset: i, Invoked: base + 5, Returned: base + 6, Outcome: success, Result: &Receipt{Offset: i}},
+			Operation{Kind: "retention", Count: 1, Invoked: base + 6, Returned: base + 7, Outcome: success, Result: &Receipt{Offset: i}},
+			Operation{Kind: "read-checkpoint", Actor: "a", Group: "g", Invoked: base + 7, Returned: base + 8, Outcome: success, Result: &Receipt{Offset: i}})
+	}
+	for i := range h {
+		h[i].ID = i + 1
+	}
+	if got := checkHistory(h); got != "ok" {
+		t.Fatal(got)
+	}
+	h[len(h)-1].Result.Offset--
+	if got := checkHistory(h); got != "illegal" {
+		t.Fatal(got)
+	}
+}

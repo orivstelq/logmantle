@@ -1,5 +1,29 @@
 # Candidate benchmarks
 
+The v2 harness adds the matrix and turnover workloads. Follow the
+[Cycle 1 method](V2-QUALIFICATION.md#native-measurement-method) to
+repeat the runs. The historical measurements below retain their original
+workload definitions.
+
+## Immediate group submission
+
+On macOS arm64 with Go 1.27.5 and GOMAXPROCS=3, three loopback mTLS
+voters used synchronous APFS storage. Each run had one minute of
+measured load after warmup, 16 closed-loop producers, eight channels,
+a group cap of eight and 1 KiB events. The driver includes drain time.
+
+| Submission | Completed | Appends/s | p95 ms | Voter syncs per append, cluster sum |
+| --- | ---: | ---: | ---: | ---: |
+| Separate proposals in one owner turn | 3,403 | 56.61 | 354.14 | 6.759 |
+| One multi-entry proposal in that turn | 7,040 | 117.28 | 183.14 | 3.213 |
+
+These are single development observations. The grouped prototype used
+the same admission budget for the measured RPCs. Its legacy frame
+estimate was tightened before integration. Neither run reached 400/s.
+A separate single-producer control recorded 57.71 ms p95. The 30 ms
+target applies to that workload only. See the
+[measurement protocol](CYCLE-3-PROTOCOL.md) for comparison limits.
+
 ## December 11 offline recovery development build
 
 Paired runs used the released v0.1.0 executable and the x/net-fixed v0.2.0 development executable. Both used the same machine, three processes, TCP loopback, mTLS, APFS and synchronous durable acknowledgement. The Go benchmark driver was 1.27.5. Each cell uses 128 operations per workload. One full run per binary provides no estimate of run-to-run variance. Build and test activity overlapped portions of the development run. Do not infer a causal speed change from these observations. The Go process storage microbenchmarks run in the driver and are distinct from the per-binary cluster comparisons.

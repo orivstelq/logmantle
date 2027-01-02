@@ -4,3 +4,5 @@
 *.test
 /.logmantle-demo*/
 /dist/
+
+/.logmantle-qualification/

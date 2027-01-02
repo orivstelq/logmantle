@@ -14,6 +14,27 @@ import (
 	"github.com/orivstelq/logmantle/internal/testkit"
 )
 
+func TestSlowSyncObservation(t *testing.T) {
+	m := newMetrics()
+	var d consensus.Diagnostics
+	m.observeSync("wal", 25*time.Millisecond)
+	m.fill(&d, 0)
+	if d.LastSlowSync != [2]uint64{} {
+		t.Fatal("boundary counted as slow")
+	}
+	m.observeSync("wal", 620*time.Millisecond)
+	m.fill(&d, 0)
+	stamp := d.LastSlowSync
+	if stamp[0] == 0 || stamp[1] != uint64(620*time.Millisecond) || d.SyncBuckets[4] != 1 {
+		t.Fatal(stamp, d.SyncBuckets)
+	}
+	m.observeSync("wal", time.Millisecond)
+	m.fill(&d, 0)
+	if d.LastSlowSync != stamp || d.SyncBuckets[0] != 1 {
+		t.Fatal("lost stall witness")
+	}
+}
+
 func wait(t *testing.T, condition func() bool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
@@ -213,7 +234,18 @@ func TestMissingStorageAndDirectoryOwnership(t *testing.T) {
 }
 
 func TestNetworkPartitions(t *testing.T) {
+	for _, tick := range []int{30, 50, 60, 100} {
+		t.Run(strconv.Itoa(tick), func(t *testing.T) {
+			partitionAtTick(t, tick)
+		})
+	}
+}
+
+func partitionAtTick(t *testing.T, tick int) {
 	cfgs, _ := testkit.Configs(t, "network-partition")
+	for _, cfg := range cfgs[1:] {
+		cfg.Runtime.TickMS = tick
+	}
 	partition := testkit.Partition(t, cfgs)
 	var nodes [4]*Host
 	for id := 1; id <= 3; id++ {
@@ -243,6 +275,13 @@ func TestNetworkPartitions(t *testing.T) {
 		}
 		return false
 	})
+	term := nodes[leader].Status().Term
+	for range 24 {
+		time.Sleep(time.Duration(tick) * time.Millisecond)
+		if s := nodes[leader].Status(); !s.IsLeader || s.Term != term {
+			t.Fatal("idle leadership changed", tick, term, s.Term)
+		}
+	}
 	old := leader
 	isolated := leader%3 + 1
 	var groups [4]uint8

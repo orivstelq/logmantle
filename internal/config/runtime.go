@@ -7,10 +7,14 @@ import (
 	"time"
 )
 
-const MaxAppendBatchSize = 8
+const MaxAppendBatchSize = 64
 
 // Runtime configures the process without changing its persisted identity.
 type Runtime struct {
+	Extended          bool   `toml:"extended_window,omitempty"`
+	PackedSnapshots   *bool  `toml:"packed_snapshots,omitempty"`
+	SnapshotEntries   uint64 `toml:"snapshot_entries,omitempty"`
+	OperatorPrincipal string `toml:"operator_principal,omitempty"`
 	// A pointer distinguishes omission from an explicit zero.
 	AppendBatchSize   *int      `toml:"append_batch_size,omitempty"`
 	OperatorListen    string    `toml:"operator_listen"`
@@ -21,7 +25,7 @@ type Runtime struct {
 	PeerListen        string    `toml:"peer_listen"`
 	PeerTLS           TLSFiles  `toml:"peer_tls"`
 	Peers             []Peer    `toml:"peers"`
-	TickMS            int       `toml:"tick_ms"`
+	TickMS            int       `toml:"tick_ms,omitempty"`
 	PeerTimeoutMS     int       `toml:"peer_timeout_ms"`
 	Queue             int       `toml:"peer_queue"`
 	Connections       int       `toml:"peer_connections"`
@@ -57,8 +61,17 @@ func (c Config) Node() (Runtime, error) {
 		return Runtime{}, errors.New("node commands require [runtime] configuration")
 	}
 	r := *c.Runtime
+	if r.Extended && (r.PackedSnapshots == nil || !*r.PackedSnapshots) {
+		return Runtime{}, errors.New("extended_window requires packed_snapshots")
+	}
+	if r.SnapshotEntries > 16384 {
+		return Runtime{}, errors.New("snapshot_entries must be zero (default) or at most 16384")
+	}
+	if p := r.OperatorPrincipal; p != "" && (!ValidClusterID(p) || len(p) > 48 || p[len(p)-1] == '-') {
+		return Runtime{}, errors.New("invalid operator_principal")
+	}
 	if r.AppendBatchSize == nil {
-		r.AppendBatchSize = new(1)
+		r.AppendBatchSize = new(8)
 	}
 	if *r.AppendBatchSize < 1 || *r.AppendBatchSize > MaxAppendBatchSize {
 		return Runtime{}, fmt.Errorf("runtime.append_batch_size must be between 1 and %d", MaxAppendBatchSize)
@@ -73,7 +86,7 @@ func (c Config) Node() (Runtime, error) {
 		return Runtime{}, errors.New("operator listener must be a separate loopback IP:port")
 	}
 	if r.TickMS == 0 {
-		r.TickMS = 100
+		r.TickMS = 60
 	}
 	if r.PeerTimeoutMS == 0 {
 		r.PeerTimeoutMS = 500

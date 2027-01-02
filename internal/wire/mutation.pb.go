@@ -31,6 +31,7 @@ type MutationV1 struct {
 	//
 	//	*MutationV1_Append
 	//	*MutationV1_Checkpoint
+	//	*MutationV1_Retention
 	Operation     isMutationV1_Operation `protobuf_oneof:"operation"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -112,6 +113,15 @@ func (x *MutationV1) GetCheckpoint() *CheckpointCommit {
 	return nil
 }
 
+func (x *MutationV1) GetRetention() *RetentionPolicy {
+	if x != nil {
+		if x, ok := x.Operation.(*MutationV1_Retention); ok {
+			return x.Retention
+		}
+	}
+	return nil
+}
+
 type isMutationV1_Operation interface {
 	isMutationV1_Operation()
 }
@@ -124,9 +134,15 @@ type MutationV1_Checkpoint struct {
 	Checkpoint *CheckpointCommit `protobuf:"bytes,5,opt,name=checkpoint,proto3,oneof"`
 }
 
+type MutationV1_Retention struct {
+	Retention *RetentionPolicy `protobuf:"bytes,6,opt,name=retention,proto3,oneof"`
+}
+
 func (*MutationV1_Append) isMutationV1_Operation() {}
 
 func (*MutationV1_Checkpoint) isMutationV1_Operation() {}
+
+func (*MutationV1_Retention) isMutationV1_Operation() {}
 
 type ProducerAppend struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -240,11 +256,63 @@ func (x *CheckpointCommit) GetOffset() uint64 {
 	return 0
 }
 
+type RetentionPolicy struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	MaxEvents     uint64                 `protobuf:"varint,1,opt,name=max_events,json=maxEvents,proto3" json:"max_events,omitempty"`
+	MaxBytes      uint64                 `protobuf:"varint,2,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RetentionPolicy) Reset() {
+	*x = RetentionPolicy{}
+	mi := &file_internal_wire_mutation_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RetentionPolicy) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RetentionPolicy) ProtoMessage() {}
+
+func (x *RetentionPolicy) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_wire_mutation_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RetentionPolicy.ProtoReflect.Descriptor instead.
+func (*RetentionPolicy) Descriptor() ([]byte, []int) {
+	return file_internal_wire_mutation_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *RetentionPolicy) GetMaxEvents() uint64 {
+	if x != nil {
+		return x.MaxEvents
+	}
+	return 0
+}
+
+func (x *RetentionPolicy) GetMaxBytes() uint64 {
+	if x != nil {
+		return x.MaxBytes
+	}
+	return 0
+}
+
 var File_internal_wire_mutation_proto protoreflect.FileDescriptor
 
 const file_internal_wire_mutation_proto_rawDesc = "" +
 	"\n" +
-	"\x1cinternal/wire/mutation.proto\x12\x13logmantle.engine.v1\"\xef\x01\n" +
+	"\x1cinternal/wire/mutation.proto\x12\x13logmantle.engine.v1\"\xb5\x02\n" +
 	"\n" +
 	"MutationV1\x12\x14\n" +
 	"\x05voter\x18\x01 \x01(\x04R\x05voter\x12\x18\n" +
@@ -253,7 +321,8 @@ const file_internal_wire_mutation_proto_rawDesc = "" +
 	"\x06append\x18\x04 \x01(\v2#.logmantle.engine.v1.ProducerAppendH\x00R\x06append\x12G\n" +
 	"\n" +
 	"checkpoint\x18\x05 \x01(\v2%.logmantle.engine.v1.CheckpointCommitH\x00R\n" +
-	"checkpointB\v\n" +
+	"checkpoint\x12D\n" +
+	"\tretention\x18\x06 \x01(\v2$.logmantle.engine.v1.RetentionPolicyH\x00R\tretentionB\v\n" +
 	"\toperation\"b\n" +
 	"\x0eProducerAppend\x12\x1a\n" +
 	"\bproducer\x18\x01 \x01(\tR\bproducer\x12\x1a\n" +
@@ -261,7 +330,11 @@ const file_internal_wire_mutation_proto_rawDesc = "" +
 	"\apayload\x18\x03 \x01(\fR\apayload\"@\n" +
 	"\x10CheckpointCommit\x12\x14\n" +
 	"\x05group\x18\x01 \x01(\tR\x05group\x12\x16\n" +
-	"\x06offset\x18\x02 \x01(\x04R\x06offsetB.Z,github.com/orivstelq/logmantle/internal/wireb\x06proto3"
+	"\x06offset\x18\x02 \x01(\x04R\x06offset\"M\n" +
+	"\x0fRetentionPolicy\x12\x1d\n" +
+	"\n" +
+	"max_events\x18\x01 \x01(\x04R\tmaxEvents\x12\x1b\n" +
+	"\tmax_bytes\x18\x02 \x01(\x04R\bmaxBytesB.Z,github.com/orivstelq/logmantle/internal/wireb\x06proto3"
 
 var (
 	file_internal_wire_mutation_proto_rawDescOnce sync.Once
@@ -275,20 +348,22 @@ func file_internal_wire_mutation_proto_rawDescGZIP() []byte {
 	return file_internal_wire_mutation_proto_rawDescData
 }
 
-var file_internal_wire_mutation_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_internal_wire_mutation_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_internal_wire_mutation_proto_goTypes = []any{
 	(*MutationV1)(nil),       // 0: logmantle.engine.v1.MutationV1
 	(*ProducerAppend)(nil),   // 1: logmantle.engine.v1.ProducerAppend
 	(*CheckpointCommit)(nil), // 2: logmantle.engine.v1.CheckpointCommit
+	(*RetentionPolicy)(nil),  // 3: logmantle.engine.v1.RetentionPolicy
 }
 var file_internal_wire_mutation_proto_depIdxs = []int32{
 	1, // 0: logmantle.engine.v1.MutationV1.append:type_name -> logmantle.engine.v1.ProducerAppend
 	2, // 1: logmantle.engine.v1.MutationV1.checkpoint:type_name -> logmantle.engine.v1.CheckpointCommit
-	2, // [2:2] is the sub-list for method output_type
-	2, // [2:2] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	3, // 2: logmantle.engine.v1.MutationV1.retention:type_name -> logmantle.engine.v1.RetentionPolicy
+	3, // [3:3] is the sub-list for method output_type
+	3, // [3:3] is the sub-list for method input_type
+	3, // [3:3] is the sub-list for extension type_name
+	3, // [3:3] is the sub-list for extension extendee
+	0, // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_internal_wire_mutation_proto_init() }
@@ -299,6 +374,7 @@ func file_internal_wire_mutation_proto_init() {
 	file_internal_wire_mutation_proto_msgTypes[0].OneofWrappers = []any{
 		(*MutationV1_Append)(nil),
 		(*MutationV1_Checkpoint)(nil),
+		(*MutationV1_Retention)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -306,7 +382,7 @@ func file_internal_wire_mutation_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_wire_mutation_proto_rawDesc), len(file_internal_wire_mutation_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   3,
+			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

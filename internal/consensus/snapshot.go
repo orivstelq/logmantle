@@ -41,7 +41,7 @@ func ValidateSnapshot(cluster string, entries []raftpb.Entry) (uint64, error) {
 			return 0, fmt.Errorf("replay snapshot index %d: %w", e.Index, err)
 		}
 	}
-	return uint64(len(state.events)), nil
+	return state.high(), nil
 }
 
 // Reidentify changes only the static bootstrap of a validated offline image.

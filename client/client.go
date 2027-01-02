@@ -79,9 +79,10 @@ type FetchOptions struct {
 // Page describes a contiguous prefix starting at the requested offset.
 // HighWater is the last event offset at the read barrier.
 type Page struct {
-	Events     []Event
-	HighWater  uint64
-	NextOffset uint64
+	FirstReadableOffset uint64
+	Events              []Event
+	HighWater           uint64
+	NextOffset          uint64
 }
 
 func invalid(message string) error {
@@ -143,13 +144,13 @@ func decodePage(offset uint64, opts FetchOptions, reply *wire.FetchReply) (Page,
 	// Never let a malformed cursor cause a caller to checkpoint skipped events.
 	invalidPage := &Error{Kind: InvalidResponse, cause: errors.New("invalid fetch page")}
 	count := len(reply.Events)
-	if count > MaxFetchRecords || (opts.MaxRecords != 0 && count > int(opts.MaxRecords)) ||
+	if reply.FirstReadableOffset > offset || count > MaxFetchRecords || (opts.MaxRecords != 0 && count > int(opts.MaxRecords)) ||
 		(opts.MaxBytes != 0 && proto.Size(reply) > int(opts.MaxBytes)) ||
 		reply.NextOffset < offset || reply.NextOffset-offset != uint64(count) ||
 		reply.NextOffset-1 > reply.HighWater || (count == 0 && offset-1 != reply.HighWater) {
 		return Page{}, invalidPage
 	}
-	page := Page{HighWater: reply.HighWater, NextOffset: reply.NextOffset, Events: make([]Event, count)}
+	page := Page{FirstReadableOffset: max(1, reply.FirstReadableOffset), HighWater: reply.HighWater, NextOffset: reply.NextOffset, Events: make([]Event, count)}
 	for i, event := range reply.Events {
 		if event == nil || event.Offset != offset+uint64(i) {
 			return Page{}, invalidPage
@@ -196,4 +197,47 @@ func (c *Client) CommitCheckpoint(ctx context.Context, group string, offset uint
 		return &Error{Kind: UnknownMutation, cause: errors.New("invalid checkpoint receipt")}
 	}
 	return nil
+}
+
+// LookupReceipt reconciles an ambiguous append without proposing a mutation.
+// ReceiptUnknown does not rule out a later commit of the original operation.
+func (c *Client) LookupReceipt(ctx context.Context, producer string, sequence uint64, payload []byte) (Receipt, error) {
+	if !config.ValidClusterID(producer) || sequence == 0 || len(payload) > MaxPayloadBytes {
+		return Receipt{}, invalid("invalid producer, sequence or payload size")
+	}
+	call, cancel, err := bounded(ctx)
+	if err != nil {
+		return Receipt{}, err
+	}
+	defer cancel()
+	reply, err := c.conn.LookupReceipt(call, &wire.AppendRequest{Producer: producer, Sequence: sequence, Payload: payload})
+	if err != nil {
+		return Receipt{}, classify(err, false)
+	}
+	if reply.Offset == 0 || !reply.Duplicate {
+		return Receipt{}, &Error{Kind: InvalidResponse, cause: errors.New("invalid append receipt")}
+	}
+	return Receipt{Offset: reply.Offset, Duplicate: reply.Duplicate}, nil
+}
+
+// Boundaries describes the contiguous readable interval. The interval is
+// empty when FirstReadableOffset equals HighWater plus one.
+type Boundaries struct{ FirstReadableOffset, HighWater uint64 }
+
+// SetRetention replaces both limits. Zero disables a limit. Reducing a
+// limit can permanently expire data when the command commits.
+func (c *Client) SetRetention(ctx context.Context, events, bytes uint64) (Boundaries, error) {
+	call, cancel, err := bounded(ctx)
+	if err != nil {
+		return Boundaries{}, err
+	}
+	defer cancel()
+	r, err := c.conn.SetRetention(call, &wire.RetentionRequest{MaxEvents: events, MaxBytes: bytes})
+	if err != nil {
+		return Boundaries{}, classify(err, true)
+	}
+	if r.FirstReadableOffset == 0 || r.FirstReadableOffset-1 > r.HighWater {
+		return Boundaries{}, &Error{Kind: UnknownMutation, cause: errors.New("invalid retention receipt")}
+	}
+	return Boundaries{r.FirstReadableOffset, r.HighWater}, nil
 }

@@ -1,0 +1,214 @@
+{
+  "schema": 6,
+  "base": "142196d48e8f20883bcf94161dcdffc00de48b7b",
+  "source": "tested push SHA and tree from ENV6",
+  "key": [
+    "source",
+    "run",
+    "attempt",
+    "system",
+    "shard",
+    "label"
+  ],
+  "plan": "docs/cycle-6-plan.json",
+  "extract": "scripts/decision6.py",
+  "publications": [],
+  "controls": [
+    {
+      "commit": "cdb0ef5275a8aea440fe698b0e05d047d771a19d",
+      "run": 53184215033
+    },
+    {
+      "commit": "611f989f64b0a18369670eef86b4915094ff1f75",
+      "run": 53184623248
+    },
+    {
+      "commit": "df2ec2bc743706ff610b4cf4fccf968b0d22951d",
+      "run": 53185396196
+    },
+    {
+      "commit": "d96bdeb0b53053be60a32a55f5f50cdab9100807",
+      "run": 53185650396
+    },
+    {
+      "commit": "54f716e71837bd2b705196e7061feb105cd57bc2",
+      "run": 53186439425
+    },
+    {
+      "commit": "1661f50e316bf3069e933e06f587e19e6e31b13d",
+      "run": 53186555193
+    },
+    {
+      "commit": "15ed5ee7ce2d7e81f1f4707775771bd9fff22be1",
+      "run": 53190976587
+    },
+    {
+      "commit": "8aa0d5e7913687ab17dcf9b30dbf05428c3a4747",
+      "run": 53192772949
+    },
+    {
+      "run": 53237225872,
+      "commit": "1dfc4a43de3275c8f27971f881bb454e689e82c8"
+    },
+    {
+      "run": 53238663001,
+      "commit": "8f55ca1595836ca5d35fea644110114f7c4c2bb2"
+    },
+    {
+      "run": 53242043669,
+      "commit": "3a81295bb44aa78014517612987171743707a2ec"
+    },
+    {
+      "commit": "e20757bd946ee5fcc9f02e849c34ebdf8c4dc6b2",
+      "run": 53247570610
+    },
+    {
+      "commit": "8dc4bee5a37723d7eff9466d03c84bf6d8f3884b",
+      "run": 53248002993
+    },
+    {
+      "commit": "e85f0f775ea10894283c0f611a5d62ef3fe9a0b9",
+      "run": 53250698030
+    },
+    {
+      "commit": "eab00ebd92f116d6895ae700fc24a75a92a3a0cd",
+      "run": 53252233320
+    },
+    {
+      "commit": "7efc91ce25b0e62229b4d10a222ec35d537589e7",
+      "run": 53253074490
+    },
+    {
+      "commit": "732f56b2ee6829b0bd0717bb9ed4fe474dbc9102",
+      "run": 53269426199
+    },
+    {
+      "commit": "5ba437d54ba7030992149913cb14d0c325ddce51",
+      "run": 53285081183
+    },
+    {
+      "commit": "c55fa2832be8be57c37f86774b1cec3f5402e4ae",
+      "run": 53286514354
+    }
+  ],
+  "campaigns": [
+    {
+      "commit": "53a197f42b082877170f3a971276641bc9d8823b",
+      "tree": "4135cfd629d7670e2924483caf6ab60d2abf8f9a",
+      "run": 53187343837,
+      "verify": 53187350562,
+      "attempt": 1,
+      "decision": "HOLD",
+      "linuxReplay": 164718076525,
+      "trialFailures": [
+        {
+          "job": 164704656178,
+          "id": "hour-000-soak-c6",
+          "digest": "b644ce9b9575298d16e3781bd36f06c9d2f1bec75f57ec7e7accbcc81ffc22cd",
+          "unknown": 1
+        },
+        {
+          "job": 164704656075,
+          "id": "extended128-000-window-c6",
+          "digest": "e335b1036501821ac3497bcac8b754059a0dda57a04065713dfc1dfce97527ca",
+          "unknown": 64
+        }
+      ],
+      "evidence": "b1a6ff0c93d141c46359810171005de9c65c244c",
+      "path": "docs/benchmarks/v2/records/53187343837/index.json",
+      "unassigned": [
+        164704656101,
+        164704656106,
+        164704656131,
+        164704656139,
+        164704656188,
+        164704657993
+      ]
+    },
+    {
+      "commit": "70cfd813303417ebff401310dbbae590bdcfb393",
+      "tree": "d37e05505c0da5ced033fd69d2545bbd7809d31c",
+      "run": 53204285680,
+      "verify": 53204291689,
+      "attempt": 1,
+      "decision": "HOLD",
+      "linuxReplay": 164775091478,
+      "macReplay": 164859464169,
+      "evidence": "422dba56bbbbc080c5a15372aa752659c4417679",
+      "path": "docs/benchmarks/v2/records/53204285680/index.json",
+      "unassigned": [
+        164765488127,
+        164765488210,
+        164765489979
+      ],
+      "rows": 3725,
+      "missing": 117,
+      "invalid": 6
+    },
+    {
+      "commit": "c163dcf585d9d387df6a6370901a3ff7e1cf59f1",
+      "tree": "57890c0e231fccabe79417e6b3fa090ecbc25404",
+      "run": 53219524340,
+      "verify": 53219529391,
+      "attempt": 1,
+      "decision": "HOLD",
+      "linuxReplay": 164828810380,
+      "macReplay": 164887284344,
+      "evidence": "ee2fa799d81006703538ab9aa74b9f60eb0b89ee",
+      "path": "docs/benchmarks/v2/records/53219524340/index.json",
+      "rows": 3842,
+      "missing": 0,
+      "invalid": 1,
+      "failures": [
+        "CMP",
+        "RATE"
+      ]
+    },
+    {
+      "commit": "33ce7434bb72ca6aae68a04474fa783b5a00e876",
+      "tree": "a9f72ccacddbdb8a3f5b94d5e586469696565257",
+      "run": 53245213639,
+      "verify": 53245219223,
+      "attempt": 1,
+      "decision": "HOLD",
+      "linuxReplay": 164909807914,
+      "macReplay": 164963409724,
+      "evidence": "ac939f9bbd9d0942c43da3ebae5591099093731e",
+      "path": "docs/benchmarks/v2/records/53245213639/index.json",
+      "rows": 3842,
+      "missing": 0,
+      "invalid": 4,
+      "failures": [
+        "EXT",
+        "CMP",
+        "C6-16"
+      ],
+      "readback": 164965729849
+    },
+    {
+      "commit": "3ac3f28ff15bc0810344d1b724e4b998c6532a7f",
+      "tree": "d5f3b911c50dfca75c430ad33fcc2bc382dc7c68",
+      "run": 53270418914,
+      "verify": 53270424426,
+      "attempt": 1,
+      "decision": "HOLD",
+      "linuxReplay": 164985462942,
+      "macReplay": 165044675284,
+      "evidence": "4917e107843811374dab3aa1541c9181ca8f4237",
+      "path": "docs/benchmarks/v2/records/53270418914/index.json",
+      "rows": 3388,
+      "missing": 454,
+      "invalid": 2,
+      "unassigned": [
+        164976109417
+      ],
+      "failures": [
+        "HOUR",
+        "EXT",
+        "CMP",
+        "C6-16"
+      ],
+      "readback": 165198132972
+    }
+  ]
+}

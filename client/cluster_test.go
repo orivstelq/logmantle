@@ -42,6 +42,7 @@ func TestThreeVoterClientRecovery(t *testing.T) {
 	var hosts [4]*nodehost.Host
 	var clients [4]*client.Client
 	for id := uint64(1); id <= 3; id++ {
+		cfg[id].Runtime.OperatorPrincipal = "operator"
 		if err := nodehost.Initialize(cfg[id]); err != nil {
 			t.Fatal(err)
 		}
@@ -185,5 +186,25 @@ func TestThreeVoterClientRecovery(t *testing.T) {
 	page, err = c.Fetch(ctx, checkpoint+1, client.FetchOptions{})
 	if err != nil || page.HighWater != 2 || page.NextOffset != 3 || len(page.Events) != 1 || page.Events[0].Offset != 2 {
 		t.Fatalf("read after checkpoint: %v, %v", page, err)
+	}
+
+	b, err := c.SetRetention(ctx, 1, 1)
+	if err != nil || b.FirstReadableOffset != 3 || b.HighWater != 2 {
+		t.Fatal(b, err)
+	}
+	if _, err = c.Fetch(ctx, 1, client.FetchOptions{}); !errors.As(err, &failure) || failure.Kind != client.OffsetExpired || failure.FirstReadableOffset != 3 || failure.HighWater != 2 {
+		t.Fatal(err)
+	}
+	if r, err = c.LookupReceipt(ctx, "camera", 1, data); err != nil || r.Offset != 2 {
+		t.Fatal(r, err)
+	}
+	if r, err = c.Append(ctx, "camera", 2, []byte("x")); err != nil || r.Offset != 3 {
+		t.Fatal(r, err)
+	}
+	if _, err = c.LookupReceipt(ctx, "camera", 1, data); !errors.As(err, &failure) || failure.Kind != client.ReceiptExpired {
+		t.Fatal(err)
+	}
+	if cp, err := c.ReadCheckpoint(ctx, "verify"); err != nil || cp != 1 {
+		t.Fatal(cp, err)
 	}
 }

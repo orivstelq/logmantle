@@ -108,6 +108,12 @@ func (s *simulation) deliver(packet consensus.Packet, sequence int, duplicate bo
 		}
 	}
 	s.drain(m.To, err)
+	if m.Type == raftpb.MsgSnap {
+		if leader := s.nodes[m.From]; leader != nil {
+			leader.ReportSnapshot(m.To, m.Term, m.Snapshot.Metadata.Index, s.nodes[m.To] != nil && n.Status().Commit >= m.Snapshot.Metadata.Index)
+			s.drain(m.From, nil)
+		}
+	}
 }
 
 func (s *simulation) partition(groups [4]uint8) {

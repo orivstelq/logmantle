@@ -4,6 +4,9 @@ option go_package = "github.com/orivstelq/logmantle/internal/wire";
 
 service Stream {
   rpc Append(AppendRequest) returns (AppendReply);
+  rpc SetRetention(RetentionRequest) returns (RetentionReply);
+  rpc Backup(BackupRequest) returns (stream BackupChunk);
+  rpc LookupReceipt(AppendRequest) returns (AppendReply);
   rpc Fetch(FetchRequest) returns (FetchReply);
   rpc CommitCheckpoint(CommitCheckpointRequest) returns (CheckpointReply);
   rpc ReadCheckpoint(ReadCheckpointRequest) returns (CheckpointReply);
@@ -35,6 +38,7 @@ message FetchReply {
   repeated Event events = 1;
   uint64 high_water = 2;
   uint64 next_offset = 3;
+  uint64 first_readable_offset = 4;
 }
 
 message CommitCheckpointRequest {
@@ -53,4 +57,21 @@ message CheckpointReply {
 message FailureDetail {
   string classification = 1;
   uint64 leader_id = 2;
+  uint64 first_readable_offset = 3;
+  uint64 high_water = 4;
+}
+
+message RetentionRequest {
+  uint64 max_events = 1;
+  uint64 max_bytes = 2;
+}
+message RetentionReply {
+  uint64 first_readable_offset = 1;
+  uint64 high_water = 2;
+}
+message BackupRequest {}
+message BackupChunk {
+  uint64 offset = 1;
+  uint64 total = 2;
+  bytes data = 3;
 }

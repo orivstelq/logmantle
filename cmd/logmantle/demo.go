@@ -20,6 +20,8 @@ import (
 )
 
 type consoleConfig struct {
+	lab       *laboratory
+	synthetic bool
 	Identity  client.Config
 	Streams   [3]string
 	Operators [3]string
@@ -70,7 +72,7 @@ func runDemo(ctx context.Context, out io.Writer, once, discard bool) (ret error)
 		return err
 	}
 	tls := demokit.TLSFiles(user, "stream")
-	setup := consoleConfig{Identity: client.Config{ClusterID: cluster, CAFile: tls.CA, CertFile: tls.Cert, KeyFile: tls.Key}, Streams: [3]string(ports[3:6]), Operators: [3]string(ports[6:])}
+	setup := consoleConfig{synthetic: true, Identity: client.Config{ClusterID: cluster, CAFile: tls.CA, CertFile: tls.Cert, KeyFile: tls.Key}, Streams: [3]string(ports[3:6]), Operators: [3]string(ports[6:])}
 	var peers []config.Peer
 	for i, addr := range ports[:3] {
 		peers = append(peers, config.Peer{ID: uint64(i + 1), Address: addr})

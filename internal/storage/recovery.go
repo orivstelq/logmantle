@@ -12,18 +12,55 @@ import (
 )
 
 func (s *Store) recover(m manifest, files []fs.DirEntry, trimTail bool) (Report, error) {
-	report := Report{
+	report := Report{Version: 1, Base: m.base,
 		ClusterID: m.identity.ClusterID, NodeID: m.identity.NodeID, Segments: len(m.segments),
 		LastIndex: m.last(), Commit: m.hard.Commit, Term: m.hard.Term, Vote: m.hard.Vote,
+	}
+	if m.v2 {
+		report.Version = 2
+		if m.packed {
+			report.Version = 3
+			if m.extended {
+				report.Version = 4
+			}
+		}
 	}
 	referenced := make(map[string]bool, len(m.segments))
 	for _, seg := range m.segments {
 		referenced[seg.name()] = true
 	}
+	s.m = m
+	if m.base > 0 {
+		snap, parts, err := s.readSnapshot(!m.extended)
+		if err != nil {
+			return report, err
+		}
+		s.snapshotBytes = len(snap.Data)
+		s.parts = parts
+		if m.extended {
+			for _, p := range parts {
+				s.snapshotBytes += p.size
+			}
+		}
+		for _, r := range parts {
+			referenced[r.name()] = true
+		}
+		referenced[snapshotName(m.snapshotGen)] = true
+	}
 	var debris []string
 	for _, file := range files {
 		name := file.Name()
 		if name == manifestName || referenced[name] {
+			continue
+		}
+		var part partRef
+		if _, err := fmt.Sscanf(name, "snap-part-%d-%d.lm", &part.gen, &part.key); m.packed && err == nil && name == part.name() && file.Type().IsRegular() {
+			debris = append(debris, name)
+			continue
+		}
+		var gen uint64
+		if _, err := fmt.Sscanf(name, "snap-%d.lm", &gen); m.v2 && err == nil && name == snapshotName(gen) && file.Type().IsRegular() {
+			debris = append(debris, name)
 			continue
 		}
 		var orphan segment
@@ -34,9 +71,8 @@ func (s *Store) recover(m manifest, files []fs.DirEntry, trimTail bool) (Report,
 		debris = append(debris, name)
 	}
 
-	s.m = m
-	s.locations = make([]location, 0, m.last())
-	var lastTerm uint64
+	s.locations = make([]location, 0, m.last()-m.base)
+	lastTerm := m.baseTerm
 	for i, seg := range m.segments {
 		data, err := s.readFile(seg.name(), m.segmentBytes)
 		if err != nil {
@@ -62,8 +98,10 @@ func (s *Store) recover(m manifest, files []fs.DirEntry, trimTail bool) (Report,
 			return report, fmt.Errorf("%w: extra bytes in published extent of %s", ErrCorrupt, seg.name())
 		}
 		if tail := data[pos:]; len(tail) > 0 {
-			if err := validateTail(tail, seg.last+1, lastTerm, m.segmentBytes-pos); err != nil {
-				return report, fmt.Errorf("%w: active segment %s tail: %w", ErrCorrupt, seg.name(), err)
+			if !m.v2 {
+				if err := validateTail(tail, seg.last+1, lastTerm, m.segmentBytes-pos); err != nil {
+					return report, fmt.Errorf("%w: active segment %s tail: %w", ErrCorrupt, seg.name(), err)
+				}
 			}
 			report.IncompleteTailBytes = len(tail)
 			if trimTail {
@@ -112,7 +150,7 @@ func (s *Store) truncateTail(seg segment) error {
 	}
 	err = f.Truncate(int64(seg.size))
 	if err == nil {
-		err = s.sync(f)
+		err = s.sync(f, "wal")
 	}
 	if err := errors.Join(err, f.Close()); err != nil {
 		return fmt.Errorf("truncate or synchronize active segment: %w", err)

@@ -102,10 +102,10 @@ func decodeStatus(data []byte, id uint64) (consensus.Status, error) {
 	if status.ID != id ||
 		status.Term == 0 || status.Leader > 3 || status.IsLeader && status.Leader != status.ID ||
 		status.Applied < 3 || status.Applied > status.Commit || status.Commit > status.Last ||
-		status.Last > limits.Entries || status.Events > status.Applied-3 ||
+		status.SnapshotIndex > status.Applied || status.Last-status.SnapshotIndex > limits.Entries || status.Events > status.Applied-3 ||
 		status.Pending < 0 || status.Pending > limits.Operations ||
-		status.StorageBytes < 1 || status.StorageBytes > limits.StorageBytes ||
-		status.StorageSegments < 1 || status.StorageSegments > limits.Segments ||
+		status.StorageBytes < 0 || status.Last > status.SnapshotIndex && status.StorageBytes < 1 || status.StorageBytes > limits.StorageBytes ||
+		status.StorageSegments < 0 || status.Last > status.SnapshotIndex && status.StorageSegments < 1 || status.StorageSegments > limits.Segments ||
 		status.Stopped && status.IsLeader || !setFollowerProgress(&status, responseStatus.Followers) {
 		return consensus.Status{}, errors.New("invalid operator status for the configured voter")
 	}

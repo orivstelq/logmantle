@@ -36,6 +36,10 @@ func (s *simulation) observe() {
 			ID: id, Running: n != nil, Corrupt: s.corrupt[id], Term: status.Term,
 			Applied: status.Applied, Events: status.Events, Pending: status.Pending, Leader: status.Leader,
 		}
+		if cycleEnabled(s.result.Scenario) {
+			view.SnapshotIndex = status.SnapshotIndex
+			view.First = status.FirstReadableOffset
+		}
 		if s.started[id] {
 			report, entries, err := storage.InspectLog(nodePath, s.disks[id].DurableView())
 			switch {
@@ -43,6 +47,20 @@ func (s *simulation) observe() {
 			case err != nil:
 				s.fail("INV-06", "node %d durable inspection: %v", id, err)
 			default:
+				if report.Base > 0 {
+					if report.Base > uint64(len(s.archive)) {
+						s.fail("INV-22", "snapshot outside witness")
+						return
+					}
+					prefix := s.archive[:report.Base:report.Base]
+					snap, err := storage.InspectSnapshot(nodePath, s.disks[id].DurableView())
+					want, encodeErr := consensus.OfflineImage(clusterID, raftpb.Snapshot{}, prefix)
+					if err != nil || encodeErr != nil || !bytes.Equal(want, snap.Data) {
+						s.fail("INV-22", "snapshot disagrees with witnessed commands")
+						return
+					}
+					entries = append(prefix, entries...)
+				}
 				disks[id] = durableState{report: report, entries: entries}
 				view.DurableCommit, view.DurableLast = report.Commit, report.LastIndex
 				s.checkPrefix(id, disks[id])
@@ -110,6 +128,12 @@ func (s *simulation) checkApplication(n *consensus.Node, status consensus.Status
 	for i, expected := range events {
 		offset := uint64(i + 1)
 		got, found := n.AppliedEvent(offset)
+		if offset < status.FirstReadableOffset {
+			if found {
+				s.fail("INV-24", "expired event still readable")
+			}
+			continue
+		}
 		if !found || got != expected {
 			s.fail("INV-04", "node %d event offset %d differs from committed Raft index %d", status.ID, offset, expected.Index)
 			return
@@ -132,7 +156,7 @@ func (s *simulation) checkReceipt(op Operation, disks [4]durableState) {
 		s.fail("INV-01", "stopped node %d returned operation %d successfully", op.Node, op.ID)
 		return
 	}
-	if op.Kind == "read" || op.Kind == "fetch" || op.Kind == "read-checkpoint" {
+	if op.Kind == "read" || op.Kind == "fetch" || op.Kind == "read-checkpoint" || op.Kind == "receipt" {
 		witness := s.reads[op.Node]
 		if witness.term != r.Term || witness.request < op.Request {
 			s.fail("INV-08", "read %d lacks a correlated quorum response in term %d", op.ID, r.Term)
@@ -159,8 +183,12 @@ func (s *simulation) checkReceipt(op Operation, disks [4]durableState) {
 			}
 		}
 		return
-	case "read-checkpoint":
+	case "read-checkpoint", "receipt":
 		return
+	case "retention":
+		if r.Offset != n.Status().FirstReadableOffset {
+			s.fail("INV-24", "wrong retention boundary")
+		}
 	case "checkpoint":
 		if r.Offset != op.Offset {
 			s.fail("INV-15", "checkpoint %d did not return the requested offset", op.ID)
@@ -168,7 +196,16 @@ func (s *simulation) checkReceipt(op Operation, disks [4]durableState) {
 		}
 	default:
 		e, found := n.AppliedEvent(r.Offset)
-		if !found || e.Payload != op.Payload || e.Index > r.Index || (!r.Duplicate && e.Index != r.Index) {
+		// A receipt can survive expiration, including immediate expiry.
+		// Require its original record in the witnessed committed prefix.
+		if !found && r.Offset > 0 && r.Offset < n.Status().FirstReadableOffset {
+			history, err := consensus.ProjectEvents(disk.entries[:r.Index])
+			if err == nil && r.Offset <= uint64(len(history)) {
+				e = history[r.Offset-1]
+				found = true
+			}
+		}
+		if !found || e.Payload != op.Payload || e.Index > r.Index || (r.Duplicate && e.Index == r.Index) || (!r.Duplicate && e.Index != r.Index) {
 			s.fail("INV-01", "append %d did not return its applied record", op.ID)
 			return
 		}

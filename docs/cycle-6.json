@@ -1,0 +1,363 @@
+[
+  {
+    "id": "ID",
+    "classification": "BINDING",
+    "authority": "Cycle 6 section 8",
+    "scope": "every shard",
+    "measurement": "native hosted platform, Go 1.27.5, GOMAXPROCS=3, commit, tree, protocol and rebuilt executable SHA-256 match",
+    "inputs": "cycle-6-plan.json and CYCLE-6-PROTOCOL.md",
+    "depends": [],
+    "failure": "HOLD"
+  },
+  {
+    "id": "RAW",
+    "classification": "BINDING",
+    "authority": "Cycle 6 section 13",
+    "scope": "each planned row",
+    "measurement": "exact plan, raw bytes and verified counts before expiry, independent retrieval and durable index",
+    "inputs": "cycle-6-plan.json and CYCLE-6-PROTOCOL.md",
+    "depends": [
+      "ID"
+    ],
+    "failure": "HOLD"
+  },
+  {
+    "id": "CMP",
+    "classification": "BINDING",
+    "authority": "Cycle 6 section 10",
+    "scope": "each size and concurrency on both systems",
+    "measurement": "plan6 expansion including A/A, original, matched, short, paired, sequence and corrected C6-16. All completions and receipts valid",
+    "inputs": "cycle-6-plan.json and CYCLE-6-PROTOCOL.md",
+    "depends": [
+      "RAW"
+    ],
+    "failure": "HOLD"
+  },
+  {
+    "id": "C6-16",
+    "classification": "BINDING",
+    "authority": "Cycle 6 section 0.3",
+    "scope": "each 16 KiB pair",
+    "measurement": "four separate fresh 1024 warm plus 512 measured intervals per round within 30 MiB",
+    "inputs": "cycle-6-plan.json and CYCLE-6-PROTOCOL.md",
+    "depends": [
+      "RAW"
+    ],
+    "failure": "HOLD"
+  },
+  {
+    "id": "RATE",
+    "classification": "BINDING",
+    "authority": "Cycle 6 section 9.1",
+    "scope": "five 60 s intervals, 16 owners",
+    "measurement": "median successes / drained second >=400",
+    "inputs": "cycle-6-plan.json and CYCLE-6-PROTOCOL.md",
+    "depends": [
+      "RAW"
+    ],
+    "failure": "HOLD"
+  },
+  {
+    "id": "LAT",
+    "classification": "BINDING",
+    "authority": "Cycle 6 section 9.1",
+    "scope": "five 60 s intervals, one owner",
+    "measurement": "median nearest rank trial p95 <=30 ms",
+    "inputs": "cycle-6-plan.json and CYCLE-6-PROTOCOL.md",
+    "depends": [
+      "RAW"
+    ],
+    "failure": "HOLD"
+  },
+  {
+    "id": "ELECT",
+    "classification": "BINDING",
+    "authority": "Cycle 6 section 9.2",
+    "scope": "steady and turnover separately at default tick",
+    "measurement": "20 complete phases each. Median quorum applied read <=900 ms, verified retry and survivor convergence",
+    "inputs": "cycle-6-plan.json and CYCLE-6-PROTOCOL.md",
+    "depends": [
+      "RAW"
+    ],
+    "failure": "HOLD"
+  },
+  {
+    "id": "TICK",
+    "classification": "CONTROL",
+    "authority": "Cycle 6 section 5.2",
+    "scope": "50 and 100 ms",
+    "measurement": "all 80 control phases complete and correct, report medians against 900 ms separately",
+    "inputs": "cycle-6-plan.json and CYCLE-6-PROTOCOL.md",
+    "depends": [
+      "RAW"
+    ],
+    "failure": "report numerical result. Invalid execution blocks"
+  },
+  {
+    "id": "LOAD",
+    "classification": "BINDING",
+    "authority": "Cycle 6 section 6",
+    "scope": "16 owners, five ten-second rates and 400/s minute",
+    "measurement": "account all slots, no unintended RPC failure, preserve deadlines and ordinal ownership",
+    "inputs": "cycle-6-plan.json and CYCLE-6-PROTOCOL.md",
+    "depends": [
+      "RAW"
+    ],
+    "failure": "HOLD"
+  },
+  {
+    "id": "ZERO",
+    "classification": "DIAGNOSTIC",
+    "authority": "Cycle 6 section 6",
+    "scope": "400 per second",
+    "measurement": "target zero misses, classify all misses",
+    "inputs": "cycle-6-plan.json and CYCLE-6-PROTOCOL.md",
+    "depends": [
+      "LOAD"
+    ],
+    "failure": "investigate"
+  },
+  {
+    "id": "BURST",
+    "classification": "STRETCH",
+    "authority": "Cycle 6 section 6",
+    "scope": "1000 per second",
+    "measurement": "target zero misses",
+    "inputs": "cycle-6-plan.json and CYCLE-6-PROTOCOL.md",
+    "depends": [
+      "LOAD"
+    ],
+    "failure": "report"
+  },
+  {
+    "id": "RSS",
+    "classification": "BINDING",
+    "authority": "Cycle 6 section 9.5",
+    "scope": "sustained, large, window, extended and hour on production path",
+    "measurement": "synchronized three-voter peak <=262144 KiB, intact PID sequence including separately measured restart peaks",
+    "inputs": "cycle-6-plan.json and CYCLE-6-PROTOCOL.md",
+    "depends": [
+      "RAW"
+    ],
+    "failure": "HOLD"
+  },
+  {
+    "id": "WRITE",
+    "classification": "BINDING",
+    "authority": "Cycle 6 section 9.5",
+    "scope": "same scopes as RSS",
+    "measurement": "every voter <=2.5 physical file bytes per committed payload byte including combined restart lifetime",
+    "inputs": "cycle-6-plan.json and CYCLE-6-PROTOCOL.md",
+    "depends": [
+      "RAW"
+    ],
+    "failure": "HOLD"
+  },
+  {
+    "id": "WINDOW",
+    "classification": "BINDING",
+    "authority": "Cycle 6 section 9.3",
+    "scope": "both group sizes, large and windows",
+    "measurement": "2048 large, 5120 at 8/16/32 MiB, full retention, windows >=8 local publications and >=16 removals per voter",
+    "inputs": "cycle-6-plan.json and CYCLE-6-PROTOCOL.md",
+    "depends": [
+      "RSS",
+      "WRITE"
+    ],
+    "failure": "HOLD"
+  },
+  {
+    "id": "EXT",
+    "classification": "BINDING",
+    "authority": "Cycle 6 section 9.3",
+    "scope": "64 and 128 MiB, each cap twice",
+    "measurement": "16384 and 32768 calls, two disjoint advances, install, rejoin, restart, independent restore, 52 MiB CLI runtime target observed on every voter across lifetimes",
+    "inputs": "cycle-6-plan.json and CYCLE-6-PROTOCOL.md",
+    "depends": [
+      "WINDOW"
+    ],
+    "failure": "HOLD"
+  },
+  {
+    "id": "REUSE",
+    "classification": "BINDING",
+    "authority": "Cycle 6 section 7",
+    "scope": "four independent ownership transitions per OS",
+    "measurement": "13 phases, 25 to 49 to 25 MiB, held references and recycled allocation, <=3 MiB ambient uncertainty",
+    "inputs": "cycle-6-plan.json and CYCLE-6-PROTOCOL.md",
+    "depends": [
+      "ID"
+    ],
+    "failure": "HOLD"
+  },
+  {
+    "id": "HOUR",
+    "classification": "BINDING",
+    "authority": "Cycle 6 section 9.4",
+    "scope": "uninterrupted hour per OS",
+    "measurement": ">=3600 seconds. No errors. >=10 common advances and >=10 local compactions and >=16 removals per voter",
+    "inputs": "cycle-6-plan.json and CYCLE-6-PROTOCOL.md",
+    "depends": [
+      "RSS",
+      "WRITE",
+      "REUSE"
+    ],
+    "failure": "HOLD"
+  },
+  {
+    "id": "OLD",
+    "classification": "REQUIRED_COMPATIBILITY",
+    "authority": "Cycle 6 section 5.1",
+    "scope": "explicit inline, existing stores, mixed clients",
+    "measurement": "correct restore, rollback, reuse, receipts, 3840 unchanged client operations and six failovers",
+    "inputs": "cycle-6-plan.json and CYCLE-6-PROTOCOL.md",
+    "depends": [
+      "ID"
+    ],
+    "failure": "HOLD"
+  },
+  {
+    "id": "INLINE",
+    "classification": "CONTROL",
+    "authority": "Cycle 6 section 5.1",
+    "scope": "legacy 32 MiB",
+    "measurement": "report measured memory and writes against production limits separately",
+    "inputs": "cycle-6-plan.json and CYCLE-6-PROTOCOL.md",
+    "depends": [
+      "OLD"
+    ],
+    "failure": "report numerical result. Invalid execution blocks"
+  },
+  {
+    "id": "SAFE",
+    "classification": "BINDING",
+    "authority": "Cycle 6 section 11",
+    "scope": "all native tests and verify.yml",
+    "measurement": "format, vet, race, unit, integration, fuzz, protocol, lifecycle, Compose, durable crash ordering, lease and transfer tests pass",
+    "inputs": "cycle-6-plan.json and CYCLE-6-PROTOCOL.md",
+    "depends": [
+      "ID"
+    ],
+    "failure": "HOLD"
+  },
+  {
+    "id": "SIM",
+    "classification": "BINDING",
+    "authority": "Cycle 6 section 11",
+    "scope": "inline, packed, extended",
+    "measurement": ">=41 scenarios, 1000 random, 4096 turnover, 50 long >=5000 steps, 774288 appends and 71902 restarts per mode, bounded TLC 22102 and 2616 distinct states",
+    "inputs": "cycle-6-plan.json and CYCLE-6-PROTOCOL.md",
+    "depends": [
+      "SAFE"
+    ],
+    "failure": "HOLD"
+  },
+  {
+    "id": "BUNDLE",
+    "classification": "BINDING",
+    "authority": "Cycle 6 section 15",
+    "scope": "both native targets",
+    "measurement": "two identical clean builds per target, 13 members, checksums, SBOM, install, extracted defaults and operation",
+    "inputs": "cycle-6-plan.json and CYCLE-6-PROTOCOL.md",
+    "depends": [
+      "SAFE"
+    ],
+    "failure": "HOLD"
+  },
+  {
+    "id": "UX",
+    "classification": "BINDING",
+    "authority": "Cycle 6 section 14",
+    "scope": "operator, console, lab, site, demo",
+    "measurement": "complete browser, accessibility, navigation, five fixture, offline replay and documentation audit",
+    "inputs": "cycle-6-plan.json and CYCLE-6-PROTOCOL.md",
+    "depends": [
+      "BUNDLE"
+    ],
+    "failure": "HOLD"
+  },
+  {
+    "id": "PR",
+    "classification": "BINDING",
+    "authority": "Cycle 6 section 16",
+    "scope": "candidate and proposed merge tree",
+    "measurement": "full diff, all required reviews, CI and policy checks successful, durable evidence verified",
+    "inputs": "cycle-6-plan.json and CYCLE-6-PROTOCOL.md",
+    "depends": [
+      "CMP",
+      "RATE",
+      "LAT",
+      "ELECT",
+      "TICK",
+      "LOAD",
+      "WINDOW",
+      "EXT",
+      "REUSE",
+      "HOUR",
+      "OLD",
+      "SAFE",
+      "SIM",
+      "BUNDLE",
+      "UX"
+    ],
+    "failure": "HOLD"
+  },
+  {
+    "id": "HISTORY",
+    "classification": "HISTORICAL",
+    "authority": "Cycle 6 section 0.2",
+    "scope": "prior runs and unavailable private bytes",
+    "measurement": "retain unchanged and document gaps, no new credit",
+    "inputs": "cycle-6-plan.json and CYCLE-6-PROTOCOL.md",
+    "depends": [],
+    "failure": "preserve"
+  },
+  {
+    "id": "MERGE",
+    "classification": "CONDITIONAL_PUBLICATION",
+    "authority": "Cycle 6 section 17",
+    "scope": "main",
+    "measurement": "ordinary merge after final live review, same tree and green main CI",
+    "inputs": "cycle-6-plan.json and CYCLE-6-PROTOCOL.md",
+    "depends": [
+      "PR"
+    ],
+    "failure": "stop promotion"
+  },
+  {
+    "id": "TAG",
+    "classification": "CONDITIONAL_PUBLICATION",
+    "authority": "Cycle 6 section 17",
+    "scope": "release commit",
+    "measurement": "new stable v2.0.0 tag, matching rebuilt provenance and draft assets",
+    "inputs": "cycle-6-plan.json and CYCLE-6-PROTOCOL.md",
+    "depends": [
+      "MERGE"
+    ],
+    "failure": "stop promotion"
+  },
+  {
+    "id": "SHIP",
+    "classification": "CONDITIONAL_PUBLICATION",
+    "authority": "Cycle 6 section 17",
+    "scope": "release and Pages",
+    "measurement": "publish verified assets and existing site, preserve v1",
+    "inputs": "cycle-6-plan.json and CYCLE-6-PROTOCOL.md",
+    "depends": [
+      "TAG"
+    ],
+    "failure": "stop promotion"
+  },
+  {
+    "id": "PUBLIC",
+    "classification": "CONDITIONAL_POST_PUBLICATION",
+    "authority": "Cycle 6 section 18",
+    "scope": "anonymous native installs and live site",
+    "measurement": "hash all assets, startup, three voters, reinstall, replay, restore, rollback, HTTPS and demo bytes verified",
+    "inputs": "cycle-6-plan.json and CYCLE-6-PROTOCOL.md",
+    "depends": [
+      "SHIP"
+    ],
+    "failure": "withhold verification"
+  }
+]

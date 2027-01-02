@@ -115,7 +115,7 @@ func waitProcess(t *testing.T, check func() bool) {
 }
 
 func TestProcessElectionAndLockRecovery(t *testing.T) {
-	cfgs, _ := testkit.Configs(t, "process-test")
+	cfgs, release := testkit.ReservedConfigs(t, "process-test")
 	var paths [4]string
 	var processes [4]*nodeProcess
 	for id := 1; id <= 3; id++ {
@@ -124,6 +124,7 @@ func TestProcessElectionAndLockRecovery(t *testing.T) {
 		if output, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("init: %v %s", err, output)
 		}
+		release(uint64(id))
 		processes[id] = startProcess(t, paths[id])
 	}
 	var leader uint64

@@ -1,5 +1,24 @@
 # Using the Go stream client
 
+## Version 2 additions
+
+Build the client from the same verified source revision as the service.
+Use the existing module import path. Assign one writer per producer,
+persist its last sequence and payload before sending and advance only
+after a confirmed result. A larger server append group preserves the
+deadline and result of each request.
+
+After UnknownMutation call `c.LookupReceipt(ctx, producer, seq, payload)`
+against the leader under the same principal. ReceiptUnknown leaves the
+outcome unresolved. A higher committed sequence yields ReceiptExpired.
+On OffsetExpired use errors.As to read FirstReadableOffset and HighWater
+from *client.Error. Keep the original checkpoint until the missing range
+has been handled. Only the designated operator may call
+`c.SetRetention(ctx, maxEvents, maxBytes)`. See the [receipt and
+cursor contract](V2-ENGINE.md#receipt-reconciliation).
+
+## Original client usage
+
 Import `github.com/orivstelq/logmantle/client` from an application that
 needs durable binary events or consumer checkpoints. The package is part
 of the Logmantle Go module. Pin the module revision that contains the

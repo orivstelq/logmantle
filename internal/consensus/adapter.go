@@ -13,8 +13,7 @@ import (
 // log. RawNode never needs to perform fallible disk I/O during a state step.
 type raftStorage struct {
 	*raft.MemoryStorage
-	bootstrapped      bool
-	snapshotRequested bool
+	bootstrapped bool
 }
 
 var _ raft.Storage = (*raftStorage)(nil)
@@ -28,8 +27,11 @@ func (s *raftStorage) InitialState() (raftpb.HardState, raftpb.ConfState, error)
 }
 
 func (s *raftStorage) Snapshot() (raftpb.Snapshot, error) {
-	s.snapshotRequested = true
-	return raftpb.Snapshot{}, raft.ErrSnapshotTemporarilyUnavailable
+	snap, err := s.MemoryStorage.Snapshot()
+	if err == nil && raft.IsEmptySnap(snap) {
+		err = raft.ErrSnapshotTemporarilyUnavailable
+	}
+	return snap, err
 }
 
 func loadView(disk *storage.Store, clusterID string) (*raftStorage, []raftpb.Entry, error) {
@@ -48,15 +50,24 @@ func loadView(disk *storage.Store, clusterID string) (*raftStorage, []raftpb.Ent
 	if hard.Commit < 3 || hard.Commit > last || hard.Term == math.MaxUint64 {
 		return nil, nil, fmt.Errorf("invalid committed bootstrap boundary or term")
 	}
-	entries, err := disk.Entries(1, last+1, math.MaxUint64)
+	snap, extended, err := disk.PublishedView()
 	if err != nil {
 		return nil, nil, err
 	}
-	if entries[len(entries)-1].Term > hard.Term {
+	if !raft.IsEmptySnap(snap) {
+		if err := view.ApplySnapshot(snap); err != nil {
+			return nil, nil, err
+		}
+	}
+	entries, err := disk.Entries(snap.Metadata.Index+1, last+1, math.MaxUint64)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(entries) > 0 && entries[len(entries)-1].Term > hard.Term {
 		return nil, nil, fmt.Errorf("log term exceeds HardState term")
 	}
 	for _, e := range entries {
-		if err := validateEntry(e, clusterID); err != nil {
+		if err := validateEntryFor(e, clusterID, extended); err != nil {
 			return nil, nil, fmt.Errorf("validate persisted index %d: %w", e.Index, err)
 		}
 	}
@@ -64,7 +75,7 @@ func loadView(disk *storage.Store, clusterID string) (*raftStorage, []raftpb.Ent
 		return nil, nil, err
 	}
 	view.bootstrapped = true
-	return view, entries[:hard.Commit], nil
+	return view, entries[:hard.Commit-snap.Metadata.Index], nil
 }
 
 func (s *raftStorage) publish(entries []raftpb.Entry, state raftpb.HardState) error {

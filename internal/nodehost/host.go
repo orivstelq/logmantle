@@ -9,6 +9,7 @@ import (
 	"log"
 	"log/slog"
 	"os"
+	"runtime/trace"
 	"sync/atomic"
 	"time"
 
@@ -50,7 +51,7 @@ func Initialize(cfg config.Config) error {
 	if err != nil && !errors.Is(err, io.EOF) {
 		return err
 	}
-	n, err := consensus.Open(r.DataDir, consensus.Options{Identity: cfg.Identity(), Transport: initTransport{}, Logger: logger()})
+	n, err := consensus.Open(r.DataDir, consensus.Options{V2: true, Packed: r.PackedSnapshots == nil || *r.PackedSnapshots, Extended: r.Extended, Identity: cfg.Identity(), Transport: initTransport{}, Logger: logger()})
 	if err != nil {
 		return err
 	}
@@ -69,10 +70,12 @@ const (
 )
 
 type request struct {
-	ctx   context.Context
-	run   action
-	reply chan accepted
-	kind  requestKind
+	queuedAt time.Time
+	size     int
+	ctx      context.Context
+	run      action
+	reply    chan accepted
+	kind     requestKind
 }
 
 type accepted struct {
@@ -81,6 +84,13 @@ type accepted struct {
 }
 
 type Host struct {
+	pacing lagPacer
+
+	groupReady chan struct{}
+
+	tickMS, tickDelayNS uint64
+	extended            bool
+
 	cluster         string
 	appendBatchSize int
 	closing         chan struct{}
@@ -88,6 +98,7 @@ type Host struct {
 	log             *slog.Logger
 	streamEnabled   bool
 	inbox           chan request
+	lastTurn        atomic.Int64
 	view            atomic.Pointer[consensus.Status]
 	done            chan struct{}
 	cancel          context.CancelFunc
@@ -129,8 +140,8 @@ func StartLogged(ctx context.Context, cfg config.Config, events *slog.Logger) (*
 	}
 	metrics := newMetrics()
 	n, err := consensus.Open(r.DataDir, consensus.Options{
-		ObserveSync: func(elapsed time.Duration) { metrics.sync.Observe(elapsed.Seconds()) },
-		Identity:    cfg.Identity(), Transport: transport, RequireExisting: true, Logger: logger(),
+		V2: true, Packed: r.PackedSnapshots != nil && *r.PackedSnapshots, FollowPacked: r.PackedSnapshots == nil, Extended: r.Extended, SnapshotEntries: r.SnapshotEntries, ObserveSync: metrics.observeSync,
+		Identity: cfg.Identity(), Transport: transport, RequireExisting: true, Logger: logger(),
 	})
 	if err != nil {
 		operator.close()
@@ -140,8 +151,9 @@ func StartLogged(ctx context.Context, cfg config.Config, events *slog.Logger) (*
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	h := &Host{cluster: cfg.ClusterID,
+	h := &Host{cluster: cfg.ClusterID, tickMS: uint64(r.TickMS), extended: r.Extended,
 		appendBatchSize: *r.AppendBatchSize,
+		groupReady:      make(chan struct{}, 1),
 		inbox:           make(chan request, limits.Operations), done: make(chan struct{}),
 		cancel: cancel, transport: transport, closing: make(chan struct{}), metrics: metrics, log: events, streamEnabled: stream != nil,
 	}
@@ -184,6 +196,14 @@ func (h *Host) run(ctx context.Context, n *consensus.Node, interval time.Duratio
 	clients := make(map[uint64]context.Context)
 	var peerStates [4]int32
 	var lastLog [4]uint64
+	// Under overlap a pending replication response can complete a
+	// previous group before the next synchronous proposal write.
+	// Always return to the full select after one preferred packet.
+	preferred := false
+	var round admissionRound
+	wake := time.NewTimer(time.Hour)
+	wake.Stop()
+	defer wake.Stop()
 	for ctx.Err() == nil {
 		now := uint64(time.Since(start) / time.Millisecond)
 		if err := n.Elapse(now); err != nil {
@@ -198,7 +218,45 @@ func (h *Host) run(ctx context.Context, n *consensus.Node, interval time.Duratio
 			}
 		}
 		var err error
+		requests := h.inbox
+		var resume <-chan time.Time
+		if h.extended {
+			if delay := h.pacing.wait(time.Now(), h.view.Load()); delay > 0 {
+				requests = nil
+				wake.Reset(delay)
+				resume = wake.C
+			}
+		}
+		var filled <-chan struct{}
+		// Do not defer the inbox for a lone or canceled operation.
+		if requests != nil && len(clients) >= 2 {
+			if delay := round.remaining(time.Now(), interval, h.view.Load(), h.appendBatchSize, len(requests)); delay > 0 {
+				requests = nil
+				filled = h.groupReady
+				wake.Reset(delay)
+				resume = wake.C
+			}
+		}
+		if !preferred && h.appendBatchSize > 1 && len(requests) > 0 {
+			select {
+			case packet := <-h.transport.Inbox():
+				preferred = true
+				if err := n.Step(packet); err != nil && !errors.Is(err, consensus.ErrPeer) {
+					return err
+				}
+				if err := h.drain(n); err != nil {
+					return err
+				}
+				continue
+			default:
+			}
+		}
+		preferred = false
 		select {
+		case <-resume:
+			continue
+		case <-filled:
+			continue
 		case <-ctx.Done():
 			return nil
 		case failure := <-h.transport.Failure():
@@ -207,7 +265,8 @@ func (h *Host) run(ctx context.Context, n *consensus.Node, interval time.Duratio
 			return failure
 		case failure := <-operatorFailure:
 			return failure
-		case <-tick.C:
+		case scheduled := <-tick.C:
+			h.tickDelayNS = max(h.tickDelayNS, uint64(max(0, time.Since(scheduled))))
 			stats := h.transport.Stats()
 			for id := uint64(1); id <= 3; id++ {
 				if h.transport.Unreachable(id) {
@@ -219,12 +278,41 @@ func (h *Host) run(ctx context.Context, n *consensus.Node, interval time.Duratio
 				}
 			}
 			err = n.Tick()
+		case report := <-h.transport.Reports():
+			n.FinishTransfer(report.Peer, report.Term, report.Index, report.Attempt, report.OK)
+		case in := <-h.transport.Installations():
+			if in.Context.Err() != nil {
+				in.Done <- false
+				continue
+			}
+			previous := n.Status()
+			if in.File != nil {
+				err = n.InstallStaged(in.Packet, in.File, in.Size)
+				if err == nil {
+					h.publish(n)
+				}
+			} else {
+				err = n.Step(in.Packet)
+			}
+			if errors.Is(err, consensus.ErrPeer) {
+				in.Done <- false
+				continue
+			}
+			if err == nil && in.File == nil {
+				err = h.drain(n)
+			}
+			state := n.Status()
+			in.Done <- err == nil && state.Diagnostics.Installs > previous.Diagnostics.Installs && previous.Commit < in.Packet.Message.Snapshot.Metadata.Index && state.Commit >= in.Packet.Message.Snapshot.Metadata.Index && state.Term == in.Packet.Message.Term
+			if err != nil {
+				return err
+			}
+			continue
 		case packet := <-h.transport.Inbox():
 			err = n.Step(packet)
 			if errors.Is(err, consensus.ErrPeer) {
 				err = nil
 			}
-		case req := <-h.inbox:
+		case req := <-requests:
 			err = h.admitBatch(ctx, n, req, start, clients)
 		}
 		if err != nil {
@@ -248,27 +336,56 @@ func (h *Host) drain(n *consensus.Node) error {
 // Only the owner receives from inbox. Snapshot the queued prefix before
 // admission so new arrivals cannot extend the turn or delay a lone append.
 func (h *Host) admitBatch(ctx context.Context, n *consensus.Node, req request, start time.Time, clients map[uint64]context.Context) error {
+	if trace.IsEnabled() {
+		defer trace.StartRegion(context.Background(), "group").End()
+	}
+	// Count the encoded command allowance as well as the payload.
+	// A request crossing the byte budget starts a new Ready group in
+	// this same bounded turn, so FIFO order survives without requeueing.
 	remaining := min(len(h.inbox), h.appendBatchSize-1)
-	h.admit(n, req, start, clients)
-	for req.kind == appendRequest && remaining > 0 && ctx.Err() == nil {
-		req = <-h.inbox
-		remaining--
-		if req.kind != appendRequest {
-			// Finish the append Ready before issuing a read barrier or
-			// checkpoint. Requeueing this request would break FIFO order.
-			if err := h.drain(n); err != nil {
-				return err
-			}
-			if ctx.Err() != nil {
-				return nil
+	for req.kind == appendRequest {
+		used, items := req.size, 1
+		more := false
+		admit := func() {
+			h.admit(n, req, start, clients)
+			for remaining > 0 && ctx.Err() == nil {
+				req = <-h.inbox
+				remaining--
+				if req.kind != appendRequest || used+req.size > limits.MessageBytes {
+					more = true
+					return
+				}
+				used += req.size
+				items++
+				h.admit(n, req, start, clients)
 			}
 		}
-		h.admit(n, req, start, clients)
+		if remaining == 0 {
+			admit()
+		} else {
+			n.ProposeTogether(admit)
+		}
+		h.metrics.group(items, used)
+		if !more {
+			return nil
+		}
+		// A control request or byte boundary separates publication groups.
+		if err := h.drain(n); err != nil {
+			return err
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
 	}
+	h.admit(n, req, start, clients)
 	return nil
 }
 
 func (h *Host) admit(n *consensus.Node, req request, start time.Time, clients map[uint64]context.Context) {
+	if !req.queuedAt.IsZero() {
+		h.metrics.age.Add(uint64(time.Since(req.queuedAt)))
+		h.metrics.queuedBytes.Add(-int64(req.size))
+	}
 	a := accepted{err: req.ctx.Err()}
 	if a.err == nil {
 		deadline, _ := req.ctx.Deadline()
@@ -290,23 +407,48 @@ func (h *Host) admit(n *consensus.Node, req request, start time.Time, clients ma
 
 func (h *Host) publish(n *consensus.Node) {
 	v := n.Status()
+	v.Diagnostics.ExpiredFrom, v.Diagnostics.ExpiredAt = h.pacing.expiredFrom, h.pacing.expiredAt
+	v.Diagnostics.ExpiredOverrunNS = h.pacing.expiredOverrunNS
+	v.Diagnostics.LagWaits, v.Diagnostics.LagExpirations = h.pacing.starts, h.pacing.expired
+	v.Diagnostics.TickMS, v.Diagnostics.TickDelayNS = h.tickMS, h.tickDelayNS
+	v.Diagnostics.AppendLimit = h.appendBatchSize
+	h.lastTurn.Store(time.Now().UnixNano())
+	if prev := h.view.Load(); prev != nil {
+		v.PeakPending = max(prev.PeakPending, uint64(v.Pending))
+	}
 	old := h.view.Swap(&v)
 	if old != nil && !v.Stopped && (old.Term != v.Term || old.Leader != v.Leader || old.IsLeader != v.IsLeader) {
 		h.log.Info("leadership_changed", "node", v.ID, "term", v.Term, "leader", v.Leader, "is_leader", v.IsLeader)
 	}
 }
 
-func (h *Host) Status() consensus.Status { return *h.view.Load() }
-func (h *Host) PeerStats() peer.Stats    { return h.transport.Stats() }
-func (h *Host) Stop()                    { h.cancel() }
-func (h *Host) Done() <-chan struct{}    { return h.done }
+func (h *Host) Status() consensus.Status {
+	v := *h.view.Load()
+	v.Installing = h.transport != nil && h.transport.Installing()
+	if h.transport != nil {
+		v.Diagnostics.PeerRTT = h.transport.RoundTrips()
+		v.Diagnostics.StagingBytes = h.transport.StagingBytes()
+		v.Written.Snapshot += v.Diagnostics.StagingBytes
+		v.Diagnostics.TransferSent, v.Diagnostics.TransferReceived, v.Diagnostics.TransferFailures = h.transport.TransferStats()
+	}
+	if h.metrics != nil {
+		h.metrics.fill(&v.Diagnostics, len(h.inbox))
+	}
+	if ts := h.lastTurn.Load(); ts > 0 {
+		v.Diagnostics.TurnAgeMS = uint64(max(0, time.Since(time.Unix(0, ts)).Milliseconds()))
+	}
+	return v
+}
+func (h *Host) PeerStats() peer.Stats { return h.transport.Stats() }
+func (h *Host) Stop()                 { h.cancel() }
+func (h *Host) Done() <-chan struct{} { return h.done }
 func (h *Host) Wait() error {
 	<-h.done
 	return h.failure
 }
 
 func (h *Host) Append(ctx context.Context, payload string) (consensus.Result, error) {
-	return h.do(ctx, appendRequest, func(n *consensus.Node, deadline uint64) (consensus.Ticket, error) {
+	return h.doSized(ctx, appendRequest, len(payload)+56, func(n *consensus.Node, deadline uint64) (consensus.Ticket, error) {
 		return n.Append(payload, deadline)
 	})
 }
@@ -318,17 +460,34 @@ func (h *Host) Read(ctx context.Context, offset uint64) (consensus.Result, error
 }
 
 func (h *Host) do(ctx context.Context, kind requestKind, run action) (consensus.Result, error) {
+	return h.doSized(ctx, kind, 0, run)
+}
+func (h *Host) doSized(ctx context.Context, kind requestKind, size int, run action) (consensus.Result, error) {
+	if trace.IsEnabled() {
+		defer trace.StartRegion(context.Background(), "operation").End()
+	}
 	ctx, cancel := context.WithTimeout(ctx, OperationTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return consensus.Result{}, err
 	}
-	req := request{ctx: ctx, run: run, kind: kind, reply: make(chan accepted, 1)}
+	req := request{queuedAt: time.Now(), size: size, ctx: ctx, run: run, kind: kind, reply: make(chan accepted, 1)}
+	h.metrics.queuedBytes.Add(int64(size))
 	select {
 	case <-h.closing:
+		h.metrics.queuedBytes.Add(-int64(size))
 		return consensus.Result{}, consensus.ErrStopped
 	case h.inbox <- req:
+		depth := len(h.inbox)
+		h.metrics.notePeak(depth)
+		if h.appendBatchSize > 1 && depth >= h.appendBatchSize {
+			select {
+			case h.groupReady <- struct{}{}:
+			default:
+			}
+		}
 	default:
+		h.metrics.queuedBytes.Add(-int64(size))
 		if kind != readRequest {
 			h.metrics.admission.WithLabelValues("rejected").Inc()
 		}

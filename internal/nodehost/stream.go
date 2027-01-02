@@ -21,6 +21,8 @@ import (
 )
 
 type streamServer struct {
+	operator   string
+	backupSlot chan struct{}
 	wire.UnimplementedStreamServer
 	cluster  string
 	host     *Host
@@ -60,7 +62,7 @@ func prepareStream(id config.Config, r config.Runtime, transport *peer.Transport
 		}
 		return nil
 	}
-	s := &streamServer{
+	s := &streamServer{operator: r.OperatorPrincipal, backupSlot: make(chan struct{}, 1),
 		cluster: id.ClusterID, listener: rpcbound.Limit(l, r.ClientConnections),
 		server:  rpcbound.Server(tlsConfig, consensus.MaxStreamPayload+256, consensus.MaxFetchBytes, 8),
 		failure: make(chan error, 1),
@@ -129,7 +131,7 @@ func (s *streamServer) Append(ctx context.Context, req *wire.AppendRequest) (*wi
 		return nil, err
 	}
 	started := time.Now()
-	r, err := s.host.do(ctx, appendRequest, func(n *consensus.Node, deadline uint64) (consensus.Ticket, error) {
+	r, err := s.host.doSized(ctx, appendRequest, len(req.Payload)+256, func(n *consensus.Node, deadline uint64) (consensus.Ticket, error) {
 		return n.Produce(actor, req.Producer, req.Sequence, req.Payload, deadline)
 	})
 	s.host.metrics.observe("append", true, started, r, err)
@@ -137,6 +139,22 @@ func (s *streamServer) Append(ctx context.Context, req *wire.AppendRequest) (*wi
 		return nil, s.classify(err, true)
 	}
 	return &wire.AppendReply{Offset: r.Offset, Duplicate: r.Duplicate}, nil
+}
+
+func (s *streamServer) LookupReceipt(ctx context.Context, req *wire.AppendRequest) (*wire.AppendReply, error) {
+	actor, err := s.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	started := time.Now()
+	r, err := s.host.do(ctx, readRequest, func(n *consensus.Node, d uint64) (consensus.Ticket, error) {
+		return n.LookupReceipt(actor, req.Producer, req.Sequence, req.Payload, d)
+	})
+	s.host.metrics.observe("receipt", false, started, r, err)
+	if err != nil {
+		return nil, s.classify(err, false)
+	}
+	return &wire.AppendReply{Offset: r.Offset, Duplicate: true}, nil
 }
 
 func (s *streamServer) Fetch(ctx context.Context, req *wire.FetchRequest) (*wire.FetchReply, error) {
@@ -195,7 +213,8 @@ func (s *streamServer) ReadCheckpoint(ctx context.Context, req *wire.ReadCheckpo
 
 func (s *streamServer) classify(err error, mutation bool) error {
 	kind, code, message := "unavailable", codes.Unavailable, "node unavailable"
-	var leader uint64
+	var leader, first, high uint64
+	var expired *consensus.OffsetExpired
 	switch {
 	case errors.Is(err, consensus.ErrUnknown) && mutation:
 		kind, code, message = "unknown_mutation", codes.Unavailable, "mutation outcome unknown"
@@ -208,19 +227,88 @@ func (s *streamServer) classify(err error, mutation bool) error {
 		kind, code, message = "invalid_request", codes.InvalidArgument, "invalid stream request"
 	case errors.Is(err, consensus.ErrCapacity), errors.Is(err, consensus.ErrPageBytes):
 		kind, code, message = "resource_exhausted", codes.ResourceExhausted, "stream, operation or response limit reached"
+	case errors.Is(err, consensus.ErrReceiptUnknown):
+		kind, code, message = "receipt_unknown", codes.NotFound, "sequence not observed at read barrier"
+	case errors.Is(err, consensus.ErrReceiptExpired):
+		kind, code, message = "receipt_expired", codes.OutOfRange, "latest sequence supersedes requested receipt"
 	case errors.Is(err, consensus.ErrSequence):
 		kind, code, message = "sequence_rejected", codes.FailedPrecondition, "producer sequence rejected"
 	case errors.Is(err, consensus.ErrConflict):
 		kind, code, message = "retry_conflict", codes.AlreadyExists, "retry payload does not match"
 	case errors.Is(err, consensus.ErrCheckpoint):
 		kind, code, message = "checkpoint_rejected", codes.FailedPrecondition, "checkpoint regresses or exceeds the stream"
+	case errors.As(err, &expired):
+		first, high = expired.First, expired.High
+		kind, code, message = "offset_expired", codes.OutOfRange, expired.Error()
 	case errors.Is(err, consensus.ErrOffset):
 		kind, code, message = "offset_out_of_range", codes.OutOfRange, "fetch offset beyond stream boundary"
 	}
 	summary := status.New(code, message)
-	detailed, _ := summary.WithDetails(&wire.FailureDetail{Classification: kind, LeaderId: leader})
+	detailed, _ := summary.WithDetails(&wire.FailureDetail{Classification: kind, LeaderId: leader, FirstReadableOffset: first, HighWater: high})
 	if detailed != nil {
 		return detailed.Err()
 	}
 	return summary.Err()
+}
+
+func (s *streamServer) authorizeOperator(ctx context.Context) (string, error) {
+	actor, err := s.actor(ctx)
+	if err != nil {
+		return "", err
+	}
+	if actor != s.operator {
+		return "", status.Error(codes.PermissionDenied, "operator principal required")
+	}
+	return actor, nil
+}
+
+func (s *streamServer) SetRetention(ctx context.Context, req *wire.RetentionRequest) (*wire.RetentionReply, error) {
+	actor, err := s.authorizeOperator(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r, err := s.host.do(ctx, checkpointRequest, func(n *consensus.Node, d uint64) (consensus.Ticket, error) {
+		return n.SetRetention(actor, req.MaxEvents, req.MaxBytes, d)
+	})
+	if err != nil {
+		return nil, s.classify(err, true)
+	}
+	return &wire.RetentionReply{FirstReadableOffset: r.Offset, HighWater: r.High}, nil
+}
+
+func (s *streamServer) Backup(_ *wire.BackupRequest, out wire.Stream_BackupServer) error {
+	ctx := out.Context()
+	if _, err := s.authorizeOperator(ctx); err != nil {
+		return err
+	}
+	if d, ok := ctx.Deadline(); !ok || time.Until(d) > 31*time.Second {
+		return status.Error(codes.InvalidArgument, "backup deadline required (at most 30s)")
+	}
+	select {
+	case s.backupSlot <- struct{}{}:
+		defer func() { <-s.backupSlot }()
+	default:
+		return status.Error(codes.ResourceExhausted, "backup already running")
+	}
+	var point consensus.BackupStream
+	defer point.Close()
+	r, err := s.host.do(ctx, readRequest, func(n *consensus.Node, d uint64) (consensus.Ticket, error) { return n.BeginBackup(&point, d) })
+	if err != nil {
+		return s.classify(err, false)
+	}
+	if len(r.Image) == 0 {
+		err := point.Send(func(off, total int, data []byte) error {
+			return out.Send(&wire.BackupChunk{Offset: uint64(off), Total: uint64(total), Data: data})
+		})
+		if err = errors.Join(err, point.Close()); err != nil {
+			return status.Error(codes.Internal, "backup stream failed")
+		}
+		return nil
+	}
+	for off := 0; off < len(r.Image); off += 128 << 10 {
+		if err = out.Send(&wire.BackupChunk{Offset: uint64(off), Total: uint64(len(r.Image)), Data: r.Image[off:min(off+(128<<10), len(r.Image))]}); err != nil {
+			return err
+		}
+	}
+	return nil
 }

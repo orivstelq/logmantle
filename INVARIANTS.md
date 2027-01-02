@@ -1,5 +1,9 @@
 # Correctness invariants
 
+The [v2 verification map](docs/V2-QUALIFICATION.md) connects INV-20
+through INV-25 with code and tests. The original prefix rules apply to
+the image and committed suffix together after a v2 compaction.
+
 | ID | Requirement | Status and evidence |
 | --- | --- | --- |
 | INV-01 | Append success implies quorum durability, commitment and application. | Verified by TestBootstrapElectionReplicationAndRead, TestFollowerSyncFailureDoesNotReleaseReplicationAck and TestCommittedCrashBoundaries. |
@@ -17,7 +21,7 @@
 | INV-13 | The executable acquires exclusive directory ownership and normal startup never bootstraps missing or empty storage. | TestMissingStorageAndDirectoryOwnership and TestProcessElectionAndLockRecovery. |
 | INV-14 | Recoverable peer delivery failures cannot stop healthy consensus owners. | TestOutboundBackpressureIsRecoverable, TestNetworkReplicationLossAndRestoration and TestNetworkPartitions. |
 
-`TestAppendBatchSize` checks the default of one, the allowed range and invalid TOML values. `TestAppendBatchBoundAndSnapshot` checks the configured owner turn limit, FIFO order and individual deadlines (INV-09). `TestNetworkQueuedAppends` checks the default and enabled drain behavior, expiration, retry offsets and read and checkpoint boundaries (INV-04, INV-08, INV-15). `TestBatchSyncFailureStopsBeforeSend` injects a leader sync failure before replication and checks that every ticket has an unknown outcome (INV-01, INV-07).
+`TestAppendBatchSize` checks the default of eight, the allowed range and invalid TOML values. `TestAppendBatchBoundAndSnapshot` checks the configured owner turn limit, FIFO order and individual deadlines (INV-09). `TestNetworkQueuedAppends` checks the default and enabled drain behavior, expiration, retry offsets and read and checkpoint boundaries (INV-04, INV-08, INV-15). `TestBatchSyncFailureStopsBeforeSend` injects a leader sync failure before replication and checks that every ticket has an unknown outcome (INV-01, INV-07).
 
 The fault model excludes Byzantine consensus, malicious disk edits with recomputed checksums and undetected hardware failures. See THREAT_MODEL.md.
 
@@ -87,3 +91,96 @@ cross-principal receipts. TestBundledRecordings replays all
 three published traces using the native checker. TestConsoleBoundary
 rejects foreign authorities and origins, unauthenticated data
 requests, invalid groups, oversized inputs and mutation paths.
+
+## Cycle 1 obligations before changing storage
+
+The ownership and verification tables above remain binding. These additions
+are acceptance criteria. A new path needs its own evidence.
+
+| ID | Owner | Obligation and intended check |
+| --- | --- | --- |
+| INV-20 | consensus, nodehost, client | Only the current leader may resolve a receipt after ReadIndex and application. Bind certificate principal, producer, sequence, length and SHA-256. Test lost response, conflict, supersession, partition and capacity. |
+| INV-21 | storage | A synchronized manifest MUST select exactly one complete snapshot and WAL extent. Neither complete nor torn unpublished appends count. Fault each write, sync, rename and unlink, then reopen both crash views. |
+| INV-22 | storage, consensus | The snapshot term and fixed configuration anchor the first suffix index. HardState term and commit MUST NOT decrease. A vote cannot change within a term. Reopen and install must replay only committed suffix entries. |
+| INV-23 | peer, nodehost | Authenticate source, destination and cluster, bound staging, verify all bytes and finish durable installation before reporting success. Test interruption, stale delivery and an offline voter. |
+| INV-24 | consensus, sim | Only replicated decisions expire a prefix. High-water and checkpoints never retreat, identities never recycle, and expired payloads do not erase latest receipts. Compare to a full-history reference model. |
+| INV-25 | recovery | A backup identifies one applied point. Restore MUST verify the trusted digest and publish only under a different fenced identity, preserving application state. Test interruption and refuse ambiguous source logs. |
+
+INV-05 covers events still within the replicated retention policy. Expiration
+requires explicit operator consent. Storage reclamation alone MUST NOT change
+read visibility. No commit-only sync exception is permitted. Readiness MUST
+distinguish a failed barrier from storage pressure. Recovery of missing voter
+media MUST NOT guess a term or vote.
+
+## Cycle 2 instrumentation
+
+Storage owns exact segment extents, removal counters and sync timing.
+INV-21 and INV-22 still require the manifest barrier before collection.
+Compact reads the suffix under the exclusive lock using the same validated
+segment reader as recovery. TestSnapshotFaultMatrix checks both visibility
+outcomes. Metrics are process-local and carry no recovery authority.
+TestLifecycleMeters checks units, restart and bounded dimensions.
+INV-20 and INV-24 require the simulator to verify an expired duplicate
+against its original witnessed entry and the independent history.
+The receipt-after-restart and retained-leader-loss scenarios exercise this.
+
+## Local suffix reuse and observations
+
+The storage mutex owns a compaction from suffix verification through
+manifest publication. Verify every frame and the complete published
+file length. Only local compaction may retain full extents from the
+previous synchronized generation. Rewrite the partial first extent.
+A validation buffer never escapes to a caller. Public Entries results
+own their bytes. Install takes all bytes from the incoming snapshot and
+suffix. Sync the image, new files, directory and manifest before retiring
+anything. Stop on a persistence error. Recovery follows the selected
+manifest, checks the anchor and every referenced extent, and never
+repairs a bad checksum by discarding a committed record.
+
+TestExtentIO, TestCompactionSuffixExtent, TestSharedSuffixRecovery and
+TestSharedExtentOwnership cover these rules. TestBatchSyncFailureStopsBeforeSend
+and TestReadBarrierCorrelationAndApplication retain the owner boundaries.
+Process counters are observations only. They restart at zero. TestLifecycleMeters
+checks units and TestVoterSample rejects an incomplete group. The driver
+owns a separate observation history. TestTrialRecovery checks receipt
+reconciliation after retention and restart with a native test executable.
+
+### Grouped local proposals
+
+With two live clients and proposals awaiting quorum the owner may
+defer a partial inbox once per term and last index. This MUST NOT renew
+on packets, timer wakes, cancellation or spurious queue notifications.
+The budget is min(tick/16, 4 ms). Serial mode, no pending work and
+single-operation rounds bypass this gate. TestAdmissionRound covers the
+deadline, progress, cancellation count and role changes. No admitted
+write can be withdrawn because a caller canceled.
+
+The host owner MUST split at the first intervening control, the configured
+count or the encoded byte ceiling. Each admitted append retains its own
+entry and ticket. A local MsgProp rejection completes every reservation
+in the group with the proposal error. A failed persistence step MUST stop
+the voter before dependent sends. A caller without a durable reply still
+needs receipt reconciliation. TestGroupedProposalBoundary checks FIFO
+application, peer fanout and a power-loss restart after failed sync.
+TestNetworkQueuedAppends and TestBatchSyncFailureStopsBeforeSend cover
+the host boundary.
+
+### Packed publication and stalled owners
+
+TestPortableSeal checks both the portable checksum and the image recovered
+through the packed descriptor. Only the final producer and checkpoint
+part can close the local stream. Missing or repeated finalization and
+trailing parts MUST fail before publishing a new manifest.
+TestPackedPublicationInterruptions covers both generation writers with
+and without simulated power loss. FuzzPackedPayloadLocations compares
+reconstructed bytes at high Raft indexes, across group boundaries and
+for empty payloads. The bounded offsets never narrow Raft indexes.
+TestCapacityWitness and the independent allocation observer distinguish
+pinned files from space available after final close.
+
+TestStalledOwnerReceiptBarrier holds back Ready processing across the
+observed long sync interval. No pending write may receive success from
+a stale owner. After recovery a receipt lookup requires a quorum read and
+the applied barrier. Repeating the same request after a confirmed write
+must return its original offset. A later high water alone proves nothing
+about any individual uncertain offset.

@@ -18,7 +18,7 @@ const ElectionTicks = 10
 
 var (
 	ErrStopped  = errors.New("node stopped")
-	ErrSnapshot = errors.New("Raft snapshots are unsupported")
+	ErrSnapshot = errors.New("invalid Raft snapshot")
 	ErrDelivery = errors.New("recoverable peer delivery failure")
 	ErrPeer     = errors.New("invalid Raft peer message")
 )
@@ -42,7 +42,12 @@ const (
 )
 
 type Options struct {
-	ObserveSync     func(time.Duration)
+	V2              bool
+	Packed          bool
+	FollowPacked    bool
+	Extended        bool
+	SnapshotEntries uint64
+	ObserveSync     func(string, time.Duration)
 	Identity        config.Config
 	RequireExisting bool
 	FS              storage.FS
@@ -60,16 +65,55 @@ type FollowerProgress struct {
 	ID, Match, Lag uint64
 }
 
+// Diagnostics contains bounded process-local observations only. It never
+// participates in elections, application decisions or durable recovery.
+type Diagnostics struct {
+	Packed, Extended bool
+	AppendLimit      int
+
+	ExpiredFrom, ExpiredAt, ExpiredOverrunNS uint64
+
+	LagWaits, LagExpirations uint64
+
+	TickMS, TickDelayNS uint64
+	MemoryTarget        uint64
+	PeerRTT             [5]uint64
+	Phases              ElectionPhases
+
+	// LastSlowSync holds the completion time (Unix ns) and elapsed ns
+	// of the most recent sync in the slowest histogram bucket.
+	LastSlowSync [2]uint64
+	// LongestSlowSync records the process maximum above 25 ms as
+	// observation time (Unix ns), duration (ns) and storage target ID.
+	LongestSlowSync [3]uint64
+
+	storage.Ownership
+	storage.Lifecycle
+	StagingBytes                                                                        uint64
+	ReceiptEvictions, SnapshotBuildNS, TransferSent, TransferReceived, TransferFailures uint64
+	Queued, QueueBytes, QueuePeak, QueueWaitNS, Groups, GroupAppends, GroupBytes        uint64
+	SyncBuckets                                                                         [5]uint64
+	ManagedBytes, UnusedSpanBytes, StackBytes, HeapObjects, HeapReleased                uint64
+	HeapLive, HeapInUse, HeapGoal, Goroutines, SchedulerP99NS, AssistNS, TurnAgeMS      uint64
+}
 type Status struct {
-	MutationCapacity              bool
-	StorageBytes, StorageSegments int
-	ID, Term, Leader              uint64
-	IsLeader                      bool
-	Last, Commit, Applied         uint64
-	Events                        uint64
-	Pending                       int
-	Stopped                       bool
-	Followers                     [2]FollowerProgress `json:",omitzero"`
+	Publication                                       [3]CutProgress     `json:",omitzero"`
+	ReplicationFirst                                  uint64             `json:",omitempty"`
+	Diagnostics                                       Diagnostics        `json:",omitzero"`
+	PeakPending, GCPauseNS                            uint64             `json:",omitempty"`
+	Written                                           storage.WriteStats `json:",omitzero"`
+	SnapshotBytes                                     int                `json:",omitempty"`
+	Installing                                        bool               `json:",omitempty"`
+	SnapshotIndex, FirstReadableOffset, RetainedBytes uint64             `json:",omitempty"`
+	MutationCapacity                                  bool
+	StorageBytes, StorageSegments                     int
+	ID, Term, Leader                                  uint64
+	IsLeader                                          bool
+	Last, Commit, Applied                             uint64
+	Events                                            uint64
+	Pending                                           int
+	Stopped                                           bool
+	Followers                                         [2]FollowerProgress `json:",omitzero"`
 }
 
 type Event struct {
@@ -80,16 +124,23 @@ type Event struct {
 // Node is single-owner. The host serializes Tick, Step, client calls and Drain.
 // Ticket channels are receive-only and may be waited on from other goroutines.
 type Node struct {
+	phases ElectionPhases
+	staged *stagedImage
+
+	transfers                  [3]transferState
+	publication                [3]CutProgress
 	raw                        *raft.RawNode
 	disk                       *storage.Store
 	view                       *raftStorage
 	options                    Options
 	applied                    uint64
 	stream                     streamState
+	buildNS                    uint64
 	operations                 map[uint64]*operation
 	sequence, now              uint64
 	stopped                    error
 	queuedEntries, queuedBytes int
+	group                      *proposalGroup
 }
 
 func Open(dir string, opts Options) (*Node, error) {
@@ -100,15 +151,55 @@ func Open(dir string, opts Options) (*Node, error) {
 	if opts.RequireExisting {
 		openStorage = storage.OpenExisting
 	}
-	disk, err := openStorage(dir, storage.Options{FS: opts.FS, Identity: opts.Identity, ObserveSync: opts.ObserveSync})
+	disk, err := openStorage(dir, storage.Options{V2: opts.V2, Packed: opts.Packed, FollowPacked: opts.FollowPacked, Extended: opts.Extended, FS: opts.FS, Identity: opts.Identity, ObserveSync: opts.ObserveSync})
 	if err != nil {
 		return nil, err
 	}
+	opts.Packed = disk.Packed()
 	view, committed, err := loadView(disk, opts.Identity.ClusterID)
 	if err != nil {
 		return nil, fmt.Errorf("recover consensus: %w", err)
 	}
 	n := &Node{disk: disk, view: view, options: opts, operations: make(map[uint64]*operation)}
+	n.stream.extended = opts.Extended
+	snap, err := view.MemoryStorage.Snapshot()
+	if err != nil {
+		return nil, err
+	}
+	if !raft.IsEmptySnap(snap) {
+		if opts.Extended {
+			n.stream, err = openExtended(disk, snap.Metadata, opts.Identity.ClusterID)
+		} else {
+			n.stream, err = validateStateSnapshot(snap, opts.Identity.ClusterID)
+		}
+		if err != nil {
+			return nil, err
+		}
+		n.applied = snap.Metadata.Index
+		n.movePayloads(n.applied)
+		if opts.Packed && !opts.Extended {
+			// Rebuild the metadata-only view before constructing RawNode.
+			last, err := view.LastIndex()
+			if err != nil {
+				return nil, err
+			}
+			var suffix []raftpb.Entry
+			if last > n.applied {
+				suffix, err = view.Entries(n.applied+1, last+1, math.MaxUint64)
+				if err != nil {
+					return nil, err
+				}
+			}
+			snap.Data = nil
+			view.MemoryStorage = raft.NewMemoryStorage()
+			if err := view.ApplySnapshot(snap); err != nil {
+				return nil, err
+			}
+			if err := view.publish(suffix, disk.HardState()); err != nil {
+				return nil, err
+			}
+		}
+	}
 	for _, e := range committed {
 		if err := n.apply(e, false); err != nil {
 			return nil, fmt.Errorf("replay committed entries: %w", err)
@@ -175,7 +266,7 @@ func (n *Node) Step(packet Packet) error {
 	if err := n.health(); err != nil {
 		return err
 	}
-	if err := ValidatePacket(packet, n.options.Identity); err != nil {
+	if err := ValidatePacketFor(packet, n.options.Identity, n.options.Extended); err != nil {
 		if errors.Is(err, ErrSnapshot) {
 			return n.stop(err)
 		}
@@ -183,6 +274,23 @@ func (n *Node) Step(packet Packet) error {
 	}
 	m := packet.Message
 	basic := n.raw.BasicStatus()
+	if m.Type == raftpb.MsgSnap {
+		if !n.options.V2 {
+			return n.stop(ErrSnapshot)
+		}
+		// RawNode must see a valid newer term even if this image is
+		// obsolete. Its stale-snapshot branch sends the current commit.
+		if m.Term < basic.Term {
+			return ErrPeer
+		}
+		if n.options.Extended {
+			if n.staged == nil || !n.staged.matches(*m.Snapshot) {
+				return ErrPeer
+			}
+		} else if _, err := validateStateSnapshot(*m.Snapshot, packet.ClusterID); err != nil {
+			return ErrPeer
+		}
+	}
 	// The owner can only have released entries through the published view.
 	// A fabricated higher match can make RawNode probe beyond the log. Do not
 	// suppress a higher term response that must still fence this leader.
@@ -198,6 +306,9 @@ func (n *Node) Step(packet Packet) error {
 			return fmt.Errorf("%w: heartbeat commit exceeds local log", ErrPeer)
 		}
 	}
+	if m.Type == raftpb.MsgHeartbeat && m.Term >= basic.Term {
+		n.phases.Heartbeat = time.Now().UnixNano()
+	}
 	if err := n.raw.Step(m); err != nil {
 		return err
 	}
@@ -209,9 +320,11 @@ func (n *Node) Status() Status {
 	hard := n.disk.HardState()
 	last, _ := n.disk.LastIndex()
 	usage := n.disk.Usage()
-	status := Status{
-		MutationCapacity: n.hasMutationCapacity(limits.PayloadBytes + 32), ID: basic.ID, Term: basic.Term, Leader: basic.Lead, IsLeader: basic.RaftState == raft.StateLeader && n.stopped == nil,
-		Last: last, StorageBytes: usage.Bytes, StorageSegments: usage.Segments, Commit: hard.Commit, Applied: n.applied, Events: uint64(len(n.stream.events)),
+	first, _ := n.disk.FirstIndex()
+	replicationFirst, _ := n.view.FirstIndex()
+	status := Status{Publication: n.publication, ReplicationFirst: replicationFirst, Diagnostics: Diagnostics{Packed: n.options.Packed, Extended: n.options.Extended, Phases: n.phases, Ownership: usage.Ownership, Lifecycle: usage.Lifecycle, ReceiptEvictions: n.stream.evictions, SnapshotBuildNS: n.buildNS}, Written: usage.Written, SnapshotBytes: usage.SnapshotBytes, SnapshotIndex: first - 1, FirstReadableOffset: n.stream.first(), RetainedBytes: uint64(n.stream.bytes),
+		MutationCapacity: n.stream.canAppend(MaxStreamPayload) && n.hasMutationCapacity(limits.PayloadBytes+32), ID: basic.ID, Term: basic.Term, Leader: basic.Lead, IsLeader: basic.RaftState == raft.StateLeader && n.stopped == nil,
+		Last: last, StorageBytes: usage.Bytes, StorageSegments: usage.Segments, Commit: hard.Commit, Applied: n.applied, Events: n.stream.high(),
 		Pending: len(n.operations), Stopped: n.stopped != nil,
 	}
 	if status.IsLeader {
@@ -234,10 +347,19 @@ func (n *Node) Status() Status {
 // AppliedEvent is diagnostic state for verification. Read is the operation
 // that exposes a linearizable client result.
 func (n *Node) AppliedEvent(offset uint64) (Event, bool) {
-	if offset == 0 || offset > uint64(len(n.stream.events)) {
+	if offset < n.stream.first() || offset > n.stream.high() {
 		return Event{}, false
 	}
-	return n.stream.events[offset-1], true
+	event := n.stream.events[offset-n.stream.first()]
+	if n.stream.backing != nil {
+		payload, err := n.stream.payload(event)
+		if err != nil {
+			n.stop(err)
+			return Event{}, false
+		}
+		event.Payload = string(payload)
+	}
+	return event, true
 }
 
 // Stop ends admission and resolves accepted operations with unknown outcomes.
@@ -255,20 +377,33 @@ func (n *Node) health() error {
 	if n.stopped != nil {
 		return n.stopped
 	}
-	if n.view.snapshotRequested {
-		return n.stop(ErrSnapshot)
+	if n.options.Packed {
+		if err := n.disk.Failure(); err != nil {
+			return n.stop(err)
+		}
 	}
 	return nil
 }
 
 // ValidatePacket checks the static wire contract before the owner steps Raft.
 func ValidatePacket(packet Packet, identity config.Config) error {
+	return ValidatePacketFor(packet, identity, false)
+}
+
+func ValidatePacketFor(packet Packet, identity config.Config, extended bool) error {
 	m := packet.Message
 	id := identity.NodeID
 	if packet.ClusterID != identity.ClusterID || m.To != id || !voter(m.From) || m.From == id {
 		return ErrPeer
 	}
-	if m.Type == raftpb.MsgSnap || m.Snapshot != nil {
+	if m.Type == raftpb.MsgSnap {
+		if m.Snapshot == nil || m.Term == 0 || m.Term >= math.MaxUint64-1 || m.Term < m.Snapshot.Metadata.Term ||
+			len(m.Entries) != 0 || len(m.Responses) != 0 || len(m.Context) != 0 || m.Snapshot.Metadata.Index < 3 || m.Snapshot.Metadata.Index > limits.MaxIndex || m.Snapshot.Metadata.Term == 0 || len(m.Snapshot.Data) > limits.SnapshotBytes || m.Snapshot.Metadata.ConfState.Equivalent(fixedVoters()) != nil {
+			return ErrSnapshot
+		}
+		return nil
+	}
+	if m.Snapshot != nil {
 		return ErrSnapshot
 	}
 	switch m.Type {
@@ -277,8 +412,8 @@ func ValidatePacket(packet Packet, identity config.Config) error {
 	default:
 		return fmt.Errorf("%w: unsupported message %s", ErrPeer, m.Type)
 	}
-	if m.Term == 0 || m.Term >= math.MaxUint64-1 || m.Index > limits.Entries || m.Commit > limits.Entries ||
-		m.LogTerm > m.Term || m.RejectHint > limits.Entries || len(m.Context) > 16 ||
+	if m.Term == 0 || m.Term >= math.MaxUint64-1 || m.Index > limits.MaxIndex || m.Commit > limits.MaxIndex ||
+		m.LogTerm > m.Term || m.RejectHint > limits.MaxIndex || len(m.Context) > 16 ||
 		len(m.Entries) > limits.Entries || len(m.Responses) != 0 || m.Size() > limits.MessageBytes {
 		return fmt.Errorf("%w: message exceeds bounds", ErrPeer)
 	}
@@ -288,12 +423,12 @@ func ValidatePacket(packet Packet, identity config.Config) error {
 	if m.Type == raftpb.MsgApp {
 		prior := m.LogTerm
 		for i, e := range m.Entries {
-			if e.Index != m.Index+uint64(i)+1 || e.Index > limits.Entries || e.Term == 0 || e.Term < prior || e.Term > m.Term ||
+			if e.Index != m.Index+uint64(i)+1 || e.Index > limits.MaxIndex || e.Term == 0 || e.Term < prior || e.Term > m.Term ||
 				len(e.Data) > limits.PayloadBytes {
 				return fmt.Errorf("%w: invalid append entry", ErrPeer)
 			}
 			prior = e.Term
-			if err := validateEntry(e, identity.ClusterID); err != nil {
+			if err := validateEntryFor(e, identity.ClusterID, extended); err != nil {
 				return fmt.Errorf("%w: %w", ErrPeer, err)
 			}
 		}
@@ -305,4 +440,20 @@ func (n *Node) ReportUnreachable(id uint64) {
 	if n.stopped == nil && voter(id) && id != n.options.Identity.NodeID {
 		n.raw.ReportUnreachable(id)
 	}
+}
+
+// ReportSnapshot ignores callbacks from prior terms and superseded transfers.
+func (n *Node) ReportSnapshot(id, term, index uint64, ok bool) {
+	if !voter(id) || n.transfers[id-1].pending != 0 {
+		return
+	}
+	status := n.raw.Status()
+	if n.stopped != nil || status.Term != term || status.Progress[id].PendingSnapshot != index || index == 0 {
+		return
+	}
+	result := raft.SnapshotFailure
+	if ok {
+		result = raft.SnapshotFinish
+	}
+	n.raw.ReportSnapshot(id, result)
 }

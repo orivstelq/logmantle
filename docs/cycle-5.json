@@ -1,0 +1,386 @@
+{
+  "version": 5,
+  "base": "6d25e35e8ebc862129518e6e339043ed67721960",
+  "tree": "8dd00e479d0051efec6ae9fd1a5ba777dea742c9",
+  "authorities": [
+    "SPEC.md",
+    "INVARIANTS.md",
+    "docs/V2-ENGINE.md",
+    "docs/CYCLE-2-PROTOCOL.md",
+    "docs/CYCLE-3-PROTOCOL.md",
+    "docs/CYCLE-4-PROTOCOL.md",
+    "docs/CYCLE-5-PROTOCOL.md"
+  ],
+  "environment": {
+    "go": "go1.27.5",
+    "procs": 3,
+    "voters": 3,
+    "slots": 8,
+    "payload": "6a",
+    "deadline_ms": 3000,
+    "retries": 0,
+    "loopback_mtls": true,
+    "durability": "synchronous",
+    "reference": "quiet AC Darwin arm64 on designated volume, nominal thermals",
+    "hosted": [
+      "ubuntu-24.04",
+      "macos-15"
+    ]
+  },
+  "sizes": [
+    128,
+    1024,
+    16384
+  ],
+  "workers": [
+    1,
+    4,
+    16,
+    64
+  ],
+  "arms": [
+    "v1",
+    "c1",
+    "c2",
+    "c3",
+    "c4",
+    "c5"
+  ],
+  "rounds": 5,
+  "limits": {
+    "throughput": 400,
+    "p95_ms": 30,
+    "recovery_ms": 900,
+    "rss_kib": 262144,
+    "writes": 2.5,
+    "turns": 10,
+    "removals": 16,
+    "minutes": 5,
+    "kills": 20
+  },
+  "requirements": [
+    {
+      "id": "identity",
+      "authority": "docs/CYCLE-3-PROTOCOL.md",
+      "scope": "all",
+      "kind": "binding",
+      "inputs": "pinned source tree and clean build",
+      "metric": "full SHA, tree, voter, driver, policy and toolchain",
+      "threshold": "exact",
+      "evidence": "identity.json",
+      "dependencies": []
+    },
+    {
+      "id": "integrity",
+      "authority": "docs/CYCLE-3-PROTOCOL.md",
+      "scope": "all",
+      "kind": "binding",
+      "inputs": "all planned IDs and raw evidence",
+      "metric": "set equality, timestamps, duration, hashes, PID continuity, errors",
+      "threshold": "no missing, duplicate, stale, incomplete or unverifiable inputs",
+      "evidence": "integrity.json",
+      "dependencies": [
+        "identity"
+      ]
+    },
+    {
+      "id": "continuity",
+      "authority": "docs/CYCLE-4-PROTOCOL.md",
+      "scope": "external",
+      "kind": "binding",
+      "inputs": "462+1070+160+552 files and original 908 rows",
+      "metric": "manifest, 54 original IDs, 42 unknowns, two startups, interrupted runs, prior timeout",
+      "threshold": "verified or individually resolved",
+      "evidence": "continuity.json",
+      "dependencies": [
+        "identity"
+      ]
+    },
+    {
+      "id": "safety",
+      "authority": "SPEC.md",
+      "scope": "both",
+      "kind": "binding",
+      "inputs": "all storage modes, crashes, rejoin, partition, leases, retry, cancellation, durability",
+      "metric": "invariant failures and unaccounted outcomes",
+      "threshold": "zero",
+      "evidence": "safety.json",
+      "dependencies": [
+        "identity"
+      ]
+    },
+    {
+      "id": "models",
+      "authority": "INVARIANTS.md",
+      "scope": "portable",
+      "kind": "binding",
+      "inputs": "41 scenarios, 1000 generated, 4096 short and 50 long seeds per format",
+      "metric": "appends, restart rounds, bounded TLC and histories",
+      "threshold": "774288 and 71902 per mode, no violations or inconclusive histories",
+      "evidence": "models.json",
+      "dependencies": [
+        "safety"
+      ]
+    },
+    {
+      "id": "legacy",
+      "authority": "docs/V2-ENGINE.md",
+      "scope": "both",
+      "kind": "binding",
+      "inputs": "v1 released client, migration and rollback on fresh copies",
+      "metric": "calls and verified failovers",
+      "threshold": "3840 and 6, no regressions",
+      "evidence": "legacy.json",
+      "dependencies": [
+        "safety"
+      ]
+    },
+    {
+      "id": "matrix",
+      "authority": "docs/CYCLE-2-PROTOCOL.md",
+      "scope": "reference",
+      "kind": "binding",
+      "inputs": "12 cells, A/A twice, frozen original and matched, six arms, both transports",
+      "metric": "128 calls after eight warmups, paired after >=2s and >=8 writes",
+      "threshold": "all rows, 2048 calls or 30s genuine work, 30 MiB including warmup at 16 KiB",
+      "evidence": "matrix.json",
+      "dependencies": [
+        "integrity"
+      ]
+    },
+    {
+      "id": "supplement",
+      "authority": "docs/CYCLE-4-PROTOCOL.md",
+      "scope": "hosted",
+      "kind": "diagnostic",
+      "inputs": "16 KiB, same warmup and guard, 512 calls per arm",
+      "metric": "time including drain and misses",
+      "threshold": "descriptive only",
+      "evidence": "supplement.json",
+      "dependencies": [
+        "identity"
+      ]
+    },
+    {
+      "id": "sustained",
+      "authority": "docs/CYCLE-3-PROTOCOL.md",
+      "scope": "reference",
+      "kind": "binding",
+      "inputs": "1024 bytes, 1 and 16 workers, group 8, 4096 events, 8 MiB, trigger 1024, five 60s runs each",
+      "metric": "median rate at 16 and median trial p95 at one",
+      "threshold": "limits.throughput and limits.p95_ms",
+      "evidence": "sustained.json",
+      "dependencies": [
+        "integrity"
+      ]
+    },
+    {
+      "id": "schedule",
+      "authority": "docs/CYCLE-2-PROTOCOL.md",
+      "scope": "reference",
+      "kind": "binding",
+      "inputs": "10,50,100,400,1000/s, 10s, 16 owners",
+      "metric": "all issued, late and missed slots, drain, intended latency",
+      "threshold": "complete accounting, no unexpected RPC failures",
+      "evidence": "schedule.json",
+      "dependencies": [
+        "integrity"
+      ]
+    },
+    {
+      "id": "nomiss",
+      "authority": "docs/CYCLE-4-PROTOCOL.md",
+      "scope": "reference",
+      "kind": "target",
+      "inputs": "schedule",
+      "metric": "missed slots",
+      "threshold": "zero, investigate each residual",
+      "evidence": "nomiss.json",
+      "dependencies": [
+        "schedule"
+      ]
+    },
+    {
+      "id": "stretch",
+      "authority": "docs/CYCLE-3-PROTOCOL.md",
+      "scope": "reference",
+      "kind": "stretch",
+      "inputs": "sustained",
+      "metric": "median rate at 16",
+      "threshold": "1000/s",
+      "evidence": "stretch.json",
+      "dependencies": [
+        "sustained"
+      ]
+    },
+    {
+      "id": "recovery",
+      "authority": "docs/CYCLE-3-PROTOCOL.md",
+      "scope": "reference",
+      "kind": "binding",
+      "inputs": "20 steady and 20 turnover, phase*7 mod 83 ms, after 128 calls",
+      "metric": "separate median to verified applied read, receipt and successor append",
+      "threshold": "limits.recovery_ms, correct offsets and duplicates",
+      "evidence": "recovery.json",
+      "dependencies": [
+        "integrity",
+        "safety"
+      ]
+    },
+    {
+      "id": "controls",
+      "authority": "docs/CYCLE-4-PROTOCOL.md",
+      "scope": "hosted",
+      "kind": "control",
+      "inputs": "100 and 50 ms at identical phases, inline and packed windows",
+      "metric": "same gate definitions, failures stay visible",
+      "threshold": "no eligibility substitution",
+      "evidence": "controls.json",
+      "dependencies": [
+        "identity"
+      ]
+    },
+    {
+      "id": "large",
+      "authority": "docs/CYCLE-3-PROTOCOL.md",
+      "scope": "reference",
+      "kind": "binding",
+      "inputs": "16384 bytes, 64 producers, group 64, trigger 512, 2048 large then 5120 per 8/16/32 MiB",
+      "metric": "full occupancy, local cuts and removals at 32",
+      "threshold": "8 and 16 on each voter",
+      "evidence": "large.json",
+      "dependencies": [
+        "integrity"
+      ]
+    },
+    {
+      "id": "extended",
+      "authority": "docs/CYCLE-3-PROTOCOL.md",
+      "scope": "reference",
+      "kind": "binding",
+      "inputs": "64 and 128 MiB twice each, 16384 and 32768 calls, group 64 trigger 512",
+      "metric": "disjoint advances, restart, rejoin, backup and donor-independent restore",
+      "threshold": "at least two after full occupancy, no errors",
+      "evidence": "extended.json",
+      "dependencies": [
+        "large"
+      ]
+    },
+    {
+      "id": "soak",
+      "authority": "docs/CYCLE-3-PROTOCOL.md",
+      "scope": "reference",
+      "kind": "binding",
+      "inputs": "one hour, 1024 bytes, 512 events, 512 KiB, 80 ms think, trigger 512",
+      "metric": "common advances, compactions, removals per voter",
+      "threshold": "10, 10, 16",
+      "evidence": "soak.json",
+      "dependencies": [
+        "integrity"
+      ]
+    },
+    {
+      "id": "resources",
+      "authority": "docs/CYCLE-3-PROTOCOL.md",
+      "scope": "reference",
+      "kind": "binding",
+      "inputs": "large, windows, sustained and soak",
+      "metric": "synchronized aggregate RSS and all writes per voter including staging and restart",
+      "threshold": "limits.rss_kib and limits.writes",
+      "evidence": "resources.json",
+      "dependencies": [
+        "large",
+        "extended",
+        "soak",
+        "sustained"
+      ]
+    },
+    {
+      "id": "physical",
+      "authority": "docs/CYCLE-3-PROTOCOL.md",
+      "scope": "external",
+      "kind": "binding",
+      "inputs": "isolated calibrated filesystem with pin and release controls",
+      "metric": "attributable reusable blocks and device evidence",
+      "threshold": "full window per boundary, no pinned or double counted blocks",
+      "evidence": "physical.json",
+      "dependencies": [
+        "resources"
+      ]
+    },
+    {
+      "id": "native",
+      "authority": "docs/CYCLE-4-PROTOCOL.md",
+      "scope": "both",
+      "kind": "binding",
+      "inputs": "Linux amd64 and Darwin arm64 same tree, full verification, two clean native archives",
+      "metric": "versions, executable, inventory, notices, provenance, CLI, simulator, release flags",
+      "threshold": "matching digests per platform, no failures",
+      "evidence": "native.json",
+      "dependencies": [
+        "safety"
+      ]
+    },
+    {
+      "id": "site",
+      "authority": "docs/CYCLE-4-PROTOCOL.md",
+      "scope": "both",
+      "kind": "binding",
+      "inputs": "lab, real read-only console, five fixtures, offline, keyboard and accessibility, subpath",
+      "metric": "browser and site checks",
+      "threshold": "pass",
+      "evidence": "site.json",
+      "dependencies": [
+        "native"
+      ]
+    },
+    {
+      "id": "eligibility",
+      "authority": "docs/CYCLE-4-PROTOCOL.md",
+      "scope": "external",
+      "kind": "binding",
+      "inputs": "prepublication review of same tree and all preceding binding gates",
+      "metric": "independent raw evidence and approval",
+      "threshold": "all verified",
+      "evidence": "eligibility.json",
+      "dependencies": [
+        "continuity",
+        "models",
+        "legacy",
+        "matrix",
+        "schedule",
+        "recovery",
+        "resources",
+        "physical",
+        "native",
+        "site"
+      ]
+    },
+    {
+      "id": "promotion",
+      "authority": "docs/CYCLE-4-PROTOCOL.md",
+      "scope": "publication",
+      "kind": "conditional",
+      "inputs": "normal merge, main CI, immutable tag, draft and stable assets",
+      "metric": "tree and binary provenance",
+      "threshold": "exact approved identity",
+      "evidence": "promotion.json",
+      "dependencies": [
+        "eligibility"
+      ]
+    },
+    {
+      "id": "live",
+      "authority": "docs/CYCLE-4-PROTOCOL.md",
+      "scope": "public",
+      "kind": "conditional",
+      "inputs": "two native downloads, checksums, CLI, rollback, site and demo",
+      "metric": "anonymous public verification",
+      "threshold": "all pass",
+      "evidence": "live.json",
+      "dependencies": [
+        "promotion"
+      ]
+    }
+  ]
+}

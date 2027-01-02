@@ -88,17 +88,46 @@ async function main() {
     if (process.env.LOGMANTLE_SITE) {
       const site = process.env.LOGMANTLE_SITE;
       await page.goto(site);
+      const links = await page.locator("a[href], img[src], link[rel=stylesheet]").evaluateAll(els=>els.map(e=>e.href||e.src));
+      for(const url of links.filter(s=>s.startsWith(site))){
+        assert((await page.request.get(url)).ok(),"missing local site asset");
+      }
+      assert.equal((await page.request.get(site+"lab.js")).status(),404);
+      await page.getByRole("heading", {name:"Storage under sustained load"}).waitFor();
       await check(page, "overview");
+      const downloads = links.filter(url=>url.includes("/releases/download/"));
+      assert.equal(downloads.length, 4);
+      for (const platform of ["linux-amd64","darwin-arm64"]) {
+        const asset = "https://github.com/orivstelq/logmantle/releases/download/v2.0.0/logmantle-v2.0.0-"+platform+".tar.gz";
+        assert(downloads.includes(asset) && downloads.includes(asset+".sha256"));
+      }
+      const summary = page.locator("summary");
+      await summary.focus();
+      await page.keyboard.press("Enter");
+      assert.equal(await page.locator("details[open]").count(),1);
+      await check(page, "historical results");
+      await page.keyboard.press("Enter");
       await page.getByText("Try demo").click();
       assert.equal(page.url(), site + "demo/");
       await page.reload();
       await replay(page);
       await page.goto(site + "demo/");
       await page.getByRole("slider").waitFor();
+      await page.evaluate(()=>navigator.serviceWorker.ready.then(()=>true));
+      await page.context().setOffline(true);
+      await page.reload();
+      for (const name of ["snapshot-catchup","compaction-under-load","healthy","leader-before-quorum","lost-reply"]) {
+        await page.getByRole("combobox",{name:"Scenario"}).selectOption(name);
+        await page.getByRole("slider").waitFor();
+        await page.getByRole("slider").press("End");
+        assert.match(await page.locator("main pre").last().innerText(),new RegExp(name));
+        await check(page,name);
+      }
+      if(process.env.CAPTURE)await page.screenshot({path:process.env.CAPTURE+"/offline.png",fullPage:true});
     } else {
       server = spawn(
         process.env.LOGMANTLE_BINARY || "bin/live",
-        ["demo", "--discard"],
+        process.env.LOGMANTLE_LAB ? ["lab"] : ["demo", "--discard"],
         { stdio: ["ignore", "pipe", "inherit"] },
       );
       let log = "";
@@ -120,6 +149,11 @@ async function main() {
           path: process.env.CAPTURE + "/cluster.png",
           clip: { x: 0, y: 0, width: 1140, height: 510 },
         });
+      if(process.env.LOGMANTLE_LAB){
+        await labReview(page);
+        assert.deepEqual(errors,[]);
+        return;
+      }
       await page.getByText("Stream", { exact: true }).click();
       await page.getByRole("button", { name: "View offset 2" }).click();
       assert.equal(await page.locator("pre").innerText(), "AP8q");
@@ -165,3 +199,70 @@ main().catch((e) => {
   console.error(e.message.split("Call log")[0]);
   process.exitCode = 1;
 });
+
+async function labReview(page){
+  const button = name=>page.getByRole("button",{name,exact:true});
+  async function action(title,result){
+    const tick=page.waitForResponse(r=>r.url().includes("/lab/fault/")&&r.request().method()==="POST");
+    await button(title).click();
+    const reply=await (await tick).json();
+    const item=reply.events.at(-1);
+    console.log(title,item.order,item.outcome,item.offset);
+    assert.equal(item.outcome,result);
+    await page.waitForFunction(text=>document.querySelector("#lab [role=status]").textContent.includes(text),result);
+    return item;
+  }
+  await page.locator("#lab table").waitFor();
+  await page.getByRole("heading",{name:"Snapshot readers"}).waitFor();
+  await page.getByRole("heading",{name:"Peer admission"}).waitFor();
+  const rows=await page.locator("#nodes tr").allTextContents();
+  const follower=rows.findIndex(x=>x.includes("Follower"))+1;
+  assert(follower>0);
+  await page.locator("#lab select").selectOption(String(follower));
+  page.on("dialog",d=>d.accept());
+  await action("Discard reply","reply-discarded");
+  const duplicate=await action("Reconcile and retry","duplicate");
+  assert.equal(duplicate.offset,4);
+  await action("Kill voter","stopped");
+  await action("Append 9 and compact","committed");
+  await action("Restart voter","started");
+  await page.waitForTimeout(1700);
+  await button("Refresh").click();
+  await page.waitForFunction((id)=>{
+    const tr=document.querySelectorAll("#lifecycle table")[0]?.tBodies[0]?.rows;
+    return Array.from(tr||[]).some(r=>+r.cells[0].textContent===id && +r.cells[3].textContent>=8 && +r.cells[5].textContent>=13);
+  },follower,{timeout:15000});
+  await action("Isolate voter","configured");
+  await action("Append event","committed");
+  await action("Heal all links","configured");
+  await action("Delay 75 ms","configured");
+  await action("Heal all links","configured");
+  await action("Keep last 2","first-readable");
+  assert.equal((await action("Reconcile and retry","duplicate")).offset,4);
+  await button("Refresh").click();
+  const saved=page.waitForEvent("download");
+  await button("Export JSON").click();
+  const fs=require("node:fs/promises");
+  const data=await fs.readFile(await (await saved).path());
+  assert(!/Bearer|127\.0\.0|payload|\/Users\//i.test(data.toString()));
+  if(process.env.CAPTURE)await fs.writeFile(process.env.CAPTURE+"/lab.json",data);
+  const upload=buffer=>page.locator("#lab input").setInputFiles({name:"review.json",mimeType:"application/json",buffer});
+  await upload(data);
+  await page.getByText("Imported timeline · Recorded only").waitFor();
+  await button("Return to live").click();
+  await page.waitForFunction(()=>!document.querySelector("#lab input").disabled);
+  console.log("recording round trip");
+  await upload(Buffer.from('{"version":1}'));
+  await page.getByText("Invalid or oversized lab recording.").waitFor();
+  await action("Append event","committed");
+  await check(page,"lab");
+  await page.keyboard.press("Tab");
+  assert(await page.evaluate(()=>document.activeElement!==document.body));
+  if(process.env.CAPTURE){
+    await page.setViewportSize({width:1250,height:1800});
+    await page.evaluate(()=>window.scrollTo(0,0));
+    await page.screenshot({path:process.env.CAPTURE+"/lab.png"});
+    await page.setViewportSize({width:390,height:844});
+    await page.screenshot({path:process.env.CAPTURE+"/mobile.png"});
+  }
+}

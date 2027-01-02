@@ -1,0 +1,84 @@
+// Diagnostic overlay for the existing authenticated Peer server.
+// One reader/writer per route with exactly one request awaiting receipt.
+package peer
+
+import (
+	"context"
+	"io"
+
+	"github.com/orivstelq/logmantle/internal/wire"
+	"google.golang.org/grpc"
+)
+
+var sequence = grpc.StreamDesc{
+	StreamName:    "Sequence",
+	ClientStreams: true,
+	ServerStreams: true,
+	Handler: func(service any, stream grpc.ServerStream) error {
+		t := service.(*Transport)
+		for {
+			frame := new(wire.PeerMessage)
+			if err := stream.RecvMsg(frame); err != nil {
+				if err == io.EOF {
+					return nil
+				}
+				return err
+			}
+			ack, err := t.Deliver(stream.Context(), frame)
+			if err != nil {
+				return err
+			}
+			if err := stream.SendMsg(ack); err != nil {
+				return err
+			}
+		}
+	},
+}
+
+func registerSequence(t *Transport) {
+	t.server.RegisterService(&grpc.ServiceDesc{
+		ServiceName: "experiments.Link",
+		HandlerType: (*wire.PeerServer)(nil),
+		Streams:     []grpc.StreamDesc{sequence},
+	}, t)
+}
+
+type linkSequence struct {
+	ctx    context.Context
+	conn   *grpc.ClientConn
+	stream grpc.ClientStream
+	close  context.CancelFunc
+}
+
+// Stop a canceled RPC by closing that generation only. A new stream
+// cannot consume a response left by a previous timed-out request.
+func (s *linkSequence) Deliver(ctx context.Context, frame *wire.PeerMessage) (*wire.PeerAccepted, error) {
+	if s.stream == nil {
+		lifetime, cancel := context.WithCancel(s.ctx)
+		stop := context.AfterFunc(ctx, cancel)
+		stream, err := s.conn.NewStream(lifetime, &sequence, "/experiments.Link/Sequence")
+		if !stop() || err != nil {
+			cancel()
+			if err == nil {
+				err = ctx.Err()
+			}
+			return nil, err
+		}
+		s.stream, s.close = stream, cancel
+	}
+	stop := context.AfterFunc(ctx, s.close)
+	reply := new(wire.PeerAccepted)
+	err := s.stream.SendMsg(frame)
+	if err == nil {
+		err = s.stream.RecvMsg(reply)
+	}
+	if !stop() || err != nil {
+		s.close()
+		s.stream = nil
+		if err == nil {
+			err = ctx.Err()
+		}
+		return nil, err
+	}
+	return reply, nil
+}

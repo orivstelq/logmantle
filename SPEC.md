@@ -1,4 +1,23 @@
-# Logmantle v1.0.0 specification
+# Logmantle specification
+
+## Version 2 development contract
+
+The [v2 contract](docs/V2-ENGINE.md) is normative for this branch. Its
+storage, recovery, authorization, capacity, retention, transport and
+receipt rules supersede conflicting v1 rules below. The existing four
+public stream RPCs and their field numbers MUST remain compatible.
+Voters MUST run the same engine generation. Any migration MUST use
+a fresh fenced identity. A normal open MUST reject a legacy voter.
+
+State MUST be reconstructible from the selected applied image and the
+committed WAL suffix. The first readable application offset and the
+first available Raft index advance independently. Only a replicated
+retention decision can remove a previously readable event. A read of
+an expired offset MUST expose the boundary. No caller may infer an
+append failed from a missing receipt alone. See [invariants](INVARIANTS.md)
+and the [verification map](docs/V2-QUALIFICATION.md).
+
+## Logmantle v1.0.0 specification
 
 Logmantle targets a static three-node Raft group for one event partition. The v1.0.0 source, archive and image builds report v1.0.0 at the release revision. Cluster identifiers contain 1 to 64 lowercase ASCII letters, digits or hyphens. Each node has a stable ID in the set {1, 2, 3}. A storage directory belongs to exactly one node and cluster.
 
@@ -45,7 +64,7 @@ The manifest extent is authoritative. Reopen MUST fail for missing or short refe
 
 Each node bootstraps exactly three voters using term-one configuration entries at indexes 1 through 3. The bootstrap entries include the cluster identity. Reopen validates all entries, requires a complete committed bootstrap prefix and reconstructs the fixed voter set and the applied state. Uncommitted entries remain available for Raft reconciliation. They do not participate in replay of application state. The bounded in-memory Raft storage view derives from the authoritative disk log.
 
-The owning host serializes inputs, timer ticks and Ready handling. The process owner handles one append per turn by default. The optional integer `runtime.append_batch_size` sets the maximum number of consecutive appends the owner takes from the FIFO inbox before draining Ready. Explicit values MUST be between 1 and 8, inclusive. The owner samples the queue depth when it takes the first request and never waits for more work. Each request keeps its own deadline, proposal and ticket. A read or checkpoint ends the append batch. The owner drains the preceding proposals before admitting that request.
+The owning host serializes inputs, timer ticks and Ready handling. The process owner takes up to eight queued appends per turn by default in v2 (one in v1). The optional integer `runtime.append_batch_size` sets the maximum number of consecutive appends the owner takes from the FIFO inbox before draining Ready. Explicit values MUST be between 1 and 64 in v2 or 1 and 8 in v1, inclusive. The owner samples the queue depth when it takes the first request and never waits for more work. Each request keeps its own deadline, proposal and ticket. A read or checkpoint ends the append batch. The owner drains the preceding proposals before admitting that request.
 
 Each Ready batch persists entries and HardState synchronously, publishes the memory view, queues peer messages, applies the committed prefix, resolves eligible operations and advances RawNode. An I/O failure or unexpected snapshot stops the node before further Ready processing. A host sending packets MUST preserve cluster identity and MUST NOT reenter a node during message release.
 

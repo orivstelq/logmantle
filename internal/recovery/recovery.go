@@ -1,9 +1,10 @@
-// Package recovery migrates a quiescent three-voter log to a new cluster.
-// All parents are trusted local directories. No network snapshot is accepted.
+// Package recovery verifies online and stopped-group backups and installs
+// only fresh identities under trusted, exclusively published parents.
 package recovery
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -11,16 +12,23 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/orivstelq/logmantle/internal/config"
 	"github.com/orivstelq/logmantle/internal/consensus"
+	"github.com/orivstelq/logmantle/internal/limits"
 	"github.com/orivstelq/logmantle/internal/nodehost"
 	"github.com/orivstelq/logmantle/internal/storage"
+	"github.com/orivstelq/logmantle/internal/streamclient"
+	"github.com/orivstelq/logmantle/internal/wire"
 	"go.etcd.io/raft/v3/raftpb"
 	"golang.org/x/sys/unix"
 )
 
 type Report struct {
+	Version   int    `json:"version"`
+	First     uint64 `json:"first_readable_offset"`
+	Term      uint64 `json:"term"`
 	Source    string `json:"source_cluster"`
 	Target    string `json:"target_cluster,omitempty"`
 	Commit    uint64 `json:"commit"`
@@ -90,6 +98,8 @@ func Backup(path string, dirs []string) (Report, error) {
 		}
 		defer f.Close()
 	}
+	var version int
+	var image []byte
 	var source string
 	var entries []raftpb.Entry
 	var seen [4]bool
@@ -98,15 +108,60 @@ func Backup(path string, dirs []string) (Report, error) {
 		if err != nil {
 			return zero, fmt.Errorf("inspect source %d: %w", i+1, err)
 		}
-		if r.NodeID < 1 || r.NodeID > 3 || seen[r.NodeID] || r.IncompleteTailBytes != 0 || r.Commit < 3 || r.Commit != r.LastIndex || r.Commit != uint64(len(log)) || log[len(log)-1].Term > r.Term {
+		if r.NodeID < 1 || r.NodeID > 3 || seen[r.NodeID] || r.IncompleteTailBytes != 0 || r.Commit < 3 || r.Commit != r.LastIndex || r.Commit != r.Base+uint64(len(log)) || len(log) > 0 && log[len(log)-1].Term > r.Term {
 			return zero, errors.New("require three distinct, fully committed, intact voter logs")
 		}
 		seen[r.NodeID] = true
+		if i == 0 {
+			version = r.Version
+		}
+		if i == 0 && version == 4 {
+			return backupExtended(parent, path, dirs)
+		}
+		if r.Version < 1 || r.Version > 3 {
+			return zero, errors.New("unknown storage version")
+		}
+		if version != r.Version {
+			return zero, errors.New("mixed storage versions")
+		}
+		if version == 2 || version == 3 {
+			// Compacted voters may differ in how much history remains. Require
+			// byte agreement for every overlapping entry and the entire image.
+			if i > 0 {
+				common := min(len(entries), len(log))
+				if !sameLog(entries[len(entries)-common:], log[len(log)-common:]) {
+					return zero, errors.New("voter WAL suffixes disagree")
+				}
+			}
+			if len(log) > len(entries) {
+				entries = log
+			}
+			snap, err := storage.InspectSnapshot(dir, nil)
+			if err != nil {
+				return zero, err
+			}
+			data, err := consensus.OfflineImage(r.ClusterID, snap, log)
+			if err != nil {
+				return zero, err
+			}
+			if i != 0 && !bytes.Equal(data, image) {
+				return zero, errors.New("voter application images disagree")
+			}
+			image = data
+			continue
+		}
 		if i == 0 {
 			source, entries = r.ClusterID, log
 		} else if source != r.ClusterID || !sameLog(entries, log) {
 			return zero, errors.New("source cluster or committed logs disagree")
 		}
+	}
+	if version == 2 || version == 3 {
+		r, err := reportV2(image)
+		if err != nil {
+			return zero, err
+		}
+		return writeImage(parent, path, image, r)
 	}
 	data, err := storage.EncodeImage(source, entries)
 	if err != nil {
@@ -116,6 +171,11 @@ func Backup(path string, dirs []string) (Report, error) {
 	if err != nil {
 		return zero, err
 	}
+	return writeImage(parent, path, data, report)
+}
+
+func writeImage(parent, path string, data []byte, report Report) (Report, error) {
+	var zero Report
 	tmp, err := os.CreateTemp(parent, ".logmantle-image-*")
 	if err != nil {
 		return zero, err
@@ -145,10 +205,10 @@ func validate(data []byte) (Report, []raftpb.Entry, error) {
 	if err != nil {
 		return Report{}, nil, err
 	}
-	return Report{Source: source, Commit: uint64(len(entries)), HighWater: high, SHA256: fmt.Sprintf("%x", sha256.Sum256(data))}, entries, nil
+	return Report{Version: 1, First: 1, Term: entries[len(entries)-1].Term, Source: source, Commit: uint64(len(entries)), HighWater: high, SHA256: fmt.Sprintf("%x", sha256.Sum256(data))}, entries, nil
 }
 
-func read(path string) (Report, []raftpb.Entry, error) {
+func read(path string) (Report, []byte, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return Report{}, nil, err
@@ -158,40 +218,84 @@ func read(path string) (Report, []raftpb.Entry, error) {
 	if err != nil {
 		return Report{}, nil, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > int64(storage.MaxImageBytes) {
+	if !info.Mode().IsRegular() || info.Size() > int64(limits.SnapshotBytes) {
 		return Report{}, nil, errors.New("expected bounded regular snapshot file")
 	}
-	data, err := io.ReadAll(io.LimitReader(f, int64(storage.MaxImageBytes)+1))
+	data, err := io.ReadAll(io.LimitReader(f, int64(limits.SnapshotBytes)+1))
 	if err != nil {
 		return Report{}, nil, err
 	}
-	return validate(data)
+	if len(data) >= 4 && string(data[:4]) == "LMS2" {
+		r, err := reportV2(data)
+		return r, data, err
+	}
+	r, entries, err := validate(data)
+	if err != nil {
+		return Report{}, nil, err
+	}
+	image, err := consensus.OfflineImage(r.Source, raftpb.Snapshot{}, entries)
+	return r, image, err
 }
 
 func Verify(path string) (Report, error) {
+	if r, ok, err := withExtended(path, "", nil); ok || err != nil {
+		return r, err
+	}
 	report, _, err := read(path)
 	return report, err
 }
 
-// Restore verifies the pinned image in memory once. Never reread an unchecked
-// path to supply the data used for creating the new group.
+// Restore verifies the source before publishing any voter. Extended
+// images stay on an open descriptor with individually verified ranges.
 func Restore(path, root, target, digest string) (Report, error) {
 	return restore(path, root, target, digest, storage.OSFS{})
 }
 
 func restore(path, root, target, digest string, fs storage.FS) (Report, error) {
+	return restoreAs(path, root, target, digest, "auto", fs)
+}
+
+// RestoreAs always creates a new identity. Never downsize LMS3.
+func RestoreAs(path, root, target, digest, format string) (Report, error) {
+	return restoreAs(path, root, target, digest, format, storage.OSFS{})
+}
+
+func restoreAs(path, root, target, digest, format string, fs storage.FS) (Report, error) {
 	var zero Report
-	r, entries, err := read(path)
+	if format != "auto" && format != "packed" && format != "extended" {
+		return zero, errors.New("unknown destination format")
+	}
+	if target == "" {
+		return zero, errors.New("restore requires a new cluster ID")
+	}
+	if r, ok, err := withExtended(path, target, func(r Report, source storage.ImageSource) error {
+		if format == "packed" {
+			return errors.New("LMS3 requires extended storage")
+		}
+		return restoreExtended(root, target, digest, r, source, fs)
+	}); ok || err != nil {
+		return r, err
+	}
+	r, data, err := read(path)
 	if err != nil {
 		return zero, err
 	}
 	if digest != r.SHA256 {
 		return zero, errors.New("expected original backup SHA-256")
 	}
-	if err = consensus.Reidentify(entries, r.Source, target); err != nil {
-		return zero, err
+	if format == "extended" {
+		source, err := consensus.UpgradeSource(data, target)
+		if err != nil {
+			return zero, err
+		}
+		if err := restoreExtended(root, target, digest, r, source, fs); err != nil {
+			return zero, err
+		}
+		r.Target = target
+		return r, nil
 	}
-	if _, err = storage.EncodeImage(target, entries); err != nil {
+	snap, err := consensus.RestoreImage(data, target)
+	if err != nil {
 		return zero, err
 	}
 	parent, err := destination(root)
@@ -202,35 +306,100 @@ func restore(path, root, target, digest string, fs storage.FS) (Report, error) {
 	if err != nil {
 		return zero, err
 	}
-	if err = install(stage, target, entries, fs); err != nil {
+	if err = install(stage, target, snap, fs, format == "packed"); err != nil {
 		return zero, fmt.Errorf("incomplete staging directory %s: %w", stage, err)
 	}
 	r.Target = target
 	return r, finish(stage, root)
 }
 
-func install(stage, target string, entries []raftpb.Entry, fs storage.FS) error {
-	last := entries[len(entries)-1]
-	hard := raftpb.HardState{Term: last.Term, Commit: last.Index}
+func install(stage, target string, snap raftpb.Snapshot, fs storage.FS, packed bool) error {
+	hard := raftpb.HardState{Term: snap.Metadata.Term, Commit: snap.Metadata.Index}
 	for id := uint64(1); id <= 3; id++ {
 		dir := filepath.Join(stage, fmt.Sprintf("node-%d", id))
-		disk, err := storage.Open(dir, storage.Options{Identity: config.Config{ClusterID: target, NodeID: id}, FS: fs})
+		opts := storage.Options{V2: true, Packed: packed, Identity: config.Config{ClusterID: target, NodeID: id}, FS: fs}
+		disk, err := storage.Open(dir, opts)
 		if err != nil {
 			return err
 		}
-		if err = disk.Save(entries, hard); err != nil {
+		if err = disk.Install(snap, nil, hard); err != nil {
 			return err
 		}
-		report, log, err := storage.InspectLog(dir, fs)
+		check, err := storage.OpenExisting(dir, opts)
 		if err != nil {
 			return err
 		}
-		if report.ClusterID != target || report.NodeID != id || report.Commit != last.Index || report.Term != last.Term || report.Vote != 0 || report.IncompleteTailBytes != 0 || !sameLog(entries, log) {
+		got, err := check.Snapshot()
+		if err != nil {
+			return err
+		}
+		if check.HardState() != hard || !bytes.Equal(got.Data, snap.Data) || got.Metadata.Index != hard.Commit || got.Metadata.Term != hard.Term {
 			return errors.New("restored voter verification failed")
 		}
-		if _, err = consensus.ValidateSnapshot(target, log); err != nil {
+		if _, err = consensus.InspectImage(got.Data); err != nil {
 			return err
 		}
 	}
 	return syncDir(stage)
+}
+
+func reportV2(data []byte) (Report, error) {
+	info, err := consensus.InspectImage(data)
+	if err != nil {
+		return Report{}, err
+	}
+	return Report{Version: 2, Source: info.Cluster, Commit: info.Index, Term: info.Term, First: info.First, HighWater: info.High, SHA256: fmt.Sprintf("%x", sha256.Sum256(data))}, nil
+}
+
+// Online downloads exactly one applied point over a mutually authenticated
+// stream. A truncated stream cannot publish a visible backup.
+func Online(ctx context.Context, c *streamclient.Client, cluster, path string) (Report, error) {
+	parent, err := destination(path)
+	if err != nil {
+		return Report{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	stream, err := c.Backup(ctx, &wire.BackupRequest{})
+	if err != nil {
+		return Report{}, err
+	}
+	tmp, err := os.CreateTemp(parent, ".logmantle-online-*")
+	if err != nil {
+		return Report{}, err
+	}
+	defer tmp.Close()
+	h := sha256.New()
+	var total, received uint64
+	for {
+		chunk, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return Report{}, err
+		}
+		if total == 0 && chunk.Total > 0 && chunk.Total <= limits.ExtendedImage {
+			total = chunk.Total
+		}
+		if total == 0 || chunk.Total != total || chunk.Offset != received || len(chunk.Data) == 0 || len(chunk.Data) > 128<<10 || uint64(len(chunk.Data)) > total-received {
+			return Report{}, errors.New("invalid backup chunk")
+		}
+		if _, err := tmp.Write(chunk.Data); err != nil {
+			return Report{}, err
+		}
+		h.Write(chunk.Data)
+		received += uint64(len(chunk.Data))
+	}
+	if received == 0 || total != received {
+		return Report{}, io.ErrUnexpectedEOF
+	}
+	if err := errors.Join(tmp.Sync(), tmp.Close()); err != nil {
+		return Report{}, err
+	}
+	r, err := Verify(tmp.Name())
+	if err != nil || r.Source != cluster || r.Version < 2 || r.SHA256 != fmt.Sprintf("%x", h.Sum(nil)) {
+		return Report{}, errors.Join(err, errors.New("backup verification failed"))
+	}
+	return r, finish(tmp.Name(), path)
 }

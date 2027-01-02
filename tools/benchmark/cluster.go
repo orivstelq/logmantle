@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,14 +28,16 @@ import (
 const benchCluster = "benchmark"
 
 type clusterResult struct {
-	Payload        int      `json:"payload_bytes"`
-	Concurrency    int      `json:"concurrency"`
-	Results        []result `json:"results"`
-	PeakRSSKiB     uint64   `json:"peak_aggregate_rss_kib"`
-	RSSSamples     int      `json:"rss_samples"`
-	FailoverMS     float64  `json:"sigkill_to_readiness_ms,omitempty"`
-	AppendSyncs    uint64   `json:"append_cluster_syncs,omitempty"`
-	SyncsPerAppend float64  `json:"syncs_per_successful_append,omitempty"`
+	Voters         []voterMeasurement `json:"voters,omitempty"`
+	CPUSeconds     float64            `json:"voter_cpu_seconds"`
+	Payload        int                `json:"payload_bytes"`
+	Concurrency    int                `json:"concurrency"`
+	Results        []result           `json:"results"`
+	PeakRSSKiB     uint64             `json:"peak_aggregate_rss_kib"`
+	RSSSamples     int                `json:"rss_samples"`
+	FailoverMS     float64            `json:"sigkill_to_readiness_ms,omitempty"`
+	AppendSyncs    uint64             `json:"append_cluster_syncs,omitempty"`
+	SyncsPerAppend float64            `json:"syncs_per_successful_append,omitempty"`
 }
 
 type child struct {
@@ -101,7 +104,18 @@ func addresses() ([9]string, error) {
 	return result, nil
 }
 
-func startCluster(ctx context.Context, binary, dir string, addresses [9]string, batchSize int) (workers [4]*child, err error) {
+func startCluster(ctx context.Context, binary, dir string, addresses [9]string, batchSize int, turnover bool) ([4]*child, error) {
+	var threshold uint64
+	if turnover {
+		threshold = 32
+	}
+	return launchCluster(ctx, binary, dir, addresses, batchSize, threshold)
+}
+
+func launchCluster(ctx context.Context, binary, dir string, addresses [9]string, batchSize int, threshold uint64) ([4]*child, error) {
+	return launchWithSlots(ctx, binary, dir, addresses, batchSize, threshold, 0)
+}
+func launchWithSlots(ctx context.Context, binary, dir string, addresses [9]string, batchSize int, threshold uint64, slots int) (workers [4]*child, err error) {
 	defer func() {
 		if err != nil {
 			for _, worker := range workers {
@@ -129,10 +143,20 @@ func startCluster(ctx context.Context, binary, dir string, addresses [9]string, 
 		}
 		tls := demokit.TLSFiles(sub, "stream")
 		cfg := config.Config{ClusterID: benchCluster, NodeID: id, Runtime: &config.Runtime{
-			AppendBatchSize: &batchSize,
-			DataDir:         filepath.Join(sub, "data"), PeerListen: addresses[id-1], ClientListen: addresses[id+2],
+			TickMS: *trialTick, Extended: *extendedTrial, AppendBatchSize: &batchSize, ClientConnections: slots,
+			DataDir: filepath.Join(sub, "data"), PeerListen: addresses[id-1], ClientListen: addresses[id+2],
 			OperatorListen: addresses[id+5], Peers: peers, PeerTLS: demokit.TLSFiles(sub, "peer"), ClientTLS: &tls,
 		}}
+		if omitBatch {
+			cfg.Runtime.AppendBatchSize = nil
+		}
+		if *inlineMode || *packedTrial {
+			cfg.Runtime.PackedSnapshots = packedTrial
+		}
+		if threshold > 0 {
+			cfg.Runtime.SnapshotEntries = threshold
+			cfg.Runtime.OperatorPrincipal = "demo"
+		}
 		data, err := toml.Marshal(cfg)
 		if err != nil {
 			return workers, err
@@ -190,6 +214,31 @@ func ready(ctx context.Context, addresses [9]string, exclude uint64) (uint64, er
 }
 
 func collectRSS(ctx context.Context, workers [4]*child) (chan struct{}, func() (uint64, int)) {
+	return observeRSS(ctx, workers, nil, nil)
+}
+
+// ps need not enumerate the requested PIDs in voter order. Reject an
+// incomplete sample, including the two-process interval after a kill.
+func voterSample(data string, ids []string) (uint64, [3]uint64, bool) {
+	fields := strings.Fields(data)
+	var values [3]uint64
+	if len(ids) != len(values) || len(fields) != 2*len(ids) {
+		return 0, values, false
+	}
+	var sum uint64
+	for i := 0; i < len(fields); i += 2 {
+		j := slices.Index(ids, fields[i])
+		rss, err := strconv.ParseUint(fields[i+1], 10, 64)
+		if err != nil || rss == 0 || j < 0 || values[j] != 0 {
+			return 0, values, false
+		}
+		values[j] = rss
+		sum += rss
+	}
+	return sum, values, true
+}
+
+func observeRSS(ctx context.Context, workers [4]*child, sample func(uint64, [3]uint64), failed func(string)) (chan struct{}, func() (uint64, int)) {
 	var lock sync.Mutex
 	var peak uint64
 	var samples int
@@ -202,23 +251,31 @@ func collectRSS(ctx context.Context, workers [4]*child) (chan struct{}, func() (
 	measure := func() {
 		probe, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
-		data, err := exec.CommandContext(probe, "ps", "-o", "rss=", "-p", strings.Join(ids, ",")).Output()
-		if err != nil {
-			return
-		}
-		var sum uint64
-		fields := strings.Fields(string(data))
-		if len(fields) != len(ids) {
-			return
-		}
-		for _, field := range fields {
-			value, err := strconv.ParseUint(field, 10, 64)
-			if err != nil {
-				return
+		data, err := exec.CommandContext(probe, "ps", "-o", "pid=,rss=", "-p", strings.Join(ids, ",")).Output()
+		sum, current, valid := voterSample(string(data), ids)
+		if err != nil || !valid {
+			if failed != nil {
+				failed("missing or invalid ps sample")
 			}
-			sum += value
+			return
+		}
+		for _, worker := range workers {
+			if worker == nil {
+				continue
+			}
+			select {
+			case <-worker.done:
+				if failed != nil {
+					failed("voter exited during sampling")
+				}
+				return
+			default:
+			}
 		}
 		lock.Lock()
+		if sample != nil {
+			sample(sum, current)
+		}
 		peak = max(peak, sum)
 		samples++
 		lock.Unlock()
@@ -255,7 +312,7 @@ func clusterTrial(ctx context.Context, binary, dir string, size, concurrency int
 	if err != nil {
 		return r, err
 	}
-	nodes, err := startCluster(ctx, binary, dir, ports, batchSize)
+	nodes, err := startCluster(ctx, binary, dir, ports, batchSize, workload == "turnover")
 	if err != nil {
 		return r, err
 	}
@@ -263,6 +320,9 @@ func clusterTrial(ctx context.Context, binary, dir string, size, concurrency int
 		for _, p := range nodes {
 			if p != nil {
 				err = errors.Join(err, p.stop(syscall.SIGTERM))
+				if state := p.cmd.ProcessState; state != nil {
+					r.CPUSeconds += (state.UserTime() + state.SystemTime()).Seconds()
+				}
 			}
 		}
 	}()
@@ -272,7 +332,7 @@ func clusterTrial(ctx context.Context, binary, dir string, size, concurrency int
 	}
 	var clients []*streamclient.Client
 	files := demokit.TLSFiles(filepath.Join(dir, "client"), "stream")
-	for range concurrency {
+	for range min(concurrency, 8) {
 		client, err := streamclient.Dial(ports[leader+2], benchCluster, leader, files)
 		if err != nil {
 			return r, err
@@ -292,7 +352,7 @@ func clusterTrial(ctx context.Context, binary, dir string, size, concurrency int
 		inner, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		req := &wire.AppendRequest{Producer: fmt.Sprintf("producer-%d", worker), Sequence: uint64(seq), Payload: payload}
-		reply, err := clients[worker].Append(inner, req)
+		reply, err := clients[worker%len(clients)].Append(inner, req)
 		if err != nil {
 			return streamclient.Outcome(err, true)
 		}
@@ -301,9 +361,29 @@ func clusterTrial(ctx context.Context, binary, dir string, size, concurrency int
 		}
 		return nil
 	}
+	warm := 0
+	if workload == "matrix" || workload == "turnover" {
+		warm = 8
+		for i := range warm {
+			if err := call(64+i, 1, false); err != nil {
+				return r, err
+			}
+		}
+	}
 	var before uint64
 	if workload != "full" {
-		before, err = clusterSyncs(ctx, ports, 0)
+		before, err = clusterSyncs(ctx, ports, warm)
+		if err != nil {
+			return r, err
+		}
+	}
+	if workload == "turnover" {
+		if _, err := clients[0].SetRetention(ctx, &wire.RetentionRequest{MaxEvents: 16, MaxBytes: 32 << 10}); err != nil {
+			return r, err
+		}
+	}
+	if workload == "matrix" || workload == "turnover" {
+		r.Voters, err = measureWrites(ctx, ports, nil)
 		if err != nil {
 			return r, err
 		}
@@ -318,15 +398,43 @@ func clusterTrial(ctx context.Context, binary, dir string, size, concurrency int
 		return r, errors.New("append workload failed")
 	}
 	if workload != "full" {
-		after, err := clusterSyncs(ctx, ports, samples)
+		after, err := clusterSyncs(ctx, ports, samples+warm)
 		if err != nil {
 			return r, err
 		}
 		if after <= before {
 			return r, errors.New("cluster sync count did not increase")
 		}
+		if len(r.Voters) != 0 {
+			r.Voters, err = measureWrites(ctx, ports, r.Voters)
+			if err != nil {
+				return r, err
+			}
+		}
 		r.AppendSyncs = after - before
 		r.SyncsPerAppend = float64(r.AppendSyncs) / float64(r.Results[0].Successes)
+		if workload == "turnover" {
+			start := time.Now()
+			if err = nodes[leader].cmd.Process.Kill(); err != nil {
+				return r, err
+			}
+			next, err := ready(ctx, ports, leader)
+			if err != nil {
+				return r, err
+			}
+			r.FailoverMS = float64(time.Since(start)) / float64(time.Millisecond)
+			check, err := streamclient.Dial(ports[next+2], benchCluster, next, files)
+			if err != nil {
+				return r, err
+			}
+			defer check.Close()
+			inner, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			page, err := check.Fetch(inner, &wire.FetchRequest{Offset: uint64(samples + warm), MaxRecords: 1})
+			if err != nil || page.HighWater != uint64(samples+warm) || len(page.Events) != 1 || !bytes.Equal(page.Events[0].Payload, payload) {
+				return r, fmt.Errorf("failover verification failed: %v", err)
+			}
+		}
 		return r, nil
 	}
 	r.Results = append(r.Results, measure("duplicate-retry", size, concurrency, samples, func(w, _ int) error { return call(w, samples/concurrency, true) }))

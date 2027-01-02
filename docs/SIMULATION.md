@@ -1,5 +1,11 @@
 # Replay a fault
 
+The v2 suite has 25 scenarios. Run `receipt-capacity`, `retention` and
+`snapshot-recovery` individually to inspect the new histories. Use
+`LOGMANTLE_CAMPAIGN_SEEDS=128 go test -count=1 -run '^TestTurnoverCampaign$' ./internal/consensus`
+for a separate deterministic check against a full retained-window history.
+See the [qualification record](V2-QUALIFICATION.md) for scope.
+
 ```sh
 logmantle sim --scenario all --seed 42
 logmantle sim --scenario lost-reply --seed 42 --json

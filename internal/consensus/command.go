@@ -51,6 +51,10 @@ func decodeAppend(buf []byte) (appendCommand, error) {
 }
 
 func validateEntry(e raftpb.Entry, clusterID string) error {
+	return validateEntryFor(e, clusterID, false)
+}
+
+func validateEntryFor(e raftpb.Entry, clusterID string, extended bool) error {
 	if e.Index <= 3 {
 		_, err := bootstrapChange(e, clusterID)
 		return err
@@ -60,7 +64,7 @@ func validateEntry(e raftpb.Entry, clusterID string) error {
 	}
 	if len(e.Data) > 0 {
 		if e.Data[0] == 0 {
-			_, err := decodeMutation(e.Data)
+			_, err := decodeFor(e.Data, extended)
 			return err
 		}
 		_, err := decodeAppend(e.Data)

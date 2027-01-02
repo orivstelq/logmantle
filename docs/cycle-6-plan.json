@@ -1,0 +1,109 @@
+{
+  "version": 6,
+  "platforms": {
+    "ubuntu-26.04": "linux/amd64",
+    "macos-26": "darwin/arm64"
+  },
+  "sources": {
+    "v1": [
+      "7e02f0631735a3c1bcaae8a411c2b11cc9026fcd",
+      "a51b9c60be4ef51fd22a39bdec82274bb8849544"
+    ],
+    "c1": [
+      "469045f05a0b4ce7d3104495047e8ec7aab32177",
+      "bc761e784c2acce03a2891256508198f045d599d"
+    ],
+    "c2": [
+      "21730fa1525181a8db214ecc36baa016de83ac5f",
+      "c8379edb5cd978284894a365d48a629ffa69a7d5"
+    ],
+    "c3": [
+      "7c295295afe858b8a055312749c9f6f1b6fbb031",
+      "9181275a0dab726756fc8fcc3422dc9ed539bd79"
+    ],
+    "c4": [
+      "6d25e35e8ebc862129518e6e339043ed67721960",
+      "8dd00e479d0051efec6ae9fd1a5ba777dea742c9"
+    ],
+    "c5": [
+      "142196d48e8f20883bcf94161dcdffc00de48b7b",
+      "dd63886226d4003a511192fb5adbc4710c38e72c"
+    ]
+  },
+  "c6": "GITHUB_SHA",
+  "go": "go1.27.5",
+  "gomaxprocs": 3,
+  "shards": [
+    "sustain",
+    "arrival",
+    "election",
+    "retention",
+    "extended64",
+    "extended128",
+    "hour",
+    "compare-128-1",
+    "compare-128-4",
+    "compare-128-16",
+    "compare-128-64",
+    "compare-1024-1",
+    "compare-1024-4",
+    "compare-1024-16",
+    "compare-1024-64",
+    "compare-16384-1",
+    "compare-16384-4",
+    "compare-16384-16",
+    "compare-16384-64"
+  ],
+  "mac_jobs": {
+    "native-load": [
+      "sustain",
+      "arrival",
+      "election",
+      "retention",
+      "extended64",
+      "extended128",
+      "hour"
+    ],
+    "native-small": [
+      "compare-128-1",
+      "compare-128-4",
+      "compare-128-16",
+      "compare-128-64",
+      "compare-1024-1",
+      "compare-1024-4",
+      "compare-1024-16",
+      "compare-1024-64"
+    ],
+    "native-wide": [
+      "compare-16384-1",
+      "compare-16384-4"
+    ],
+    "native-bulk": [
+      "compare-16384-16",
+      "compare-16384-64"
+    ]
+  },
+  "rounds": 5,
+  "groups": 20,
+  "paired16": {
+    "warm": 1024,
+    "count": 512,
+    "stores": 4,
+    "capacity": 31457280
+  },
+  "rotation": "scripts/plan6.py",
+  "rates": [
+    10,
+    50,
+    100,
+    400,
+    1000
+  ],
+  "flags": [
+    "-mod=readonly",
+    "-trimpath",
+    "-buildvcs=false",
+    "-ldflags",
+    "-s -w -buildid= -X main.version=v2.0.0"
+  ]
+}

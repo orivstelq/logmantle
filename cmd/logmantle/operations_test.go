@@ -20,7 +20,7 @@ import (
 
 func TestProcessStreamLifecycleAndMetrics(t *testing.T) {
 	const cluster = "operator-test"
-	cfgs, actor, _ := testkit.StreamConfigs(t, cluster)
+	cfgs, actor, release := testkit.ReservedStreamConfigs(t, cluster)
 	partition := testkit.Partition(t, cfgs)
 	var paths [4]string
 	var nodes [4]*nodeProcess
@@ -30,6 +30,9 @@ func TestProcessStreamLifecycleAndMetrics(t *testing.T) {
 		if output, err := processCommand(t, "node", "init", "--file", paths[id]).CombinedOutput(); err != nil {
 			t.Fatalf("init: %v %s", err, output)
 		}
+	}
+	for id := uint64(1); id <= 3; id++ {
+		release(id)
 		nodes[id] = startProcess(t, paths[id])
 		client, err := streamclient.Dial(cfgs[id].Runtime.ClientListen, cluster, id, actor)
 		if err != nil {
@@ -105,6 +108,12 @@ func TestProcessStreamLifecycleAndMetrics(t *testing.T) {
 		t.Helper()
 		data, err := processCommand(t, cmdArgs...).CombinedOutput()
 		if err != nil {
+			for id := uint64(1); id <= 3; id++ {
+				if nodes[id] != nil {
+					s := readStatus(id)
+					t.Logf("voter=%d term=%d leader=%d commit=%d applied=%d tick_ms=%d tick_delay_ns=%d", id, s.Term, s.Leader, s.Commit, s.Applied, s.Diagnostics.TickMS, s.Diagnostics.TickDelayNS)
+				}
+			}
 			t.Fatalf("CLI %v failed: %v %s", cmdArgs[:1], err, data)
 		}
 		return data
@@ -181,7 +190,33 @@ func TestProcessStreamLifecycleAndMetrics(t *testing.T) {
 		t.Fatalf("retry after leader exit: %+v %v", r, err)
 	}
 	nodes[old] = startProcess(t, paths[old])
-	waitProcess(t, func() bool { return readStatus(old).Events == 2 })
+	var last consensus.Status
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("restart observation voter=%d seen=%d term=%d leader=%d last=%d commit=%d applied=%d events=%d",
+				old, last.ID, last.Term, last.Leader, last.Last, last.Commit, last.Applied, last.Events)
+		}
+	})
+	waitProcess(t, func() bool {
+		select {
+		case <-nodes[old].done:
+			// Classify an exit without copying child output into evidence.
+			why := "other"
+			for _, reason := range []string{"address already in use", "lock", "corrupt", "failed", "timeout"} {
+				if strings.Contains(nodes[old].output.String(), reason) {
+					why = reason
+					break
+				}
+			}
+			t.Fatalf("restarted voter %d exited (%s): %v", old, why, nodes[old].err)
+		default:
+		}
+		if s := readStatus(old); s.ID == old {
+			last = s
+			return s.Events == 2
+		}
+		return false
+	})
 	out = cli(append([]string{"checkpoint", "read", "consumer"}, flags(leader)...)...)
 	if !bytes.Contains(out, []byte(`"offset":"1"`)) {
 		t.Fatalf("recovered checkpoint: %s", out)
