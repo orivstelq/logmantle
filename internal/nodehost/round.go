@@ -16,7 +16,7 @@ type admissionRound struct {
 
 func (r *admissionRound) remaining(now time.Time, interval time.Duration, state *consensus.Status, limit, depth int) time.Duration {
 	if limit <= 1 || state == nil || !state.IsLeader || state.Stopped ||
-		state.Pending == 0 || state.Last <= state.Commit {
+		state.Pending < 2 || state.Last <= state.Commit {
 		return 0
 	}
 	if r.term != state.Term || r.last != state.Last {

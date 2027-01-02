@@ -31,7 +31,9 @@ def experiment(root):
     print("DRIVER6", digest(root/"driver"))
     bad = []
     cases = [("sustained", 16, 0), ("sustained", 1, 0), ("scheduled", 16, 400),
-             ("scheduled", 16, 1000), ("sustained", 16, 0), ("sustained", 16, 0)]
+             ("scheduled", 16, 1000), ("sustained", 1, 0), ("sustained", 16, 0),
+             ("sustained", 16, 0), ("sustained", 1, 0), ("sustained", 1, 0),
+             ("sustained", 16, 0), ("sustained", 16, 0), ("sustained", 1, 0)]
     for i, (mode, n, rate) in enumerate(cases):
         cfg = cell(mode, n, 1024, phase=rate)
         for arm in (("old", "new") if i % 2 == 0 else ("new", "old")):

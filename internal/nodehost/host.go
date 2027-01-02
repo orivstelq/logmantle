@@ -228,7 +228,8 @@ func (h *Host) run(ctx context.Context, n *consensus.Node, interval time.Duratio
 			}
 		}
 		var filled <-chan struct{}
-		if requests != nil {
+		// Do not defer the inbox for a lone or canceled operation.
+		if requests != nil && len(clients) >= 2 {
 			if delay := round.remaining(time.Now(), interval, h.view.Load(), h.appendBatchSize, len(requests)); delay > 0 {
 				requests = nil
 				filled = h.groupReady

@@ -31,6 +31,8 @@ func TestAdmissionRound(t *testing.T) {
 	s.Pending = 0
 	check(time.Second, 8, 1, 0)
 	s.Pending = 1
+	check(time.Second, 8, 1, 0)
+	s.Pending = 2
 	s.Commit = s.Last
 	check(time.Second, 8, 0, 0)
 }
