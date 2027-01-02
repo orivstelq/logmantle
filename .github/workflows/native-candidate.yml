@@ -667,7 +667,7 @@ jobs:
           python3 -B scripts/round6.py
   review_rounds:
     needs: admission
-    if: always() && !cancelled() && contains(github.event.head_commit.message, '[round6]')
+    if: always() && !cancelled() && (contains(github.event.head_commit.message, '[round6]') || contains(github.event.head_commit.message, '[recover6]'))
     permissions:
       actions: read
       contents: read
@@ -692,6 +692,7 @@ jobs:
       - name: Recompute every public control arm
         env:
           LOG_READER: ${{ github.token }}
+          PREVIOUS: ${{ contains(github.event.head_commit.message, '[recover6]') }}
         run: python3 -B scripts/replay_rounds.py
   compaction:
     if: contains(github.event.head_commit.message, '[turn6]')

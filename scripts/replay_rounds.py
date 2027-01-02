@@ -23,6 +23,7 @@ def read(job, token, count):
         expected = [f"round-{i}-{arm}" for i in range(count)
                     for arm in (("old", "new") if i % 2 == 0 else ("new", "old"))]
         require(expected == [v["evidence_id"] for v in manifest.values()], "control inventory")
+        invalid = []
         values = {}
         for label, sha in zip(expected, manifest):
             _, i, arm = label.split("-")
@@ -31,21 +32,36 @@ def read(job, token, count):
             raw = audit["load"](path/sha)
             try:
                 v = evaluate(cfg, raw)
-            except (KeyError, ValueError, TypeError, IndexError):
-                print("INTERRUPTED6", job["id"], label, sha, raw["Success"], flush=True)
-                raise
+            except (KeyError, ValueError, TypeError, IndexError) as exc:
+                invalid.append(label)
+                calls = raw["Failed"] or []
+                print("INTERRUPTED6", job["id"], label, sha, json.dumps(dict(
+                      error=type(exc).__name__, count=raw["Success"], issued=raw["Attempts"],
+                      elapsed=raw["DurationNS"], failures=len(calls),
+                      unknown=sum(not x["ResolvedOffset"] for x in calls),
+                      misses=len(raw["SampleFailures"] or []),
+                      gaps=[x.get("StatusNS") for x in raw["Series"] or [] if x["Errors"]][:3],
+                      voters=[[v["ID"], v["Term"], v.get("Diagnostics", {}).get("LastSlowSync")]
+                              for v in raw["After"]["Status"]])), flush=True)
+                continue
             print("PAIR6", job["id"], label, load, sha, json.dumps(v), flush=True)
             if load <= 16:
                 values.setdefault((arm, load), []).append(v["ms"][1] if load == 1 else v["rate"])
         for key, samples in values.items():
-            print("MEDIAN6", job["id"], *key, statistics.median(samples), flush=True)
+            expected_count = periods[:count].count(key[1])
+            if len(samples) == expected_count:
+                print("MEDIAN6", job["id"], *key, statistics.median(samples), flush=True)
+            else:
+                print("PARTIAL6", job["id"], *key, len(samples), expected_count, flush=True)
+        require(not invalid, str(invalid))
 
 
 def main():
     token = os.environ.pop("LOG_READER")
     failures = []
-    for run, source, n in (("53237225872", "1dfc4a43de3275c8f27971f881bb454e689e82c8", 6),
-                           (os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_SHA"], 12)):
+    last = (("53238663001", "8f55ca1595836ca5d35fea644110114f7c4c2bb2", 12)
+            if os.getenv("PREVIOUS") == "true" else (os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_SHA"], 12))
+    for run, source, n in (("53237225872", "1dfc4a43de3275c8f27971f881bb454e689e82c8", 6), last):
         response = request(f"runs/{run}/attempts/1/jobs?per_page=100", token)
         for label in ("ubuntu-26.04", "macos-26"):
             job, = [j for j in response["jobs"] if j["name"] == f"admission ({label})"]
