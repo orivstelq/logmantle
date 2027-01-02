@@ -30,8 +30,12 @@ def report(job, label, t):
             for o in observations if o.get("Errors")]
     print("INTERRUPTION6", job, label, json.dumps(dict(
           issued=t["Attempts"], success=t["Success"], warm=t["Warm"], elapsed=t["DurationNS"],
+          stage=(t.get("Startup") or {}).get("Stage"), lifecycle=(t.get("ExtendedCheck") or {}).get("Stage"),
           status_errors=gaps[:3], missing=len(t.get("SampleFailures") or []), failures=len(errors),
           unresolved=sum(not f.get("ResolvedOffset") for f in errors),
+          latest=[[v.get(k) for k in ("ID", "Term", "Leader", "Commit", "Applied", "Events")]
+                  for v in ((t.get("Reconciliation") or [t["After"]])[-1])["Status"]],
+          codes=[[f.get("Code"), f.get("LookupCode")] for f in errors[:2]],
           sync=[v.get("Diagnostics", {}).get("LastSlowSync") for v in t["After"]["Status"]])),
           flush=True)
 
@@ -80,13 +84,14 @@ def inventory(folder):
     print("READBACK6", folder.name, len(parts), total, len(hashes), flush=True)
 
 
-def pending(token):
+def pending(token, run=53219524340, source=candidate):
     request = runpy.run_path("scripts/retrieve-public.py")["request"]
-    jobs = request("runs/53219524340/attempts/1/jobs?per_page=100", token)
+    jobs = request(f"runs/{run}/attempts/1/jobs?per_page=100", token)
     for j in jobs["jobs"]:
         if not j["name"].startswith("measure macos-26 ") or j["conclusion"] not in ("failure", "success"):
             continue
-        require(j["head_sha"] == candidate and j["labels"] == ["macos-26"], "job")
+        require(j["head_sha"] == source and j["labels"] == ["macos-26"] and
+                int(j["run_attempt"]) == 1, "job")
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             log = request(f"jobs/{j['id']}/logs", token, True)
@@ -103,7 +108,9 @@ def pending(token):
                               t["Syncs"], t["RSSKiB"], [v.get("Diagnostics", {}).get("Groups")
                               for v in t["After"]["Status"]], flush=True)
                     if item["exit"]:
-                        report(j["id"], item["label"], parse((folder/sha).read_bytes()))
+                        raw = (folder/sha).read_bytes()
+                        require(hashlib.sha256(raw).hexdigest() == sha, "diagnostic digest")
+                        report(j["id"], item["label"], parse(raw))
 
 
 if __name__ == "__main__":
@@ -112,3 +119,5 @@ if __name__ == "__main__":
         inventory(path.parent)
     if not (root/"53219524340"/"index.json").exists():
         pending(token)
+    elif not (root/"53270418914"/"index.json").exists():
+        pending(token, 53270418914, "3ac3f28ff15bc0810344d1b724e4b998c6532a7f")

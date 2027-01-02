@@ -1,0 +1,133 @@
+{
+  "purpose": "Diagnostic only. No qualification credit.",
+  "trigger": "Linux hour-000-soak-c6",
+  "candidate": "3ac3f28ff15bc0810344d1b724e4b998c6532a7f",
+  "tree": "d5f3b911c50dfca75c430ad33fcc2bc382dc7c68",
+  "job": 164969930542,
+  "source_sha256": "6be4146ea6955dcd049703303588a8bb56523c9d4e9bb09cd334a063cb58b494",
+  "controls": 53277508942,
+  "source": "4c2787b068a7cbfa931ea6f821c9d2f66bdcdf40",
+  "prefix_replay": {
+    "job": 164992345755,
+    "observations": [
+      "observed_hour_test.go:68: prefix 2 32057 32052 62",
+      "observed_hour_test.go:112: successor 3 32058 32052",
+      "observed_hour_test.go:139: after cold restart and explicit replay 4 32053"
+    ],
+    "limits": "Fault-injected replay. Not a recovery of the original receipt or an uninterrupted hour."
+  },
+  "independent_sync": [
+    {
+      "job": 164992345896,
+      "runner": "ubuntu26 20261220.41.1 x86_64 ext4 66305 90809528320",
+      "ranks": "p50 p95 p99 max in ns",
+      "slow": [
+        "39209 wal 438431727",
+        "39277 wal 642656019",
+        "39314 wal 617671204"
+      ],
+      "targets": [
+        {
+          "target": "wal",
+          "elapsed_ns": 3600051196995,
+          "calls": 43714,
+          "ranks_ns": [
+            387287,
+            545317,
+            623095,
+            642656019
+          ],
+          "over350": 3,
+          "over600": 2,
+          "over900": 0,
+          "digest": "2f6574ed12dc81a88e86e23cc06a2bbd040488aefc509464cf1e211a3ef4d83c"
+        },
+        {
+          "target": "file",
+          "elapsed_ns": 3600051196995,
+          "calls": 87428,
+          "ranks_ns": [
+            289459,
+            358974,
+            409851,
+            130476083
+          ],
+          "over350": 0,
+          "over600": 0,
+          "over900": 0,
+          "digest": "2f6574ed12dc81a88e86e23cc06a2bbd040488aefc509464cf1e211a3ef4d83c"
+        },
+        {
+          "target": "directory",
+          "elapsed_ns": 3600051196995,
+          "calls": 87428,
+          "ranks_ns": [
+            145010,
+            178420,
+            205131,
+            55014576
+          ],
+          "over350": 0,
+          "over600": 0,
+          "over900": 0,
+          "digest": "2f6574ed12dc81a88e86e23cc06a2bbd040488aefc509464cf1e211a3ef4d83c"
+        }
+      ]
+    },
+    {
+      "job": 164992345912,
+      "runner": "ubuntu24 20261129.29.1 x86_64 ext4 2049 89344823296",
+      "ranks": "p50 p95 p99 max in ns",
+      "slow": [
+        "297 wal 539279536"
+      ],
+      "targets": [
+        {
+          "target": "wal",
+          "elapsed_ns": 3600052975784,
+          "calls": 43814,
+          "ranks_ns": [
+            405667,
+            623040,
+            1749411,
+            539279536
+          ],
+          "over350": 1,
+          "over600": 0,
+          "over900": 0,
+          "digest": "c7dfae0a35d7ccc41724f47963b8a05a6f143196ecd2e38160b489675d355081"
+        },
+        {
+          "target": "file",
+          "elapsed_ns": 3600052975784,
+          "calls": 87628,
+          "ranks_ns": [
+            299397,
+            443477,
+            855455,
+            256233539
+          ],
+          "over350": 0,
+          "over600": 0,
+          "over900": 0,
+          "digest": "c7dfae0a35d7ccc41724f47963b8a05a6f143196ecd2e38160b489675d355081"
+        },
+        {
+          "target": "directory",
+          "elapsed_ns": 3600052975784,
+          "calls": 87628,
+          "ranks_ns": [
+            148105,
+            207226,
+            322622,
+            45672534
+          ],
+          "over350": 0,
+          "over600": 0,
+          "over900": 0,
+          "digest": "c7dfae0a35d7ccc41724f47963b8a05a6f143196ecd2e38160b489675d355081"
+        }
+      ]
+    }
+  ]
+}
